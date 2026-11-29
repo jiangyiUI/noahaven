@@ -235,13 +235,7 @@ class RoomComicFileIndex(
             // 之前没有密码时页数/封面解不出来，这里立刻补一次：
             // 无论从漫画库、搜索页还是历史页打开，都能马上看到完整信息
             coverCache.remove(path)
-            val entries = if (isPdf(path)) {
-                emptyList()
-            } else {
-                runCatching {
-                    ComicArchiveReader(path).use { it.listImageEntries() }
-                }.getOrDefault(emptyList())
-            }
+            val entries = ComicArchiveReader.listEntries(path, password)
             val imageCount = if (isPdf(path)) {
                 PdfComicReader.pageCount(path, password)
             } else {
@@ -346,16 +340,10 @@ class RoomComicFileIndex(
                     val needsCover = scanned.imageCount > 0 && coverCache[scanned.path] == null
                     if (!changed && !needsCover) continue
 
-                    // 生成封面缓存（zip 第一张图 / pdf 第 0 页）
+                    // 生成封面缓存（文件夹/zip 第一张图 / pdf 第 0 页）
                     val coverPath = if (scanned.imageCount > 0) {
                         coverCache[scanned.path] ?: run {
-                            val entries = if (isPdf(scanned.path)) {
-                                emptyList()
-                            } else {
-                                runCatching {
-                                    ComicArchiveReader(scanned.path).use { it.listImageEntries() }
-                                }.getOrDefault(emptyList())
-                            }
+                            val entries = ComicArchiveReader.listEntries(scanned.path)
                             val path = extractCoverLocked(
                                 context,
                                 scanned.path,

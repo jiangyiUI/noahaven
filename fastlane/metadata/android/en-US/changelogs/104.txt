@@ -1,0 +1,3 @@
+- Comic library now supports unzipped comic folders — any folder containing image files is shown as a comic, using its first image as the cover
+- Comic pages are sorted by the numbers in file names (natural ordering, so 2 comes before 10)
+- Generic wrapper folders like "picture" or "images" are absorbed: the comic takes the name of the outer folder instead
