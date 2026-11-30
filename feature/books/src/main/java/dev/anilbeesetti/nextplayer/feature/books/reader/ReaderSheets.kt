@@ -23,6 +23,7 @@ import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.itemsIndexed
+import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
@@ -41,6 +42,7 @@ import androidx.compose.material3.SwitchDefaults
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.mutableIntStateOf
@@ -198,7 +200,16 @@ private fun ReaderChapterList(
     onRemove: (Int) -> Unit,
 ) {
     val canRemove = removable && content.chapters.size > 1
+    val listState = rememberLazyListState()
+    // 目录打开 / 当前章变化时，瞬间定位到当前章那一行。
+    // 故意用 scrollToItem 而不是 animateScrollToItem：上千章的列表动画滚动会非常慢且卡顿。
+    LaunchedEffect(currentChapter) {
+        if (currentChapter in 0 until content.chapters.size) {
+            listState.scrollToItem(currentChapter)
+        }
+    }
     LazyColumn(
+        state = listState,
         modifier = Modifier
             .fillMaxWidth()
             .heightIn(max = 520.dp),
