@@ -1,0 +1,3 @@
+- The chapter list sheet now jumps to the current chapter when opened — no more scrolling through 1000+ chapters to find your place
+- Fixed chapter detection failing on books with invisible zero-width characters (ZWNBSP / U+FEFF): re-chaptering now finds chapters correctly
+- Full-text search is much faster for large books (no longer re-layouts the entire book on every search)
