@@ -379,7 +379,14 @@ private fun ReaderContent(
             }
         }
 
-        /** 全文搜索：遍历各章正文，忽略大小写；结果与页码在 Default 调度器计算，避免卡 UI。 */
+        /**
+         * 全文搜索：忽略大小写，结果与页码在 Default 调度器计算，避免卡 UI。
+         *
+         * 分两阶段，核心是**避免为没有命中的章节分页**：
+         * 分页（ChapterPaginator.paginate）要用 TextMeasurer 做真实排版测量，是阅读器最昂贵的
+         * 操作。旧实现对每一章都无条件分页，11MB 的书每次搜索等于把整本书重排一遍，所以很慢。
+         * 现在先用纯字符串 indexOf 扫完所有章节（极快），只为「确实有命中」的章节算页号。
+         */
         fun performSearch(rawQuery: String) {
             val q = rawQuery.trim()
             if (q.isEmpty()) {
@@ -391,53 +398,66 @@ private fun ReaderContent(
             val currentPaginator = paginatorState
             searchScope.launch {
                 val hits = withContext(Dispatchers.Default) {
-                    val localCache = HashMap<Int, List<ReaderPage>>()
                     val queryLower = q.lowercase()
                     val queryLen = q.length
-                    val out = ArrayList<SearchHit>()
                     val maxHits = 500
-                    for ((index, chapter) in content.chapters.withIndex()) {
-                        if (out.size >= maxHits) break
+                    val chapters = content.chapters
+
+                    // 第一阶段：纯字符串扫描，不做任何排版测量。
+                    data class RawHit(val chapterIndex: Int, val charOffset: Int)
+                    val rawHits = ArrayList<RawHit>()
+                    for ((index, chapter) in chapters.withIndex()) {
+                        if (rawHits.size >= maxHits) break
                         val text = chapter.text
                         if (text.isEmpty()) continue
                         val textLower = text.lowercase()
-                        val pages = if (currentPaginator != null) {
-                            localCache.getOrPut(index) {
-                                currentPaginator.paginate(
-                                    chapterIndex = index,
-                                    chapter = chapter,
-                                    startOffset = 0,
-                                )
-                            }
-                        } else {
-                            emptyList()
-                        }
                         var from = 0
-                        while (out.size < maxHits) {
+                        while (rawHits.size < maxHits) {
                             val found = textLower.indexOf(queryLower, from)
                             if (found < 0) break
-                            val pageNumber = if (pages.isNotEmpty()) {
-                                (pages.indexOfLast { it.startOffset <= found } + 1)
-                                    .coerceAtLeast(1)
-                            } else {
-                                0
-                            }
-                            val prevLen = 16
-                            val nextLen = 28
-                            val prevStart = (found - prevLen).coerceAtLeast(0)
-                            val nextEnd = (found + queryLen + nextLen).coerceAtMost(text.length)
-                            val preview = text.substring(prevStart, nextEnd)
-                            out += SearchHit(
-                                chapterIndex = index,
-                                chapterTitle = chapter.title,
-                                charOffset = found,
-                                preview = preview,
-                                highlightStart = found - prevStart,
-                                highlightEnd = found - prevStart + queryLen,
-                                pageNumber = pageNumber,
-                            )
+                            rawHits += RawHit(index, found)
                             from = found + queryLen
                         }
+                    }
+                    if (rawHits.isEmpty()) return@withContext ArrayList<SearchHit>()
+
+                    // 第二阶段：只为有命中的章节分页（最贵的一步），再用二分查页号。
+                    // 命中散布的章节太多时（常见字，如「的」），直接跳过页号计算——
+                    // 为 P.XX 这点信息让整本大书重排不值得；UI 对 pageNumber==0 本来就不显示页号行。
+                    val hitChapterIndexes = rawHits.map { it.chapterIndex }.distinct()
+                    val pagesByChapter = HashMap<Int, List<ReaderPage>>()
+                    if (currentPaginator != null && hitChapterIndexes.size <= MAX_SEARCH_PAGE_CHAPTERS) {
+                        for (index in hitChapterIndexes) {
+                            pagesByChapter[index] = currentPaginator.paginate(
+                                chapterIndex = index,
+                                chapter = chapters[index],
+                                startOffset = 0,
+                            )
+                        }
+                    }
+
+                    val prevLen = 16
+                    val nextLen = 28
+                    val out = ArrayList<SearchHit>(rawHits.size)
+                    for (hit in rawHits) {
+                        val chapter = chapters[hit.chapterIndex]
+                        val text = chapter.text
+                        val found = hit.charOffset
+                        val pageNumber = pagesByChapter[hit.chapterIndex]
+                            ?.let { pageNumberOf(it, found) }
+                            ?: 0
+                        val prevStart = (found - prevLen).coerceAtLeast(0)
+                        val nextEnd = (found + queryLen + nextLen).coerceAtMost(text.length)
+                        val preview = text.substring(prevStart, nextEnd)
+                        out += SearchHit(
+                            chapterIndex = hit.chapterIndex,
+                            chapterTitle = chapter.title,
+                            charOffset = found,
+                            preview = preview,
+                            highlightStart = found - prevStart,
+                            highlightEnd = found - prevStart + queryLen,
+                            pageNumber = pageNumber,
+                        )
                     }
                     out
                 }
@@ -1101,6 +1121,30 @@ private fun readerStatusText(enabled: Boolean): String {
         }
     }
     return status
+}
+
+/** 搜索时最多为多少个命中章节计算页号；超过则跳过页号，优先保证大书搜索速度。 */
+private const val MAX_SEARCH_PAGE_CHAPTERS = 40
+
+/**
+ * 搜索结果用：pages 按 startOffset 升序，二分找到 charOffset 所在页（1-based）。
+ * 等价于旧的 (pages.indexOfLast { it.startOffset <= found } + 1).coerceAtLeast(1)，
+ * 但对上千页的章节是 O(log n) 而非 O(n)。
+ */
+private fun pageNumberOf(pages: List<ReaderPage>, charOffset: Int): Int {
+    var lo = 0
+    var hi = pages.size - 1
+    var result = -1
+    while (lo <= hi) {
+        val mid = (lo + hi) ushr 1
+        if (pages[mid].startOffset <= charOffset) {
+            result = mid
+            lo = mid + 1
+        } else {
+            hi = mid - 1
+        }
+    }
+    return result + 1
 }
 
 private fun Context.findActivity(): Activity? {
