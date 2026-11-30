@@ -24,44 +24,61 @@ object TextCodec {
     private val UTF_16_BE_BOM = byteArrayOf(0xFE.toByte(), 0xFF.toByte())
 
     fun decode(bytes: ByteArray): Decoded {
-        if (bytes.isEmpty()) return Decoded(text = "", charsetName = "UTF-8")
+        if (bytes.isEmpty()) return normalized(text = "", charsetName = "UTF-8")
 
-        if (bytes.startsWith(UTF_8_BOM)) {
-            return decodeStrict(bytes, size = bytes.size, offset = 3, Charset.forName("UTF-8"))
+        val result = if (bytes.startsWith(UTF_8_BOM)) {
+            decodeStrict(bytes, size = bytes.size, offset = 3, Charset.forName("UTF-8"))
                 ?.let { Decoded(it, "UTF-8") }
                 ?: Decoded(String(bytes, 3, bytes.size - 3, Charset.forName("UTF-8")), "UTF-8")
+        } else if (bytes.startsWith(UTF_16_LE_BOM)) {
+            Decoded(String(bytes, 2, bytes.size - 2, Charset.forName("UTF-16LE")), "UTF-16LE")
+        } else if (bytes.startsWith(UTF_16_BE_BOM)) {
+            Decoded(String(bytes, 2, bytes.size - 2, Charset.forName("UTF-16BE")), "UTF-16BE")
+        } else {
+            detectUtf16WithoutBom(bytes)?.let { charset ->
+                return@decode normalized(String(bytes, charset), charset.name())
+            }
+            val sampleLength = minOf(bytes.size, 256 * 1024)
+            val sample = bytes.copyOf(sampleLength)
+            val utf8 = if (isUtf8Sample(sample = sample, truncated = sampleLength < bytes.size)) {
+                decodeStrict(bytes, size = bytes.size, offset = 0, Charset.forName("UTF-8"))
+                    ?.let { Decoded(it, "UTF-8") }
+            } else {
+                null
+            }
+            utf8 ?: run {
+                val gb18030 = Charset.forName("GB18030")
+                decodeStrict(bytes, size = bytes.size, offset = 0, gb18030)
+                    ?.let { Decoded(it, "GB18030") }
+                    ?: Decoded(String(bytes, gb18030).trimEnd('\uFFFD'), "GB18030")
+            }
         }
-        if (bytes.startsWith(UTF_16_LE_BOM)) {
-            return Decoded(
-                String(bytes, 2, bytes.size - 2, Charset.forName("UTF-16LE")),
-                "UTF-16LE",
-            )
-        }
-        if (bytes.startsWith(UTF_16_BE_BOM)) {
-            return Decoded(
-                String(bytes, 2, bytes.size - 2, Charset.forName("UTF-16BE")),
-                "UTF-16BE",
-            )
-        }
-
-        detectUtf16WithoutBom(bytes)?.let { charset ->
-            return Decoded(String(bytes, charset), charset.name())
-        }
-
-        val sampleLength = minOf(bytes.size, 256 * 1024)
-        val sample = bytes.copyOf(sampleLength)
-        if (isUtf8Sample(sample = sample, truncated = sampleLength < bytes.size)) {
-            val strict = decodeStrict(bytes, size = bytes.size, offset = 0, Charset.forName("UTF-8"))
-            if (strict != null) return Decoded(strict, "UTF-8")
-        }
-
-        val gb18030 = Charset.forName("GB18030")
-        decodeStrict(bytes, size = bytes.size, offset = 0, gb18030)?.let {
-            return Decoded(it, "GB18030")
-        }
-        val lenient = String(bytes, gb18030).trimEnd('\uFFFD')
-        return Decoded(lenient, "GB18030")
+        return normalized(result.text, result.charsetName)
     }
+
+    /**
+     * 剔除零宽 / 不可见格式化字符。
+     *
+     * 这类字符（尤其是 U+FEFF ZWNBSP，常被某些源站插在正文里）不显示，
+     * 却会让「第N章」这类锚定正则匹配失败（trim() 和 \s 都不认它），
+     * 导致重新分章找不到章节。统一在解码时清掉，分章 / 显示 / 搜索 / 书签偏移都基于同一份正文。
+     */
+    fun stripInvisibleFormatting(text: String): String {
+        if (text.isEmpty() || text.none { it in INVISIBLE_FORMAT_CHARS }) return text
+        return text.filterNot { it in INVISIBLE_FORMAT_CHARS }
+    }
+
+    private fun normalized(text: String, charsetName: String): Decoded =
+        Decoded(text = stripInvisibleFormatting(text), charsetName = charsetName)
+
+    /** 零宽 / 不可见格式化字符集合。 */
+    private val INVISIBLE_FORMAT_CHARS = setOf(
+        '\uFEFF', // ZERO WIDTH NO-BREAK SPACE (BOM / ZWNBSP)
+        '\u200B', // ZERO WIDTH SPACE
+        '\u200C', // ZERO WIDTH NON-JOINER
+        '\u200D', // ZERO WIDTH JOINER
+        '\u2060', // WORD JOINER
+    )
 
     private fun isUtf8Sample(sample: ByteArray, truncated: Boolean): Boolean {
         if (decodeStrict(sample, size = sample.size, offset = 0, Charset.forName("UTF-8")) != null) {

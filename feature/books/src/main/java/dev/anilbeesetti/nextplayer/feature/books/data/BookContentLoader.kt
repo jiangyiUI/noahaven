@@ -70,7 +70,7 @@ class BookContentLoader(
                 fallbackTitle = fallbackTitle,
                 primaryRules = rules,
             )
-            overrideStore.save(path, ranges)
+            overrideStore.save(path, decoded.text.length, ranges)
             forget(path)
             load(path, forceReload = true)
         }
@@ -113,8 +113,8 @@ class BookContentLoader(
         text: String,
         fallbackTitle: String,
     ): List<ChapterSplitter.Range> {
-        // 1. 这本书若被「重新分章」记住过目录，直接用。
-        overrideStore.load(path)?.let { return it }
+        // 1. 这本书若被「重新分章」记住过目录，直接用（正文长度对不上就自动作废重算）。
+        overrideStore.load(path, text.length)?.let { return it }
         // 2. 否则用默认规则分章。
         val defaultRule = runCatching { chapterRuleRepository.defaultRule() }.getOrNull()
         return splitWithFallback(
@@ -149,7 +149,7 @@ class BookContentLoader(
             }
             val valid = current.filter { it.end > it.start }
             if (valid.isEmpty()) return@withContext null
-            overrideStore.save(path, valid)
+            overrideStore.save(path, decoded.text.length, valid)
             forget(path)
             load(path, forceReload = true)
         }
@@ -196,7 +196,7 @@ class BookContentLoader(
         if (parsed.chapters.isEmpty()) return@runCatching null
         var offset = 0
         val chapters = parsed.chapters.map { chapter ->
-            val text = chapter.text.trimEnd('\n', ' ')
+            val text = TextCodec.stripInvisibleFormatting(chapter.text).trimEnd('\n', ' ')
             val chapterStart = offset
             offset += text.length + 1
             ReaderChapter(title = chapter.title, text = text, startChar = chapterStart)
