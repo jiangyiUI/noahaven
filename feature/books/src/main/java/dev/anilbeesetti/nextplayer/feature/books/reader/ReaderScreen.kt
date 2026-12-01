@@ -12,6 +12,7 @@ import androidx.compose.animation.AnimatedContent
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.EnterTransition
 import androidx.compose.animation.ExitTransition
+import androidx.compose.animation.core.animate
 import androidx.compose.animation.core.tween
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
@@ -24,9 +25,15 @@ import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import coil3.compose.AsyncImage
 import androidx.compose.foundation.focusable
+import androidx.compose.foundation.gestures.animateScrollBy
 import androidx.compose.foundation.gestures.detectHorizontalDragGestures
-import androidx.compose.foundation.gestures.detectVerticalDragGestures
 import androidx.compose.foundation.gestures.detectTapGestures
+import androidx.compose.ui.input.nestedscroll.NestedScrollConnection
+import androidx.compose.ui.input.nestedscroll.NestedScrollSource
+import androidx.compose.ui.input.nestedscroll.nestedScroll
+import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.LazyListState
+import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxScope
@@ -34,6 +41,7 @@ import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
@@ -42,6 +50,7 @@ import androidx.compose.foundation.layout.safeDrawingPadding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.navigationBarsPadding
+import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.material3.CircularProgressIndicator
@@ -54,11 +63,13 @@ import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.derivedStateOf
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.produceState
+import androidx.compose.runtime.snapshotFlow
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.rememberUpdatedState
@@ -66,8 +77,12 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clipToBounds
+import androidx.compose.ui.draw.drawWithCache
 import androidx.compose.ui.focus.FocusRequester
+import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.focus.focusRequester
+import androidx.compose.ui.graphics.Brush
+import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.ImageBitmap
 import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.input.key.Key
@@ -77,6 +92,7 @@ import androidx.compose.ui.input.key.onPreviewKeyEvent
 import androidx.compose.ui.input.key.type
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.layout.onSizeChanged
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.res.stringResource
@@ -92,6 +108,7 @@ import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextIndent
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Dp
+import androidx.compose.ui.unit.IntOffset
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.em
 import androidx.compose.ui.unit.sp
@@ -107,6 +124,7 @@ import java.util.Date
 import java.util.Locale
 import kotlin.math.roundToInt
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.Job
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
@@ -269,6 +287,12 @@ private fun ReaderContent(
     var revision by remember { mutableIntStateOf(0) }
     var pager by remember { mutableStateOf<ReaderPager?>(null) }
 
+    // 上下连续滚动模式的滚动状态提升到这里：模式切换、键盘、外部导航都要能驱动它。
+    val verticalListState = remember { LazyListState() }
+    // 仅在「切入垂直模式 / 外部导航 / 翻章」时自增，作为垂直列表恢复滚动位置的唯一触发；
+    // 用户自身滚动停止只更新 positionOffset，不会改变它，避免列表与用户的滚动打架。
+    var verticalNavToken by remember { mutableIntStateOf(0) }
+
     // 全文搜索：搜索词与结果保留到退出本书或按清除，跨面板开关不丢失。
     var showSearch by remember { mutableStateOf(false) }
     var searchQuery by remember { mutableStateOf("") }
@@ -330,6 +354,9 @@ private fun ReaderContent(
             paginatorState = paginator
             pager = created
             revision++
+            // 排版参数变化重建了 pager（字号 / 行距 /  padding 等），垂直列表的项高已变、旧滚动
+            // 像素失效，触发一次按保存位置的恢复。此 effect 不监听用户滚动，不会与用户操作打架。
+            verticalNavToken++
         }
 
         fun notifyPosition() {
@@ -345,10 +372,27 @@ private fun ReaderContent(
             )
         }
 
+        // 上下连续滚动停止时回写：同步 pager 页索引（顶/底栏、bookPercent 与切回左右模式），
+        // 并把首个可见块的精确字符偏移写进状态，比左右模式的页粒度更准。
+        fun onVerticalPositionChanged(chapterIndex: Int, charOffset: Int) {
+            val current = pager ?: return
+            if (!current.syncTo(chapterIndex = chapterIndex, charOffset = charOffset)) return
+            revision++
+            viewModel.onAction(
+                ReaderAction.OnPageChanged(
+                    chapterIndex = current.chapterIndex,
+                    charOffset = charOffset,
+                    percent = current.bookPercent,
+                    reachedEnd = current.isAtBookEnd,
+                ),
+            )
+        }
+
         fun turnNext() {
             val current = pager ?: return
             if (current.goNext()) {
                 revision++
+                verticalNavToken++
                 notifyPosition()
             } else {
                 barsVisible = true
@@ -359,6 +403,7 @@ private fun ReaderContent(
             val current = pager ?: return
             if (current.goPrevious()) {
                 revision++
+                verticalNavToken++
                 notifyPosition()
             }
         }
@@ -367,6 +412,7 @@ private fun ReaderContent(
             val current = pager ?: return
             if (current.jumpToChapter(index)) {
                 revision++
+                verticalNavToken++
                 notifyPosition()
             }
         }
@@ -375,6 +421,7 @@ private fun ReaderContent(
             val current = pager ?: return
             if (current.openAt(chapterIndex = chapterIndex, charOffset = charOffset)) {
                 revision++
+                verticalNavToken++
                 notifyPosition()
             }
         }
@@ -470,6 +517,7 @@ private fun ReaderContent(
             val current = pager ?: return
             if (current.openAt(chapterIndex = chapterIndex, charOffset = charOffset)) {
                 revision++
+                verticalNavToken++
                 notifyPosition()
             }
         }
@@ -478,6 +526,7 @@ private fun ReaderContent(
             val current = pager ?: return
             if (current.jumpToPageInChapter(progress)) {
                 revision++
+                verticalNavToken++
                 notifyPosition()
             }
         }
@@ -486,6 +535,7 @@ private fun ReaderContent(
             val current = pager ?: return
             if (current.jumpToPercent(percent)) {
                 revision++
+                verticalNavToken++
                 notifyPosition()
             }
         }
@@ -529,6 +579,13 @@ private fun ReaderContent(
             if (!showToc && !showSettings) focusRequester.requestFocus()
         }
 
+        val isVertical = settings.pageTurn == ReaderPageTurn.VERTICAL
+        val uiScope = rememberCoroutineScope()
+        // 切入垂直模式时触发一次滚动位置恢复（pager 实例在模式切换间保持不变，位置不会丢）。
+        LaunchedEffect(settings.pageTurn) {
+            if (settings.pageTurn == ReaderPageTurn.VERTICAL) verticalNavToken++
+        }
+
         Box(
             modifier = Modifier
                 .fillMaxSize()
@@ -537,12 +594,20 @@ private fun ReaderContent(
                     if (event.type != KeyEventType.KeyDown) return@onPreviewKeyEvent false
                     when (event.key) {
                         Key.DirectionLeft, Key.PageUp -> {
-                            turnPrevious()
+                            if (isVertical) {
+                                uiScope.launch { verticalListState.animateScrollBy(-contentHeightPx.toFloat()) }
+                            } else {
+                                turnPrevious()
+                            }
                             true
                         }
 
                         Key.DirectionRight, Key.PageDown, Key.Spacebar -> {
-                            turnNext()
+                            if (isVertical) {
+                                uiScope.launch { verticalListState.animateScrollBy(contentHeightPx.toFloat()) }
+                            } else {
+                                turnNext()
+                            }
                             true
                         }
 
@@ -551,69 +616,87 @@ private fun ReaderContent(
                 }
                 .focusable()
                 .pointerInput(settings.pageTurn, settings.oneHandMode) {
+                    // 垂直模式：单击 / 滚动 / 翻章全部由内部 LazyColumn 处理，外层不再拦截，
+                    // 否则会与列表的跟手滚动冲突。
+                    if (settings.pageTurn == ReaderPageTurn.VERTICAL || settings.pageTurn == ReaderPageTurn.COVER) return@pointerInput
                     detectTapGestures { offset ->
                         val width = size.width.toFloat()
-                        val height = size.height.toFloat()
-                        if (settings.pageTurn == ReaderPageTurn.VERTICAL) {
-                            // 上下滑动：单击上侧 = 上一页，下侧 = 下一页，中间 = 菜单。单手模式不生效。
-                            when {
-                                offset.y < height * 0.30f -> turnPrevious()
-                                offset.y > height * 0.70f -> turnNext()
-                                else -> barsVisible = !barsVisible
-                            }
-                        } else {
-                            // 单手模式开启时，左右两侧都翻到下一页。
-                            val oneHand = settings.oneHandMode
-                            when {
-                                offset.x < width * 0.28f -> if (oneHand) turnNext() else turnPrevious()
-                                offset.x > width * 0.72f -> turnNext()
-                                else -> barsVisible = !barsVisible
-                            }
+                        // 单手模式开启时，左右两侧都翻到下一页。
+                        val oneHand = settings.oneHandMode
+                        when {
+                            offset.x < width * 0.28f -> if (oneHand) turnNext() else turnPrevious()
+                            offset.x > width * 0.72f -> turnNext()
+                            else -> barsVisible = !barsVisible
                         }
                     }
                 }
                 .pointerInput(settings.pageTurn) {
-                    if (settings.pageTurn == ReaderPageTurn.VERTICAL) {
-                        var totalDrag = 0f
-                        detectVerticalDragGestures(
-                            onDragStart = { totalDrag = 0f },
-                            onDragCancel = { totalDrag = 0f },
-                            onVerticalDrag = { change, dragAmount ->
-                                change.consume()
-                                totalDrag += dragAmount
-                            },
-                            onDragEnd = {
-                                // 上下滑动翻页触发距离：与左右保持一致手感。
-                                val threshold = 40.dp.toPx()
-                                when {
-                                    totalDrag < -threshold -> turnNext()
-                                    totalDrag > threshold -> turnPrevious()
-                                }
-                                totalDrag = 0f
-                            },
-                        )
-                    } else {
-                        var totalDrag = 0f
-                        detectHorizontalDragGestures(
-                            onDragStart = { totalDrag = 0f },
-                            onDragCancel = { totalDrag = 0f },
-                            onHorizontalDrag = { change, dragAmount ->
-                                change.consume()
-                                totalDrag += dragAmount
-                            },
-                            onDragEnd = {
-                                // 左右滑动翻页触发距离：缩短阈值，短划也能响应（另含系统 touch slop 约 8dp）。
-                                val threshold = 40.dp.toPx()
-                                when {
-                                    totalDrag < -threshold -> turnNext()
-                                    totalDrag > threshold -> turnPrevious()
-                                }
-                                totalDrag = 0f
-                            },
-                        )
-                    }
+                    if (settings.pageTurn == ReaderPageTurn.VERTICAL || settings.pageTurn == ReaderPageTurn.COVER) return@pointerInput
+                    var totalDrag = 0f
+                    detectHorizontalDragGestures(
+                        onDragStart = { totalDrag = 0f },
+                        onDragCancel = { totalDrag = 0f },
+                        onHorizontalDrag = { change, dragAmount ->
+                            change.consume()
+                            totalDrag += dragAmount
+                        },
+                        onDragEnd = {
+                            // 左右滑动翻页触发距离：缩短阈值，短划也能响应（另含系统 touch slop 约 8dp）。
+                            val threshold = 40.dp.toPx()
+                            when {
+                                totalDrag < -threshold -> turnNext()
+                                totalDrag > threshold -> turnPrevious()
+                            }
+                            totalDrag = 0f
+                        },
+                    )
                 },
         ) {
+            val currentPager = pager
+            if (isVertical && currentPager != null) {
+                ReaderVerticalPager(
+                    pager = currentPager,
+                    chapterIndex = currentPager.chapterIndex,
+                    listState = verticalListState,
+                    restoreKey = verticalNavToken,
+                    oneScreenPx = contentHeightPx,
+                    content = content,
+                    theme = theme,
+                    bodyStyle = bodyStyle,
+                    headingStyle = headingStyle,
+                    paragraphSpacing = with(density) { paragraphSpacingPx.toDp() },
+                    headingSpacing = with(density) { headingSpacingPx.toDp() },
+                    horizontalPadding = pageHorizontalPadding,
+                    firstLineIndent = settings.firstLineIndent,
+                    justifyText = settings.justifyText,
+                    showChapterTitle = settings.showChapterTitle,
+                    showTimeBattery = settings.showTimeBattery,
+                    onPositionSaved = ::onVerticalPositionChanged,
+                    onGoNextChapter = ::turnNext,
+                    onGoPrevChapter = ::turnPrevious,
+                    onToggleBars = { barsVisible = !barsVisible },
+                )
+            } else if (settings.pageTurn == ReaderPageTurn.COVER && currentPager != null && snapshot != null) {
+                CoverPageReader(
+                    current = snapshot,
+                    pager = currentPager,
+                    onTurnNext = ::turnNext,
+                    onTurnPrevious = ::turnPrevious,
+                    onToggleBars = { barsVisible = !barsVisible },
+                    oneHandMode = settings.oneHandMode,
+                    content = content,
+                    theme = theme,
+                    bodyStyle = bodyStyle,
+                    headingStyle = headingStyle,
+                    paragraphSpacing = with(density) { paragraphSpacingPx.toDp() },
+                    headingSpacing = with(density) { headingSpacingPx.toDp() },
+                    horizontalPadding = pageHorizontalPadding,
+                    firstLineIndent = settings.firstLineIndent,
+                    justifyText = settings.justifyText,
+                    showChapterTitle = settings.showChapterTitle,
+                    showTimeBattery = settings.showTimeBattery,
+                )
+            } else {
             AnimatedContent(
                 targetState = snapshot,
                 transitionSpec = {
@@ -683,6 +766,7 @@ private fun ReaderContent(
                     showChapterTitle = settings.showChapterTitle,
                     showTimeBattery = settings.showTimeBattery,
                 )
+            }
             }
 
             val currentPage = snapshot?.page
@@ -968,6 +1052,548 @@ private data class ReaderSnapshot(
     val percent: Float,
 )
 
+/**
+ * 单个内容块（标题 / 正文 / 图片）的渲染，左右分页与上下连续滚动共用。
+ * [isLast] 为 true 时不再追加该块尾部的段间距 / 标题间距：
+ * - 左右模式：页内最后一块（页底由裁切处理）；
+ * - 上下模式：整章最后一块，或与下一块属于同一段跨页续写（不应在段中插空）。
+ */
+@Composable
+private fun PageBlockContent(
+    block: PageBlock,
+    isLast: Boolean,
+    bodyStyle: TextStyle,
+    headingStyle: TextStyle,
+    paragraphSpacing: Dp,
+    headingSpacing: Dp,
+    firstLineIndent: Boolean,
+    justifyText: Boolean,
+    content: BookContent,
+) {
+    when (block) {
+        is PageBlock.Heading -> {
+            Text(
+                text = block.text,
+                style = headingStyle,
+                modifier = Modifier.padding(bottom = if (isLast) 0.dp else headingSpacing),
+            )
+        }
+
+        is PageBlock.Text -> {
+            val annotated = remember(block.text, block.indent, firstLineIndent, justifyText) {
+                val indentEnabled = block.indent && firstLineIndent
+                when {
+                    indentEnabled && justifyText -> AnnotatedString(
+                        text = block.text,
+                        paragraphStyle = ParagraphStyle(
+                            textIndent = TextIndent(firstLine = 2.em),
+                            textAlign = TextAlign.Justify,
+                        ),
+                    )
+
+                    indentEnabled -> AnnotatedString(
+                        text = block.text,
+                        paragraphStyle = ParagraphStyle(textIndent = TextIndent(firstLine = 2.em)),
+                    )
+
+                    justifyText -> AnnotatedString(
+                        text = block.text,
+                        paragraphStyle = ParagraphStyle(textAlign = TextAlign.Justify),
+                    )
+
+                    else -> AnnotatedString(text = block.text)
+                }
+            }
+            Text(text = annotated, style = bodyStyle)
+            if (!isLast) {
+                Spacer(modifier = Modifier.height(paragraphSpacing))
+            }
+        }
+
+        is PageBlock.Image -> {
+            BookImageBlock(path = block.path, heightPx = block.heightPx, content = content)
+            if (!isLast) {
+                Spacer(modifier = Modifier.height(paragraphSpacing))
+            }
+        }
+    }
+}
+
+/** 上下连续滚动：把整章所有页的块拍平成列表项，附带所属页号用于实时页脚页码。 */
+private data class VerticalItem(
+    val block: PageBlock,
+    val pageIndex: Int,
+    val indexInPage: Int,
+)
+
+/**
+ * 上下（连续滚动）翻页模式：整章分页结果拼接成一个可跟手滚动的 [LazyColumn]。
+ *
+ * - 内容随手连续滚动，停在哪算哪；
+ * - 页脚页码随滚动实时变化（首个可见块所属页）；
+ * - 滚动停止时回写首个可见块的精确字符偏移，切回左右模式只跳几行；
+ * - 单击上 / 下侧 = 滚一屏，中间 = 切换菜单；
+ * - 滚到章首 / 章尾后继续拖拽（overscroll）超过阈值 = 上一章 / 下一章。
+ */
+@Composable
+private fun ReaderVerticalPager(
+    pager: ReaderPager,
+    chapterIndex: Int,
+    listState: LazyListState,
+    restoreKey: Int,
+    oneScreenPx: Int,
+    content: BookContent,
+    theme: ReaderTheme,
+    bodyStyle: TextStyle,
+    headingStyle: TextStyle,
+    paragraphSpacing: Dp,
+    headingSpacing: Dp,
+    horizontalPadding: Dp,
+    firstLineIndent: Boolean,
+    justifyText: Boolean,
+    showChapterTitle: Boolean,
+    showTimeBattery: Boolean,
+    onPositionSaved: (chapterIndex: Int, charOffset: Int) -> Unit,
+    onGoNextChapter: () -> Unit,
+    onGoPrevChapter: () -> Unit,
+    onToggleBars: () -> Unit,
+) {
+    val density = LocalDensity.current
+    val scope = rememberCoroutineScope()
+
+    val pages = remember(pager, chapterIndex) { pager.allPagesOfChapter(chapterIndex) }
+    val items = remember(pages) {
+        pages.flatMapIndexed { pageIndex, page ->
+            page.blocks.mapIndexed { indexInPage, block ->
+                VerticalItem(block = block, pageIndex = pageIndex, indexInPage = indexInPage)
+            }
+        }
+    }
+
+    // 滚动停止时回写首个可见块的精确字符偏移（存进度 + 切回左右模式定位）。
+    // 仅在发生过真实滚动后才保存，避免初始组合就覆盖位置。
+    val positionState = rememberUpdatedState(onPositionSaved)
+    LaunchedEffect(listState, items) {
+        var hasScrolled = false
+        snapshotFlow { listState.isScrollInProgress }
+            .collect { inProgress ->
+                if (inProgress) {
+                    hasScrolled = true
+                } else if (hasScrolled) {
+                    hasScrolled = false
+                    val first = listState.firstVisibleItemIndex
+                    items.getOrNull(first)?.let {
+                        positionState.value(chapterIndex, it.block.startOffset)
+                    }
+                }
+            }
+    }
+
+    // 外部导航 / 切入垂直模式时，把列表滚到目标偏移所在块。
+    // 只受 restoreKey 触发——用户自身滚动停止只更新 positionOffset，不会重新触发，避免与用户滚动打架。
+    val targetOffset = pager.currentPage?.startOffset ?: 0
+    LaunchedEffect(restoreKey) {
+        if (items.isEmpty()) return@LaunchedEffect
+        val index = items.indexOfLast { it.block.startOffset <= targetOffset }.coerceAtLeast(0)
+        listState.scrollToItem(index)
+    }
+
+    // 页脚页码随滚动实时变化：首个可见块所属的页即当前页。
+    val firstVisibleIndex by remember { derivedStateOf { listState.firstVisibleItemIndex } }
+    val visiblePageIndex = items.getOrNull(firstVisibleIndex)?.pageIndex ?: 0
+    val pageCount = pages.size
+
+    // 章首 / 章尾 overscroll 翻章：列表自身消费不掉的滚动手势（到达边界）累计超过阈值后翻章。
+    val nextChapterState = rememberUpdatedState(onGoNextChapter)
+    val prevChapterState = rememberUpdatedState(onGoPrevChapter)
+    val overscrollConnection = remember {
+        val threshold = with(density) { 40.dp.toPx() }
+        object : NestedScrollConnection {
+            private var accumulated = 0f
+
+            override fun onPostScroll(
+                consumed: Offset,
+                available: Offset,
+                source: NestedScrollSource,
+            ): Offset {
+                if (source != NestedScrollSource.UserInput || available.y == 0f) {
+                    // 列表正常消费（非边界）时清零累计，避免跨段落残留。
+                    if (available.y == 0f) accumulated = 0f
+                    return Offset.Zero
+                }
+                accumulated += available.y
+                val abs = if (accumulated >= 0) accumulated else -accumulated
+                if (abs >= threshold) {
+                    // available.y > 0：章首向下拖 → 上一章；< 0：章尾向上拖 → 下一章。
+                    if (accumulated > 0) prevChapterState.value() else nextChapterState.value()
+                    accumulated = 0f
+                }
+                return Offset.Zero
+            }
+        }
+    }
+
+    Box(
+        modifier = Modifier
+            .fillMaxSize()
+            .pointerInput(oneScreenPx) {
+                detectTapGestures { offset ->
+                    val height = size.height.toFloat()
+                    when {
+                        offset.y < height * 0.30f ->
+                            scope.launch { listState.animateScrollBy(-oneScreenPx.toFloat()) }
+
+                        offset.y > height * 0.70f ->
+                            scope.launch { listState.animateScrollBy(oneScreenPx.toFloat()) }
+
+                        else -> onToggleBars()
+                    }
+                }
+            },
+    ) {
+        LazyColumn(
+            state = listState,
+            modifier = Modifier
+                .fillMaxSize()
+                .nestedScroll(overscrollConnection)
+                .padding(
+                    start = horizontalPadding,
+                    end = horizontalPadding,
+                    top = PageTopPadding + PageContentVerticalGap,
+                    bottom = PageBottomPadding + PageFooterHeight + PageContentVerticalGap,
+                ),
+        ) {
+            itemsIndexed(
+                items = items,
+                key = { _, item -> "${item.pageIndex}-${item.indexInPage}" },
+            ) { index, item ->
+                // 同一段跨页续写（两块 Text 共享段落起始偏移）之间不插段间距，保持连贯。
+                val next = items.getOrNull(index + 1)
+                val continuation = next != null &&
+                    item.block is PageBlock.Text &&
+                    next.block is PageBlock.Text &&
+                    item.block.startOffset == next.block.startOffset
+                val isLast = index == items.lastIndex || continuation
+                PageBlockContent(
+                    block = item.block,
+                    isLast = isLast,
+                    bodyStyle = bodyStyle,
+                    headingStyle = headingStyle,
+                    paragraphSpacing = paragraphSpacing,
+                    headingSpacing = headingSpacing,
+                    firstLineIndent = firstLineIndent,
+                    justifyText = justifyText,
+                    content = content,
+                )
+            }
+        }
+
+        if (showChapterTitle) {
+            Row(
+                modifier = Modifier
+                    .align(Alignment.TopCenter)
+                    .fillMaxWidth()
+                    .padding(start = horizontalPadding, end = horizontalPadding, top = 8.dp)
+                    .height(PageTopPadding - 8.dp),
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                Text(
+                    text = pager.chapterTitle,
+                    style = TextStyle(
+                        color = theme.secondaryText.copy(alpha = 0.8f),
+                        fontSize = 11.sp,
+                    ),
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                )
+            }
+        }
+
+        Row(
+            modifier = Modifier
+                .align(Alignment.BottomCenter)
+                .fillMaxWidth()
+                .padding(
+                    start = horizontalPadding,
+                    end = horizontalPadding,
+                    bottom = PageBottomPadding,
+                )
+                .height(PageFooterHeight),
+            verticalAlignment = Alignment.CenterVertically,
+        ) {
+            Text(
+                text = if (pageCount > 0) "${visiblePageIndex + 1} / $pageCount" else "",
+                style = TextStyle(color = theme.secondaryText.copy(alpha = 0.75f), fontSize = 11.sp),
+                maxLines = 1,
+                modifier = Modifier.weight(1f),
+            )
+            if (showTimeBattery) {
+                Text(
+                    text = readerStatusText(enabled = true),
+                    style = TextStyle(color = theme.secondaryText.copy(alpha = 0.75f), fontSize = 11.sp),
+                    maxLines = 1,
+                )
+            }
+        }
+    }
+}
+
+/** 覆盖翻页的拖动方向：Next=下一页（上层从右滑入），Prev=上一页（上层从左滑入）。 */
+private enum class CoverDragDir { Next, Prev }
+
+/**
+ * 跟手的覆盖翻页：下层始终静止显示当前页，上层是相邻页的预览，跟随手指水平移动，
+ * 后缘带投影（纸张盖上来的层次感）。松手超过半屏则完成翻页，否则回弹；点击两侧
+ * 也播放一次覆盖动画再翻页。
+ *
+ * 关键：上层内容来自 [ReaderPager.peekNext] / [peekPrevious]，**不**改变 pager 的真实位置，
+ * 只有松手确认后才回调 [onTurnNext] / [onTurnPrevious] 切换状态，避免拖动中途误写进度。
+ */
+@Composable
+private fun CoverPageReader(
+    current: ReaderSnapshot,
+    pager: ReaderPager,
+    onTurnNext: () -> Unit,
+    onTurnPrevious: () -> Unit,
+    onToggleBars: () -> Unit,
+    oneHandMode: Boolean,
+    content: BookContent,
+    theme: ReaderTheme,
+    bodyStyle: TextStyle,
+    headingStyle: TextStyle,
+    paragraphSpacing: Dp,
+    headingSpacing: Dp,
+    horizontalPadding: Dp,
+    firstLineIndent: Boolean,
+    justifyText: Boolean,
+    showChapterTitle: Boolean,
+    showTimeBattery: Boolean,
+) {
+    val coroutineScope = rememberCoroutineScope()
+
+    // 容器宽度（px）：上层初始偏移与翻页阈值都基于它。
+    var containerWidth by remember { mutableFloatStateOf(0f) }
+    // 拖动累计偏移：向左拖为负（下一页），向右拖为正（上一页）。
+    var dragAmount by remember { mutableFloatStateOf(0f) }
+    // 当前覆盖层方向；null 表示没有上层。
+    var dragDir by remember { mutableStateOf<CoverDragDir?>(null) }
+    // 上层预览页；null 表示该方向已到边界（无可翻页）。
+    var peeked by remember { mutableStateOf<PeekedPage?>(null) }
+    // 松手 / 点击后的 settle 动画句柄，新一次拖动开始时取消。
+    var settleJob by remember { mutableStateOf<Job?>(null) }
+
+    val peekSnapshot = peeked?.let {
+        ReaderSnapshot(
+            page = it.page,
+            chapterIndex = it.page.chapterIndex,
+            pageIndex = it.pageIndex,
+            pageCount = it.pageCount,
+            chapterTitle = it.chapterTitle,
+            percent = it.percent,
+        )
+    }
+
+    // 上层偏移：Next(左滑)上层=当前页向左滑出，offset=dragAmount(0→-W)；
+    // Prev(右滑)上层=上一页从屏幕左外滑入覆盖，offset=-containerWidth+dragAmount(-W→0)；静止为 0。
+    val topOffsetX = when (dragDir) {
+        null -> 0f
+        CoverDragDir.Next -> dragAmount
+        CoverDragDir.Prev -> -containerWidth + dragAmount
+    }
+    // 下层(静止、被盖住的一页)：Next 时是下一页，Prev 时是当前页；静止时无下层。
+    val lowerSnapshot = when (dragDir) {
+        null -> null
+        CoverDragDir.Next -> peekSnapshot
+        CoverDragDir.Prev -> current
+    }
+    // 上层(跟随手指移动的一页)：Prev 时是上一页(滑入覆盖)，其余是当前页。
+    val upperSnapshot = if (dragDir == CoverDragDir.Prev) peekSnapshot else current
+
+    /** 播放覆盖动画：当前页上层滑出屏幕、露出下层目标页，完成后回调翻页；边界无页时直接回调。 */
+    fun playCoverTurn(dir: CoverDragDir, onDone: () -> Unit) {
+        if (settleJob?.isActive == true) return
+        val page = if (dir == CoverDragDir.Next) pager.peekNext() else pager.peekPrevious()
+        if (page == null) {
+            onDone()
+            return
+        }
+        peeked = page
+        dragDir = dir
+        dragAmount = 0f
+        val target = if (dir == CoverDragDir.Next) -containerWidth else containerWidth
+        settleJob = coroutineScope.launch {
+            animate(initialValue = 0f, targetValue = target, animationSpec = tween(240)) { value, _ ->
+                dragAmount = value
+            }
+            onDone()
+            dragAmount = 0f
+            dragDir = null
+            peeked = null
+            settleJob = null
+        }
+    }
+
+    Box(
+        modifier = Modifier
+            .fillMaxSize()
+            .clipToBounds()
+            .onSizeChanged { containerWidth = it.width.toFloat() }
+            .pointerInput(pager, oneHandMode) {
+                detectTapGestures { tapOffset ->
+                    if (settleJob?.isActive == true) return@detectTapGestures
+                    val width = size.width.toFloat()
+                    when {
+                        tapOffset.x < width * 0.28f ->
+                            if (oneHandMode) playCoverTurn(CoverDragDir.Next, onTurnNext)
+                            else playCoverTurn(CoverDragDir.Prev, onTurnPrevious)
+                        tapOffset.x > width * 0.72f -> playCoverTurn(CoverDragDir.Next, onTurnNext)
+                        else -> onToggleBars()
+                    }
+                }
+            }
+            .pointerInput(pager) {
+                detectHorizontalDragGestures(
+                    onDragStart = {
+                        settleJob?.cancel()
+                        settleJob = null
+                        dragAmount = 0f
+                        dragDir = null
+                        peeked = null
+                    },
+                    onDragCancel = {
+                        val dir = dragDir
+                        if (dir != null && peeked != null) {
+                            settleJob = coroutineScope.launch {
+                                animate(dragAmount, 0f, animationSpec = tween(180)) { v, _ -> dragAmount = v }
+                                dragAmount = 0f
+                                dragDir = null
+                                peeked = null
+                                settleJob = null
+                            }
+                        } else {
+                            dragAmount = 0f
+                            dragDir = null
+                            peeked = null
+                        }
+                    },
+                    onHorizontalDrag = { change, drag ->
+                        change.consume()
+                        if (dragDir == null) {
+                            // 第一次拖动确定方向：向左拖→下一页，向右拖→上一页。
+                            val dir = if (drag < 0) CoverDragDir.Next else CoverDragDir.Prev
+                            val page = if (dir == CoverDragDir.Next) pager.peekNext() else pager.peekPrevious()
+                            if (page == null) return@detectHorizontalDragGestures
+                            peeked = page
+                            dragDir = dir
+                        }
+                        dragAmount += drag
+                    },
+                    onDragEnd = {
+                        val dir = dragDir
+                        if (dir == null || peeked == null) {
+                            dragAmount = 0f
+                            return@detectHorizontalDragGestures
+                        }
+                        val threshold = containerWidth * 0.5f
+                        val willTurn = when (dir) {
+                            CoverDragDir.Next -> dragAmount < -threshold
+                            CoverDragDir.Prev -> dragAmount > threshold
+                        }
+                        val target = if (willTurn) {
+                            if (dir == CoverDragDir.Next) -containerWidth else containerWidth
+                        } else {
+                            0f
+                        }
+                        settleJob = coroutineScope.launch {
+                            animate(dragAmount, target, animationSpec = tween(200)) { v, _ -> dragAmount = v }
+                            if (willTurn) {
+                                if (dir == CoverDragDir.Next) onTurnNext() else onTurnPrevious()
+                            }
+                            dragAmount = 0f
+                            dragDir = null
+                            peeked = null
+                            settleJob = null
+                        }
+                    },
+                )
+            },
+    ) {
+        // 下层：被盖住的静止页（Next=下一页，Prev=当前页），仅在拖动/动画中渲染。
+        if (lowerSnapshot != null) {
+            ReaderPageLayout(
+                snapshot = lowerSnapshot,
+                content = content,
+                theme = theme,
+                bodyStyle = bodyStyle,
+                headingStyle = headingStyle,
+                paragraphSpacing = paragraphSpacing,
+                headingSpacing = headingSpacing,
+                horizontalPadding = horizontalPadding,
+                firstLineIndent = firstLineIndent,
+                justifyText = justifyText,
+                showChapterTitle = showChapterTitle,
+                showTimeBattery = showTimeBattery,
+            )
+        }
+
+        // 阴影：上层右边缘投到下层上的投影。画在下层之上、上层之下，钉在交界（上层右边缘 =
+        // topOffsetX + containerWidth），深色贴交界、向右渐淡到露出的下层里。上层不透明，重叠处会被盖住。
+        if (dragDir != null) {
+            CoverPageEdgeShadow(
+                alpha = 0.28f,
+                modifier = Modifier
+                    .fillMaxHeight()
+                    .width(28.dp)
+                    .offset { IntOffset((topOffsetX + containerWidth).roundToInt(), 0) },
+            )
+        }
+
+        // 上层：跟随手指移动的一页（Next=当前页滑出，Prev=上一页滑入），不透明底色盖住下层。
+        // 注意：offset 必须在 background 外层，否则底色钉在原位不随手指移动，会永久盖住下层。
+        Box(
+            modifier = Modifier
+                .fillMaxSize()
+                .offset { IntOffset(topOffsetX.roundToInt(), 0) }
+                .background(theme.background),
+        ) {
+            ReaderPageLayout(
+                snapshot = upperSnapshot,
+                content = content,
+                theme = theme,
+                bodyStyle = bodyStyle,
+                headingStyle = headingStyle,
+                paragraphSpacing = paragraphSpacing,
+                headingSpacing = headingSpacing,
+                horizontalPadding = horizontalPadding,
+                firstLineIndent = firstLineIndent,
+                justifyText = justifyText,
+                showChapterTitle = showChapterTitle,
+                showTimeBattery = showTimeBattery,
+            )
+        }
+    }
+}
+
+/**
+ * 覆盖翻页的边缘投影：一条垂直渐变带，模拟上层纸边缘投在下层页面上的阴影。
+ * 调用方通过 modifier 把它定位到两层交界处（左缘贴交界）；深色在左（贴交界）、向右渐淡到下层。
+ */
+@Composable
+private fun CoverPageEdgeShadow(
+    alpha: Float,
+    modifier: Modifier = Modifier,
+) {
+    if (alpha <= 0f) return
+    val shadowColor = Color.Black.copy(alpha = alpha)
+    Box(
+        modifier.drawWithCache {
+            // 左深右淡：深色贴交界（上层右边缘），向右渐淡投到露出的下层上。
+            val brush = Brush.horizontalGradient(listOf(shadowColor, Color.Transparent))
+            onDrawBehind { drawRect(brush) }
+        },
+    )
+}
+
 @Composable
 private fun ReaderPageLayout(
     snapshot: ReaderSnapshot?,
@@ -997,54 +1623,17 @@ private fun ReaderPageLayout(
         ) {
             val pageBlocks = snapshot?.page?.blocks
             pageBlocks?.forEachIndexed { index, block ->
-                val isLast = index == pageBlocks.lastIndex
-                when (block) {
-                    is PageBlock.Heading -> {
-                        Text(
-                            text = block.text,
-                            style = headingStyle,
-                            modifier = Modifier.padding(bottom = if (isLast) 0.dp else headingSpacing),
-                        )
-                    }
-
-                    is PageBlock.Text -> {
-                        val annotated = remember(block.text, block.indent, firstLineIndent, justifyText) {
-                            val indentEnabled = block.indent && firstLineIndent
-                            when {
-                                indentEnabled && justifyText -> AnnotatedString(
-                                    text = block.text,
-                                    paragraphStyle = ParagraphStyle(
-                                        textIndent = TextIndent(firstLine = 2.em),
-                                        textAlign = TextAlign.Justify,
-                                    ),
-                                )
-
-                                indentEnabled -> AnnotatedString(
-                                    text = block.text,
-                                    paragraphStyle = ParagraphStyle(textIndent = TextIndent(firstLine = 2.em)),
-                                )
-
-                                justifyText -> AnnotatedString(
-                                    text = block.text,
-                                    paragraphStyle = ParagraphStyle(textAlign = TextAlign.Justify),
-                                )
-
-                                else -> AnnotatedString(text = block.text)
-                            }
-                        }
-                        Text(text = annotated, style = bodyStyle)
-                        if (!isLast) {
-                            Spacer(modifier = Modifier.height(paragraphSpacing))
-                        }
-                    }
-
-                    is PageBlock.Image -> {
-                        BookImageBlock(path = block.path, heightPx = block.heightPx, content = content)
-                        if (!isLast) {
-                            Spacer(modifier = Modifier.height(paragraphSpacing))
-                        }
-                    }
-                }
+                PageBlockContent(
+                    block = block,
+                    isLast = index == pageBlocks.lastIndex,
+                    bodyStyle = bodyStyle,
+                    headingStyle = headingStyle,
+                    paragraphSpacing = paragraphSpacing,
+                    headingSpacing = headingSpacing,
+                    firstLineIndent = firstLineIndent,
+                    justifyText = justifyText,
+                    content = content,
+                )
             }
         }
 

@@ -15,9 +15,12 @@ import dev.anilbeesetti.nextplayer.feature.books.model.ReaderChapter
 import kotlin.math.roundToInt
 
 sealed interface PageBlock {
-    data class Text(val text: String, val indent: Boolean) : PageBlock
-    data class Heading(val text: String) : PageBlock
-    data class Image(val path: String, val heightPx: Int) : PageBlock
+    /** 该块在章节正文中的起始字符偏移，用于上下连续滚动时精确定位。 */
+    val startOffset: Int
+
+    data class Text(val text: String, val indent: Boolean, override val startOffset: Int) : PageBlock
+    data class Heading(val text: String, override val startOffset: Int) : PageBlock
+    data class Image(val path: String, val heightPx: Int, override val startOffset: Int) : PageBlock
 }
 
 data class ReaderPage(
@@ -107,7 +110,7 @@ class ChapterPaginator(
                 chapterIndex = chapterIndex,
                 startOffset = cursor,
                 endOffset = text.length,
-                blocks = listOf(PageBlock.Text(rest.trim(), indent = true)),
+                blocks = listOf(PageBlock.Text(rest.trim(), indent = true, startOffset = cursor)),
                 usedHeight = lineHeightPx,
             )
         }
@@ -129,7 +132,7 @@ class ChapterPaginator(
             val titleLayout = measure(text = title, style = headingStyle, indent = false)
             val titleHeight = titleLayout.size.height + headingSpacingPx
             if (titleHeight <= budget * 0.65f) {
-                blocks += PageBlock.Heading(title)
+                blocks += PageBlock.Heading(title, startOffset = start)
                 used += titleHeight
                 // 很多 TXT 的第一行就是章节标题，已经作为标题块渲染过，正文里跳过它。
                 val first = nextParagraph(text = text, from = start)
@@ -154,7 +157,11 @@ class ChapterPaginator(
                     // 接缝页剩余空间不足时直接不接，避免图片被页尾裁切。
                     if (blocks.isNotEmpty() || budget < heightPx * 0.72f) break
                 }
-                blocks += PageBlock.Image(path = imagePath, heightPx = imageHeight.roundToInt())
+                blocks += PageBlock.Image(
+                    path = imagePath,
+                    heightPx = imageHeight.roundToInt(),
+                    startOffset = paragraph.start,
+                )
                 used += imageTotal
                 cursor = paragraph.end
                 continue
@@ -195,7 +202,11 @@ class ChapterPaginator(
                     val lineEnd = layout.getLineEnd(0)
                     val piece = paragraph.text.substring(0, lineEnd).trimEnd()
                     if (piece.isNotEmpty()) {
-                        blocks += PageBlock.Text(text = piece, indent = paragraph.startsParagraph)
+                        blocks += PageBlock.Text(
+                            text = piece,
+                            indent = paragraph.startsParagraph,
+                            startOffset = paragraph.start,
+                        )
                         cursor = paragraph.start + lineEnd
                         used += pieceMeasuredHeight(layout, paragraph, 1) + paragraphSpacingPx
                     }
@@ -206,7 +217,11 @@ class ChapterPaginator(
             val endChar = layout.getLineEnd(fitLines - 1)
             val piece = paragraph.text.substring(0, endChar).trimEnd()
             if (piece.isNotEmpty()) {
-                blocks += PageBlock.Text(text = piece, indent = paragraph.startsParagraph)
+                blocks += PageBlock.Text(
+                    text = piece,
+                    indent = paragraph.startsParagraph,
+                    startOffset = paragraph.start,
+                )
                 used += fitHeight + paragraphSpacingPx
             }
             cursor = paragraph.start + endChar

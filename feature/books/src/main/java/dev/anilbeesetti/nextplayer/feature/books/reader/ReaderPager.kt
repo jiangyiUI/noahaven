@@ -4,6 +4,18 @@ import dev.anilbeesetti.nextplayer.feature.books.model.BookContent
 import kotlin.math.roundToInt
 
 /**
+ * 预览相邻页的结果，**不**改变 [ReaderPager] 的当前位置状态。
+ * 用于跟手覆盖翻页：拖动时把相邻页临时渲染在上层，松手确认后才真正翻页。
+ */
+data class PeekedPage(
+    val page: ReaderPage,
+    val pageIndex: Int,
+    val pageCount: Int,
+    val chapterTitle: String,
+    val percent: Float,
+)
+
+/**
  * 阅读位置与翻页。章节内部的页由 [ChapterPaginator] 生成，这里只管理：
  * - 当前章节/页；
  * - 翻到下一章时优先从「接缝页已经消费到的偏移」开始，避免重复；
@@ -80,6 +92,34 @@ class ReaderPager(
         return true
     }
 
+    /**
+     * 返回某章从偏移 0 开始的完整分页结果，不改变当前章节/页状态。
+     * 用于上下连续滚动模式：把整章的页拼接成一个可滚动列表，页码与字符偏移映射现成可得。
+     */
+    fun allPagesOfChapter(chapterIndex: Int): List<ReaderPage> {
+        if (content.chapters.isEmpty()) return emptyList()
+        val target = chapterIndex.coerceIn(0, content.chapters.lastIndex)
+        return paginate(target = target, anchor = 0)
+    }
+
+    /**
+     * 轻量同步当前页索引与锚点到指定字符偏移，不重新分页（除非章节变化或尚未加载）。
+     * 上下连续滚动时，列表首个可见块会持续回写精确字符偏移，这里据此更新 [pageIndex] /
+     * [bookPercent]，使顶/底栏与稍后切回左右模式时显示正确的页。
+     */
+    fun syncTo(chapterIndex: Int, charOffset: Int): Boolean {
+        if (content.chapters.isEmpty()) return false
+        val target = chapterIndex.coerceIn(0, content.chapters.lastIndex)
+        if (this.chapterIndex != target || pages.isEmpty()) {
+            if (!open(chapterIndex = target, charOffset = 0)) return false
+        }
+        val local = charOffset.coerceIn(0, content.chapters[target].text.length)
+        val index = pages.indexOfLast { it.startOffset <= local }
+        pageIndex = index.coerceIn(0, pages.lastIndex)
+        anchors[target] = local
+        return true
+    }
+
     fun goNext(): Boolean {
         if (pageIndex < pages.lastIndex) {
             pageIndex++
@@ -108,6 +148,59 @@ class ReaderPager(
             target--
         }
         return false
+    }
+
+    /**
+     * 预览下一页，**不**改变当前章节/页状态。书末返回 null。
+     * 跨章时下一章从 offset 0 分页（与 [goNext] 一致），结果走分页缓存，不影响当前位置。
+     */
+    fun peekNext(): PeekedPage? {
+        if (pageIndex < pages.lastIndex) {
+            val idx = pageIndex + 1
+            return pages.getOrNull(idx)?.let { makePeeked(it, idx, pages, chapterIndex) }
+        }
+        var target = chapterIndex + 1
+        while (target < content.chapters.size) {
+            val list = paginate(target = target, anchor = 0)
+            if (list.isNotEmpty()) return makePeeked(list.first(), 0, list, target)
+            target++
+        }
+        return null
+    }
+
+    /**
+     * 预览上一页，**不**改变当前章节/页状态。书首返回 null。
+     * 跨章时回到上一章并取最后一页（与 [goPrevious] 一致），锚点用已保存的 [anchors]。
+     */
+    fun peekPrevious(): PeekedPage? {
+        if (pageIndex > 0) {
+            val idx = pageIndex - 1
+            return pages.getOrNull(idx)?.let { makePeeked(it, idx, pages, chapterIndex) }
+        }
+        var target = chapterIndex - 1
+        while (target >= 0) {
+            val list = paginate(target = target, anchor = anchors[target] ?: 0)
+            if (list.isNotEmpty()) return makePeeked(list.last(), list.lastIndex, list, target)
+            target--
+        }
+        return null
+    }
+
+    private fun makePeeked(
+        page: ReaderPage,
+        pageIndex: Int,
+        list: List<ReaderPage>,
+        chapterIdx: Int,
+    ): PeekedPage {
+        val chapterStart = content.chapters.getOrNull(chapterIdx)?.startChar ?: 0
+        val percent = ((chapterStart + page.startOffset).toFloat() / content.totalChars).coerceIn(0f, 1f)
+        return PeekedPage(
+            page = page,
+            pageIndex = pageIndex,
+            pageCount = list.size,
+            chapterTitle = content.chapters.getOrNull(chapterIdx)?.title.orEmpty(),
+            percent = percent,
+        )
     }
 
     fun jumpToChapter(chapterIndex: Int): Boolean {

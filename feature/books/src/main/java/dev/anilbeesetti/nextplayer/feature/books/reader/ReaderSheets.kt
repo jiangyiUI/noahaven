@@ -56,6 +56,7 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
@@ -400,10 +401,15 @@ fun ReaderSettingsSheet(
             var fontSize by remember(settings.fontSizeSp) {
                 mutableFloatStateOf(settings.fontSizeSp)
             }
-            Row(verticalAlignment = Alignment.CenterVertically) {
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
                 Text(
                     text = "A",
-                    style = TextStyle(color = theme.panelSub, fontSize = 13.sp),
+                    style = TextStyle(color = theme.panelSub, fontSize = 14.sp),
+                    textAlign = TextAlign.Start,
+                    modifier = Modifier.width(48.dp),
                 )
                 Slider(
                     value = fontSize,
@@ -420,7 +426,9 @@ fun ReaderSettingsSheet(
                 )
                 Text(
                     text = "A",
-                    style = TextStyle(color = theme.panelSub, fontSize = 22.sp),
+                    style = TextStyle(color = theme.panelSub, fontSize = 24.sp),
+                    textAlign = TextAlign.End,
+                    modifier = Modifier.width(48.dp),
                 )
             }
 
@@ -434,17 +442,28 @@ fun ReaderSettingsSheet(
             var lineSpacing by remember(settings.lineSpacing) {
                 mutableFloatStateOf(settings.lineSpacing)
             }
-            Slider(
-                value = lineSpacing,
-                onValueChange = { lineSpacing = it },
-                onValueChangeFinished = {
-                    onSettingsChange { current -> current.copy(lineSpacing = lineSpacing) }
-                },
-                valueRange = settings.lineSpacingMin..settings.lineSpacingMax,
-                steps = settings.lineSpacingSteps,
-                colors = readerSliderColors(theme),
+            Row(
                 modifier = Modifier.fillMaxWidth(),
-            )
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                Slider(
+                    value = lineSpacing,
+                    onValueChange = { lineSpacing = it },
+                    onValueChangeFinished = {
+                        onSettingsChange { current -> current.copy(lineSpacing = lineSpacing) }
+                    },
+                    valueRange = settings.lineSpacingMin..settings.lineSpacingMax,
+                    steps = settings.lineSpacingSteps,
+                    colors = readerSliderColors(theme),
+                    modifier = Modifier
+                        .weight(1f)
+                        .padding(horizontal = 10.dp),
+                )
+                SliderValueText(
+                    text = "%.1f".format(lineSpacing),
+                    theme = theme,
+                )
+            }
 
             // 段间距
             SectionLabel(
@@ -456,7 +475,10 @@ fun ReaderSettingsSheet(
             var paragraphSpacing by remember(settings.paragraphSpacing) {
                 mutableFloatStateOf(settings.paragraphSpacing)
             }
-            Row(verticalAlignment = Alignment.CenterVertically) {
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
                 Slider(
                     value = paragraphSpacing,
                     onValueChange = { paragraphSpacing = it },
@@ -468,16 +490,17 @@ fun ReaderSettingsSheet(
                     valueRange = settings.paragraphSpacingMin..settings.paragraphSpacingMax,
                     steps = settings.paragraphSpacingSteps,
                     colors = readerSliderColors(theme),
-                    modifier = Modifier.weight(1f),
+                    modifier = Modifier
+                        .weight(1f)
+                        .padding(horizontal = 10.dp),
                 )
-                Text(
+                SliderValueText(
                     text = if (paragraphSpacing <= 0.06f) {
                         stringResource(R.string.reader_spacing_none)
                     } else {
                         "${(paragraphSpacing * 100).toInt()}%"
                     },
-                    style = TextStyle(color = theme.panelSub, fontSize = 11.sp),
-                    modifier = Modifier.width(44.dp),
+                    theme = theme,
                 )
             }
 
@@ -491,19 +514,30 @@ fun ReaderSettingsSheet(
             var horizontalPadding by remember(settings.horizontalPaddingDp) {
                 mutableFloatStateOf(settings.horizontalPaddingDp)
             }
-            Slider(
-                value = horizontalPadding,
-                onValueChange = { horizontalPadding = it },
-                onValueChangeFinished = {
-                    onSettingsChange { current ->
-                        current.copy(horizontalPaddingDp = horizontalPadding)
-                    }
-                },
-                valueRange = settings.horizontalPaddingMin..settings.horizontalPaddingMax,
-                steps = settings.horizontalPaddingSteps,
-                colors = readerSliderColors(theme),
+            Row(
                 modifier = Modifier.fillMaxWidth(),
-            )
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                Slider(
+                    value = horizontalPadding,
+                    onValueChange = { horizontalPadding = it },
+                    onValueChangeFinished = {
+                        onSettingsChange { current ->
+                            current.copy(horizontalPaddingDp = horizontalPadding)
+                        }
+                    },
+                    valueRange = settings.horizontalPaddingMin..settings.horizontalPaddingMax,
+                    steps = settings.horizontalPaddingSteps,
+                    colors = readerSliderColors(theme),
+                    modifier = Modifier
+                        .weight(1f)
+                        .padding(horizontal = 10.dp),
+                )
+                SliderValueText(
+                    text = "${horizontalPadding.toInt()}dp",
+                    theme = theme,
+                )
+            }
 
             // 亮度
             SectionLabel(
@@ -515,7 +549,10 @@ fun ReaderSettingsSheet(
             var brightness by remember(settings.brightness) {
                 mutableFloatStateOf(settings.brightness)
             }
-            Row(verticalAlignment = Alignment.CenterVertically) {
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
                 Slider(
                     value = brightness,
                     onValueChange = { brightness = it },
@@ -525,16 +562,17 @@ fun ReaderSettingsSheet(
                     valueRange = 0f..1f,
                     steps = settings.brightnessSteps,
                     colors = readerSliderColors(theme),
-                    modifier = Modifier.weight(1f),
+                    modifier = Modifier
+                        .weight(1f)
+                        .padding(horizontal = 10.dp),
                 )
-                Text(
+                SliderValueText(
                     text = if (brightness <= 0.02f) {
                         stringResource(R.string.reader_brightness_follow)
                     } else {
                         "${(brightness * 100).toInt()}%"
                     },
-                    style = TextStyle(color = theme.panelSub, fontSize = 11.sp),
-                    modifier = Modifier.width(44.dp),
+                    theme = theme,
                 )
             }
 
@@ -840,12 +878,29 @@ private fun SectionLabel(
         text = text,
         style = TextStyle(
             color = theme.panelSub,
-            fontSize = 12.sp,
+            fontSize = 14.sp,
             fontWeight = FontWeight.Medium,
         ),
         modifier = modifier
             .fillMaxWidth()
             .padding(vertical = 12.dp),
+    )
+}
+
+/**
+ * 滑块行右侧的数值显示：统一 14sp、48dp 宽、右对齐，保证所有滑块行的数值右缘对齐。
+ */
+@Composable
+private fun SliderValueText(
+    text: String,
+    theme: ReaderTheme,
+    modifier: Modifier = Modifier,
+) {
+    Text(
+        text = text,
+        style = TextStyle(color = theme.panelSub, fontSize = 14.sp),
+        textAlign = TextAlign.End,
+        modifier = modifier.width(48.dp),
     )
 }
 
