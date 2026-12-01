@@ -46,12 +46,15 @@ import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.requiredHeight
+import androidx.compose.foundation.layout.safeDrawing
 import androidx.compose.foundation.layout.safeDrawingPadding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.layout.statusBarsPadding
+import androidx.compose.foundation.layout.WindowInsets
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.Icon
@@ -74,6 +77,7 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.setValue
+import androidx.compose.runtime.SideEffect
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clipToBounds
@@ -280,6 +284,10 @@ private fun ReaderContent(
     }
 
     var barsVisible by remember { mutableStateOf(false) }
+    // 根 Box（fillMaxSize，无任何 padding）的真实全屏高度（px），传给 COVER 翻页让纸张铺满屏幕。
+    var screenHeightPx by remember { mutableFloatStateOf(0f) }
+    // 覆盖翻页的共享几何：供根级全屏层绘制阴影（突破 safeDrawing 高度限制）。
+    val coverFlipState = remember { CoverFlipState() }
     var showToc by remember { mutableStateOf(false) }
     var showSettings by remember { mutableStateOf(false) }
     var showChapterRules by remember { mutableStateOf(false) }
@@ -303,7 +311,223 @@ private fun ReaderContent(
 
     val latestPosition = rememberUpdatedState(state.positionChapter to state.positionOffset)
 
-    Box(modifier = Modifier.fillMaxSize()) {
+    fun notifyPosition() {
+        val current = pager ?: return
+        val page = current.currentPage
+        viewModel.onAction(
+            ReaderAction.OnPageChanged(
+                chapterIndex = current.chapterIndex,
+                charOffset = page?.startOffset ?: 0,
+                percent = current.bookPercent,
+                reachedEnd = current.isAtBookEnd,
+            ),
+        )
+    }
+
+    // 上下连续滚动停止时回写：同步 pager 页索引（顶/底栏、bookPercent 与切回左右模式），
+    // 并把首个可见块的精确字符偏移写进状态，比左右模式的页粒度更准。
+    fun onVerticalPositionChanged(chapterIndex: Int, charOffset: Int) {
+        val current = pager ?: return
+        if (!current.syncTo(chapterIndex = chapterIndex, charOffset = charOffset)) return
+        revision++
+        viewModel.onAction(
+            ReaderAction.OnPageChanged(
+                chapterIndex = current.chapterIndex,
+                charOffset = charOffset,
+                percent = current.bookPercent,
+                reachedEnd = current.isAtBookEnd,
+            ),
+        )
+    }
+
+    fun turnNext() {
+        val current = pager ?: return
+        if (current.goNext()) {
+            revision++
+            verticalNavToken++
+            notifyPosition()
+        } else {
+            barsVisible = true
+        }
+    }
+
+    fun turnPrevious() {
+        val current = pager ?: return
+        if (current.goPrevious()) {
+            revision++
+            verticalNavToken++
+            notifyPosition()
+        }
+    }
+
+    fun jumpToChapter(index: Int) {
+        val current = pager ?: return
+        if (current.jumpToChapter(index)) {
+            revision++
+            verticalNavToken++
+            notifyPosition()
+        }
+    }
+
+    fun jumpToBookmark(chapterIndex: Int, charOffset: Int) {
+        val current = pager ?: return
+        if (current.openAt(chapterIndex = chapterIndex, charOffset = charOffset)) {
+            revision++
+            verticalNavToken++
+            notifyPosition()
+        }
+    }
+
+    /**
+     * 全文搜索：忽略大小写，结果与页码在 Default 调度器计算，避免卡 UI。
+     *
+     * 分两阶段，核心是**避免为没有命中的章节分页**：
+     * 分页（ChapterPaginator.paginate）要用 TextMeasurer 做真实排版测量，是阅读器最昂贵的
+     * 操作。旧实现对每一章都无条件分页，11MB 的书每次搜索等于把整本书重排一遍，所以很慢。
+     * 现在先用纯字符串 indexOf 扫完所有章节（极快），只为「确实有命中」的章节算页号。
+     */
+    fun performSearch(rawQuery: String) {
+        val q = rawQuery.trim()
+        if (q.isEmpty()) {
+            searchResults = emptyList()
+            searching = false
+            return
+        }
+        searching = true
+        val currentPaginator = paginatorState
+        searchScope.launch {
+            val hits = withContext(Dispatchers.Default) {
+                val queryLower = q.lowercase()
+                val queryLen = q.length
+                val maxHits = 500
+                val chapters = content.chapters
+
+                // 第一阶段：纯字符串扫描，不做任何排版测量。
+                data class RawHit(val chapterIndex: Int, val charOffset: Int)
+                val rawHits = ArrayList<RawHit>()
+                for ((index, chapter) in chapters.withIndex()) {
+                    if (rawHits.size >= maxHits) break
+                    val text = chapter.text
+                    if (text.isEmpty()) continue
+                    val textLower = text.lowercase()
+                    var from = 0
+                    while (rawHits.size < maxHits) {
+                        val found = textLower.indexOf(queryLower, from)
+                        if (found < 0) break
+                        rawHits += RawHit(index, found)
+                        from = found + queryLen
+                    }
+                }
+                if (rawHits.isEmpty()) return@withContext ArrayList<SearchHit>()
+
+                // 第二阶段：只为有命中的章节分页（最贵的一步），再用二分查页号。
+                // 命中散布的章节太多时（常见字，如「的」），直接跳过页号计算——
+                // 为 P.XX 这点信息让整本大书重排不值得；UI 对 pageNumber==0 本来就不显示页号行。
+                val hitChapterIndexes = rawHits.map { it.chapterIndex }.distinct()
+                val pagesByChapter = HashMap<Int, List<ReaderPage>>()
+                if (currentPaginator != null && hitChapterIndexes.size <= MAX_SEARCH_PAGE_CHAPTERS) {
+                    for (index in hitChapterIndexes) {
+                        pagesByChapter[index] = currentPaginator.paginate(
+                            chapterIndex = index,
+                            chapter = chapters[index],
+                            startOffset = 0,
+                        )
+                    }
+                }
+
+                val prevLen = 16
+                val nextLen = 28
+                val out = ArrayList<SearchHit>(rawHits.size)
+                for (hit in rawHits) {
+                    val chapter = chapters[hit.chapterIndex]
+                    val text = chapter.text
+                    val found = hit.charOffset
+                    val pageNumber = pagesByChapter[hit.chapterIndex]
+                        ?.let { pageNumberOf(it, found) }
+                        ?: 0
+                    val prevStart = (found - prevLen).coerceAtLeast(0)
+                    val nextEnd = (found + queryLen + nextLen).coerceAtMost(text.length)
+                    val preview = text.substring(prevStart, nextEnd)
+                    out += SearchHit(
+                        chapterIndex = hit.chapterIndex,
+                        chapterTitle = chapter.title,
+                        charOffset = found,
+                        preview = preview,
+                        highlightStart = found - prevStart,
+                        highlightEnd = found - prevStart + queryLen,
+                        pageNumber = pageNumber,
+                    )
+                }
+                out
+            }
+            searchResults = hits
+            searching = false
+        }
+    }
+
+    fun jumpToSearchResult(chapterIndex: Int, charOffset: Int) {
+        val current = pager ?: return
+        if (current.openAt(chapterIndex = chapterIndex, charOffset = charOffset)) {
+            revision++
+            verticalNavToken++
+            notifyPosition()
+        }
+    }
+
+    fun jumpToPageInChapter(progress: Float) {
+        val current = pager ?: return
+        if (current.jumpToPageInChapter(progress)) {
+            revision++
+            verticalNavToken++
+            notifyPosition()
+        }
+    }
+
+    fun jumpToBookPercent(percent: Float) {
+        val current = pager ?: return
+        if (current.jumpToPercent(percent)) {
+            revision++
+            verticalNavToken++
+            notifyPosition()
+        }
+    }
+
+    // 仅显式提交（按键盘搜索键 / 点历史词）时才搜索并记录历史，避免边打字边搜导致拼音片段污染历史。
+    fun submitSearch() {
+        val q = searchQuery.trim()
+        if (q.isEmpty()) return
+        viewModel.addReaderSearchQuery(q)
+        performSearch(searchQuery)
+    }
+
+    fun jumpToPreviousChapter() {
+        val current = pager ?: return
+        if (current.chapterIndex > 0) jumpToChapter(current.chapterIndex - 1)
+    }
+
+    fun jumpToNextChapter() {
+        val current = pager ?: return
+        jumpToChapter(current.chapterIndex + 1)
+    }
+
+    val snapshot = remember(revision, pager) {
+        pager?.let { current ->
+            ReaderSnapshot(
+                page = current.currentPage,
+                chapterIndex = current.chapterIndex,
+                pageIndex = current.pageIndex,
+                pageCount = current.pages.size,
+                chapterTitle = current.chapterTitle,
+                percent = current.bookPercent,
+            )
+        }
+    }
+
+    Box(
+        modifier = Modifier
+            .fillMaxSize()
+            .onSizeChanged { screenHeightPx = it.height.toFloat() },
+    ) {
         ReaderBackground(theme = theme)
         BoxWithConstraints(
             modifier = Modifier
@@ -357,218 +581,6 @@ private fun ReaderContent(
             // 排版参数变化重建了 pager（字号 / 行距 /  padding 等），垂直列表的项高已变、旧滚动
             // 像素失效，触发一次按保存位置的恢复。此 effect 不监听用户滚动，不会与用户操作打架。
             verticalNavToken++
-        }
-
-        fun notifyPosition() {
-            val current = pager ?: return
-            val page = current.currentPage
-            viewModel.onAction(
-                ReaderAction.OnPageChanged(
-                    chapterIndex = current.chapterIndex,
-                    charOffset = page?.startOffset ?: 0,
-                    percent = current.bookPercent,
-                    reachedEnd = current.isAtBookEnd,
-                ),
-            )
-        }
-
-        // 上下连续滚动停止时回写：同步 pager 页索引（顶/底栏、bookPercent 与切回左右模式），
-        // 并把首个可见块的精确字符偏移写进状态，比左右模式的页粒度更准。
-        fun onVerticalPositionChanged(chapterIndex: Int, charOffset: Int) {
-            val current = pager ?: return
-            if (!current.syncTo(chapterIndex = chapterIndex, charOffset = charOffset)) return
-            revision++
-            viewModel.onAction(
-                ReaderAction.OnPageChanged(
-                    chapterIndex = current.chapterIndex,
-                    charOffset = charOffset,
-                    percent = current.bookPercent,
-                    reachedEnd = current.isAtBookEnd,
-                ),
-            )
-        }
-
-        fun turnNext() {
-            val current = pager ?: return
-            if (current.goNext()) {
-                revision++
-                verticalNavToken++
-                notifyPosition()
-            } else {
-                barsVisible = true
-            }
-        }
-
-        fun turnPrevious() {
-            val current = pager ?: return
-            if (current.goPrevious()) {
-                revision++
-                verticalNavToken++
-                notifyPosition()
-            }
-        }
-
-        fun jumpToChapter(index: Int) {
-            val current = pager ?: return
-            if (current.jumpToChapter(index)) {
-                revision++
-                verticalNavToken++
-                notifyPosition()
-            }
-        }
-
-        fun jumpToBookmark(chapterIndex: Int, charOffset: Int) {
-            val current = pager ?: return
-            if (current.openAt(chapterIndex = chapterIndex, charOffset = charOffset)) {
-                revision++
-                verticalNavToken++
-                notifyPosition()
-            }
-        }
-
-        /**
-         * 全文搜索：忽略大小写，结果与页码在 Default 调度器计算，避免卡 UI。
-         *
-         * 分两阶段，核心是**避免为没有命中的章节分页**：
-         * 分页（ChapterPaginator.paginate）要用 TextMeasurer 做真实排版测量，是阅读器最昂贵的
-         * 操作。旧实现对每一章都无条件分页，11MB 的书每次搜索等于把整本书重排一遍，所以很慢。
-         * 现在先用纯字符串 indexOf 扫完所有章节（极快），只为「确实有命中」的章节算页号。
-         */
-        fun performSearch(rawQuery: String) {
-            val q = rawQuery.trim()
-            if (q.isEmpty()) {
-                searchResults = emptyList()
-                searching = false
-                return
-            }
-            searching = true
-            val currentPaginator = paginatorState
-            searchScope.launch {
-                val hits = withContext(Dispatchers.Default) {
-                    val queryLower = q.lowercase()
-                    val queryLen = q.length
-                    val maxHits = 500
-                    val chapters = content.chapters
-
-                    // 第一阶段：纯字符串扫描，不做任何排版测量。
-                    data class RawHit(val chapterIndex: Int, val charOffset: Int)
-                    val rawHits = ArrayList<RawHit>()
-                    for ((index, chapter) in chapters.withIndex()) {
-                        if (rawHits.size >= maxHits) break
-                        val text = chapter.text
-                        if (text.isEmpty()) continue
-                        val textLower = text.lowercase()
-                        var from = 0
-                        while (rawHits.size < maxHits) {
-                            val found = textLower.indexOf(queryLower, from)
-                            if (found < 0) break
-                            rawHits += RawHit(index, found)
-                            from = found + queryLen
-                        }
-                    }
-                    if (rawHits.isEmpty()) return@withContext ArrayList<SearchHit>()
-
-                    // 第二阶段：只为有命中的章节分页（最贵的一步），再用二分查页号。
-                    // 命中散布的章节太多时（常见字，如「的」），直接跳过页号计算——
-                    // 为 P.XX 这点信息让整本大书重排不值得；UI 对 pageNumber==0 本来就不显示页号行。
-                    val hitChapterIndexes = rawHits.map { it.chapterIndex }.distinct()
-                    val pagesByChapter = HashMap<Int, List<ReaderPage>>()
-                    if (currentPaginator != null && hitChapterIndexes.size <= MAX_SEARCH_PAGE_CHAPTERS) {
-                        for (index in hitChapterIndexes) {
-                            pagesByChapter[index] = currentPaginator.paginate(
-                                chapterIndex = index,
-                                chapter = chapters[index],
-                                startOffset = 0,
-                            )
-                        }
-                    }
-
-                    val prevLen = 16
-                    val nextLen = 28
-                    val out = ArrayList<SearchHit>(rawHits.size)
-                    for (hit in rawHits) {
-                        val chapter = chapters[hit.chapterIndex]
-                        val text = chapter.text
-                        val found = hit.charOffset
-                        val pageNumber = pagesByChapter[hit.chapterIndex]
-                            ?.let { pageNumberOf(it, found) }
-                            ?: 0
-                        val prevStart = (found - prevLen).coerceAtLeast(0)
-                        val nextEnd = (found + queryLen + nextLen).coerceAtMost(text.length)
-                        val preview = text.substring(prevStart, nextEnd)
-                        out += SearchHit(
-                            chapterIndex = hit.chapterIndex,
-                            chapterTitle = chapter.title,
-                            charOffset = found,
-                            preview = preview,
-                            highlightStart = found - prevStart,
-                            highlightEnd = found - prevStart + queryLen,
-                            pageNumber = pageNumber,
-                        )
-                    }
-                    out
-                }
-                searchResults = hits
-                searching = false
-            }
-        }
-
-        fun jumpToSearchResult(chapterIndex: Int, charOffset: Int) {
-            val current = pager ?: return
-            if (current.openAt(chapterIndex = chapterIndex, charOffset = charOffset)) {
-                revision++
-                verticalNavToken++
-                notifyPosition()
-            }
-        }
-
-        fun jumpToPageInChapter(progress: Float) {
-            val current = pager ?: return
-            if (current.jumpToPageInChapter(progress)) {
-                revision++
-                verticalNavToken++
-                notifyPosition()
-            }
-        }
-
-        fun jumpToBookPercent(percent: Float) {
-            val current = pager ?: return
-            if (current.jumpToPercent(percent)) {
-                revision++
-                verticalNavToken++
-                notifyPosition()
-            }
-        }
-
-        // 仅显式提交（按键盘搜索键 / 点历史词）时才搜索并记录历史，避免边打字边搜导致拼音片段污染历史。
-        fun submitSearch() {
-            val q = searchQuery.trim()
-            if (q.isEmpty()) return
-            viewModel.addReaderSearchQuery(q)
-            performSearch(searchQuery)
-        }
-
-        fun jumpToPreviousChapter() {
-            val current = pager ?: return
-            if (current.chapterIndex > 0) jumpToChapter(current.chapterIndex - 1)
-        }
-
-        fun jumpToNextChapter() {
-            val current = pager ?: return
-            jumpToChapter(current.chapterIndex + 1)
-        }
-
-        val snapshot = remember(revision, pager) {
-            pager?.let { current ->
-                ReaderSnapshot(
-                    page = current.currentPage,
-                    chapterIndex = current.chapterIndex,
-                    pageIndex = current.pageIndex,
-                    pageCount = current.pages.size,
-                    chapterTitle = current.chapterTitle,
-                    percent = current.bookPercent,
-                )
-            }
         }
 
         val focusRequester = remember { FocusRequester() }
@@ -680,6 +692,8 @@ private fun ReaderContent(
                 CoverPageReader(
                     current = snapshot,
                     pager = currentPager,
+                    screenHeightPx = screenHeightPx,
+                    flipState = coverFlipState,
                     onTurnNext = ::turnNext,
                     onTurnPrevious = ::turnPrevious,
                     onToggleBars = { barsVisible = !barsVisible },
@@ -769,62 +783,6 @@ private fun ReaderContent(
             }
             }
 
-            val currentPage = snapshot?.page
-            val currentPreview = currentPage?.blocks
-                ?.firstOrNull { it is PageBlock.Text || it is PageBlock.Heading }
-                ?.let { block ->
-                    (block as? PageBlock.Text)?.text ?: (block as? PageBlock.Heading)?.text
-                }
-                .orEmpty()
-            val isCurrentBookmarked = remember(snapshot, state.bookmarks) {
-                val page = snapshot?.page
-                page != null && state.bookmarks.any {
-                    it.chapterIndex == snapshot?.chapterIndex && it.charOffset == page.startOffset
-                }
-            }
-
-            ReaderTopBar(
-                visible = barsVisible,
-                theme = theme,
-                bookTitle = state.book?.title.orEmpty(),
-                chapterTitle = snapshot?.chapterTitle.orEmpty(),
-                onBack = {
-                    viewModel.saveNow()
-                    viewModel.output.onNavigateUp()
-                },
-                isBookmarked = isCurrentBookmarked,
-                onToggleBookmark = {
-                    snapshot?.let { s ->
-                        viewModel.onAction(
-                            ReaderAction.ToggleBookmark(
-                                chapterIndex = s.chapterIndex,
-                                charOffset = s.page?.startOffset ?: 0,
-                                percent = s.percent,
-                                chapterTitle = s.chapterTitle,
-                                previewText = currentPreview,
-                            ),
-                        )
-                    }
-                },
-                onSearch = { showSearch = true },
-            )
-
-            ReaderBottomBar(
-                visible = barsVisible,
-                theme = theme,
-                percent = snapshot?.percent ?: state.percent,
-                pageIndex = snapshot?.pageIndex ?: 0,
-                pageCount = snapshot?.pageCount ?: 0,
-                hasPreviousChapter = (snapshot?.chapterIndex ?: 0) > 0,
-                hasNextChapter = (snapshot?.chapterIndex ?: 0) < content.chapters.lastIndex,
-                progressScope = settings.progressScope,
-                onSeekBook = ::jumpToBookPercent,
-                onSeekChapter = ::jumpToPageInChapter,
-                onPreviousChapter = ::jumpToPreviousChapter,
-                onNextChapter = ::jumpToNextChapter,
-                onToc = { showToc = true },
-                onSettings = { showSettings = true },
-            )
         }
 
         if (showToc) {
@@ -949,6 +907,76 @@ private fun ReaderContent(
                 onDismiss = { showSettings = false },
             )
         }
+        }
+
+        // 覆盖翻页阴影：在根级全屏层绘制（坐标原点即屏幕 (0,0)、高度取全屏），
+        // 突破 safeDrawing 容器高度无法溢出到导航栏的限制，阴影从屏幕顶连续铺到屏幕底。
+        CoverFlipShadowOverlay(state = coverFlipState)
+
+        // 顶/底栏提升到根级、绘制在阴影之后：确保栏及其背景盖在翻页阴影之上（否则阴影会压穿底栏）。
+        // 用 safeDrawingPadding 的全屏 Box 包裹，栏的定位与原先在 BoxWithConstraints 内完全一致；
+        // 空白区域无 pointerInput，不消费触摸，不会挡住页面翻页点击。
+        Box(
+            modifier = Modifier
+                .fillMaxSize()
+                .safeDrawingPadding(),
+        ) {
+            val currentPage = snapshot?.page
+            val currentPreview = currentPage?.blocks
+                ?.firstOrNull { it is PageBlock.Text || it is PageBlock.Heading }
+                ?.let { block ->
+                    (block as? PageBlock.Text)?.text ?: (block as? PageBlock.Heading)?.text
+                }
+                .orEmpty()
+            val isCurrentBookmarked = remember(snapshot, state.bookmarks) {
+                val page = snapshot?.page
+                page != null && state.bookmarks.any {
+                    it.chapterIndex == snapshot?.chapterIndex && it.charOffset == page.startOffset
+                }
+            }
+
+            ReaderTopBar(
+                visible = barsVisible,
+                theme = theme,
+                bookTitle = state.book?.title.orEmpty(),
+                chapterTitle = snapshot?.chapterTitle.orEmpty(),
+                onBack = {
+                    viewModel.saveNow()
+                    viewModel.output.onNavigateUp()
+                },
+                isBookmarked = isCurrentBookmarked,
+                onToggleBookmark = {
+                    snapshot?.let { s ->
+                        viewModel.onAction(
+                            ReaderAction.ToggleBookmark(
+                                chapterIndex = s.chapterIndex,
+                                charOffset = s.page?.startOffset ?: 0,
+                                percent = s.percent,
+                                chapterTitle = s.chapterTitle,
+                                previewText = currentPreview,
+                            ),
+                        )
+                    }
+                },
+                onSearch = { showSearch = true },
+            )
+
+            ReaderBottomBar(
+                visible = barsVisible,
+                theme = theme,
+                percent = snapshot?.percent ?: state.percent,
+                pageIndex = snapshot?.pageIndex ?: 0,
+                pageCount = snapshot?.pageCount ?: 0,
+                hasPreviousChapter = (snapshot?.chapterIndex ?: 0) > 0,
+                hasNextChapter = (snapshot?.chapterIndex ?: 0) < content.chapters.lastIndex,
+                progressScope = settings.progressScope,
+                onSeekBook = ::jumpToBookPercent,
+                onSeekChapter = ::jumpToPageInChapter,
+                onPreviousChapter = ::jumpToPreviousChapter,
+                onNextChapter = ::jumpToNextChapter,
+                onToc = { showToc = true },
+                onSettings = { showSettings = true },
+            )
         }
 
         // 顶栏 / 底栏的纯色背景延伸到状态栏 / 导航栏区域，与栏体拼接成一整块，消除系统栏处的割裂
@@ -1342,6 +1370,19 @@ private fun ReaderVerticalPager(
 private enum class CoverDragDir { Next, Prev }
 
 /**
+ * 覆盖翻页的共享几何状态。翻页纸张 / 阴影被限制在 safeDrawing 容器内，高度无法溢出到导航栏，
+ * 因此把绘制所需的几何（容器宽、上层水平偏移、纸张全屏高度、是否在翻页）提升到根级，
+ * 由根级全屏层 [CoverFlipShadowOverlay] 绘制阴影——根级坐标原点即屏幕 (0,0)，高度直接用全屏，
+ * 必然能延伸到屏幕最底端（状态栏 / 导航栏后）。
+ */
+private class CoverFlipState {
+    var containerWidth by mutableFloatStateOf(0f)
+    var topOffsetX by mutableFloatStateOf(0f)
+    var paperFullHeightPx by mutableFloatStateOf(0f)
+    var isFlipping by mutableStateOf(false)
+}
+
+/**
  * 跟手的覆盖翻页：下层始终静止显示当前页，上层是相邻页的预览，跟随手指水平移动，
  * 后缘带投影（纸张盖上来的层次感）。松手超过半屏则完成翻页，否则回弹；点击两侧
  * 也播放一次覆盖动画再翻页。
@@ -1353,6 +1394,10 @@ private enum class CoverDragDir { Next, Prev }
 private fun CoverPageReader(
     current: ReaderSnapshot,
     pager: ReaderPager,
+    // 根 Box 实测的真实全屏高度（px），用于让翻页纸张 / 阴影铺满整个屏幕（含状态栏、导航栏后）。
+    screenHeightPx: Float,
+    // 共享翻页几何：同步到根级，供根级全屏层绘制阴影以突破 safeDrawing 高度限制。
+    flipState: CoverFlipState,
     onTurnNext: () -> Unit,
     onTurnPrevious: () -> Unit,
     onToggleBars: () -> Unit,
@@ -1382,6 +1427,18 @@ private fun CoverPageReader(
     // 松手 / 点击后的 settle 动画句柄，新一次拖动开始时取消。
     var settleJob by remember { mutableStateOf<Job?>(null) }
 
+    // 容器高度（px）：根 Box onSizeChanged 回调，仅作首帧 screenHeightPx 未到位时的回退兜底。
+    var containerHeight by remember { mutableFloatStateOf(0f) }
+    val density = LocalDensity.current
+    // 翻页纸张纵向突破 safeDrawing：根容器在 safeDrawing 区（顶部已被推下状态栏高度），
+    // 背景 / 阴影向上偏移到屏幕顶、向下用全屏高度铺满到屏幕底，实现沉浸。
+    // 顶部偏移用 safeDrawing.getTop（可靠）；总高度用父级根 Box 实测的 screenHeightPx（= 真实全屏像素），
+    // 不依赖 getBottom（部分手势导航设备上返回 0，会导致底部差一截）。
+    val statusBarInsetPx = WindowInsets.safeDrawing.getTop(density).toFloat()
+    val paperFullHeightPx = screenHeightPx.takeIf { it > 0f }
+        ?: (containerHeight + statusBarInsetPx + WindowInsets.safeDrawing.getBottom(density))
+    val paperOffsetY = -statusBarInsetPx
+
     val peekSnapshot = peeked?.let {
         ReaderSnapshot(
             page = it.page,
@@ -1399,6 +1456,14 @@ private fun CoverPageReader(
         null -> 0f
         CoverDragDir.Next -> dragAmount
         CoverDragDir.Prev -> -containerWidth + dragAmount
+    }
+    // 把翻页几何同步到根级共享状态，供根级全屏层 [CoverFlipShadowOverlay] 绘制阴影
+    // （根级坐标原点即屏幕 (0,0)，阴影可铺满到屏幕最底端，突破 safeDrawing 高度限制）。
+    SideEffect {
+        flipState.containerWidth = containerWidth
+        flipState.topOffsetX = topOffsetX
+        flipState.paperFullHeightPx = paperFullHeightPx
+        flipState.isFlipping = dragDir != null
     }
     // 下层(静止、被盖住的一页)：Next 时是下一页，Prev 时是当前页；静止时无下层。
     val lowerSnapshot = when (dragDir) {
@@ -1436,8 +1501,10 @@ private fun CoverPageReader(
     Box(
         modifier = Modifier
             .fillMaxSize()
-            .clipToBounds()
-            .onSizeChanged { containerWidth = it.width.toFloat() }
+            .onSizeChanged {
+                containerWidth = it.width.toFloat()
+                containerHeight = it.height.toFloat()
+            }
             .pointerInput(pager, oneHandMode) {
                 detectTapGestures { tapOffset ->
                     if (settleJob?.isActive == true) return@detectTapGestures
@@ -1494,7 +1561,9 @@ private fun CoverPageReader(
                             dragAmount = 0f
                             return@detectHorizontalDragGestures
                         }
-                        val threshold = containerWidth * 0.5f
+                        // 与 SLIDE 平移模式一致：累计滑动超过 40dp 即判定翻页。
+                        // density 在 Composable 上下文取好，这里闭包引用即可（onDragEnd 非 @Composable，不能再调 LocalDensity.current）。
+                        val threshold = with(density) { 40.dp.toPx() }
                         val willTurn = when (dir) {
                             CoverDragDir.Next -> dragAmount < -threshold
                             CoverDragDir.Prev -> dragAmount > threshold
@@ -1533,29 +1602,30 @@ private fun CoverPageReader(
                 justifyText = justifyText,
                 showChapterTitle = showChapterTitle,
                 showTimeBattery = showTimeBattery,
+                // 下层是被盖住的预览页，不画页脚，避免与上层页脚重叠出现两个时间 / 两个页码。
+                showFooter = false,
             )
         }
 
-        // 阴影：上层右边缘投到下层上的投影。画在下层之上、上层之下，钉在交界（上层右边缘 =
-        // topOffsetX + containerWidth），深色贴交界、向右渐淡到露出的下层里。上层不透明，重叠处会被盖住。
-        if (dragDir != null) {
-            CoverPageEdgeShadow(
-                alpha = 0.28f,
-                modifier = Modifier
-                    .fillMaxHeight()
-                    .width(28.dp)
-                    .offset { IntOffset((topOffsetX + containerWidth).roundToInt(), 0) },
-            )
-        }
+        // 阴影改由根级全屏层 [CoverFlipShadowOverlay] 绘制（见 ReaderContent 根 Box）：
+        // 本容器在 safeDrawing 区内，高度无法溢出到导航栏；提到根级后坐标原点即屏幕 (0,0)、
+        // 高度取全屏，阴影才能从屏幕顶连续延伸到屏幕底。
 
-        // 上层：跟随手指移动的一页（Next=当前页滑出，Prev=上一页滑入），不透明底色盖住下层。
-        // 注意：offset 必须在 background 外层，否则底色钉在原位不随手指移动，会永久盖住下层。
+        // 上层：跟随手指移动的一页（Next=当前页滑出，Prev=上一页滑入）。
+        // 不透明底色纵向突破 safeDrawing，延伸到屏幕顶/底（状态栏/导航栏后）实现沉浸；
+        // 文字仍在 safeDrawing 原位，避让状态栏与导航栏图标。
         Box(
             modifier = Modifier
                 .fillMaxSize()
-                .offset { IntOffset(topOffsetX.roundToInt(), 0) }
-                .background(theme.background),
+                .offset { IntOffset(topOffsetX.roundToInt(), 0) },
         ) {
+            Box(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .offset { IntOffset(0, paperOffsetY.roundToInt()) }
+                    .requiredHeight(with(density) { paperFullHeightPx.toDp() })
+                    .background(theme.background),
+            )
             ReaderPageLayout(
                 snapshot = upperSnapshot,
                 content = content,
@@ -1594,6 +1664,29 @@ private fun CoverPageEdgeShadow(
     )
 }
 
+/**
+ * 根级全屏层绘制的覆盖翻页阴影。放在根 Box（全屏）里，坐标原点即屏幕 (0,0)，
+ * 高度直接取 [CoverFlipState.paperFullHeightPx]（全屏高度），因此阴影从屏幕顶连续延伸到屏幕底，
+ * 突破 safeDrawing 容器无法溢出到导航栏的限制。位置钉在上层右边缘（topOffsetX + containerWidth）。
+ */
+@Composable
+private fun CoverFlipShadowOverlay(state: CoverFlipState) {
+    if (!state.isFlipping) return
+    val density = LocalDensity.current
+    CoverPageEdgeShadow(
+        alpha = 0.28f,
+        modifier = Modifier
+            .width(28.dp)
+            .requiredHeight(with(density) { state.paperFullHeightPx.toDp() })
+            .offset {
+                IntOffset(
+                    (state.topOffsetX + state.containerWidth).roundToInt(),
+                    0,
+                )
+            },
+    )
+}
+
 @Composable
 private fun ReaderPageLayout(
     snapshot: ReaderSnapshot?,
@@ -1608,6 +1701,8 @@ private fun ReaderPageLayout(
     justifyText: Boolean,
     showChapterTitle: Boolean,
     showTimeBattery: Boolean,
+    // 是否绘制底部页脚（页码 / 时间电量）。覆盖翻页时下层是被盖住的预览页，关掉页脚避免与上层重叠出现两个时间。
+    showFooter: Boolean = true,
 ) {
     Box(modifier = Modifier.fillMaxSize()) {
         Column(
@@ -1659,30 +1754,32 @@ private fun ReaderPageLayout(
                 }
             }
 
-            Row(
-                modifier = Modifier
-                    .align(Alignment.BottomCenter)
-                    .fillMaxWidth()
-                    .padding(
-                        start = horizontalPadding,
-                        end = horizontalPadding,
-                        bottom = PageBottomPadding,
-                    )
-                    .height(PageFooterHeight),
-                verticalAlignment = Alignment.CenterVertically,
-            ) {
-                Text(
-                    text = "${snapshot.pageIndex + 1} / ${snapshot.pageCount}",
-                    style = TextStyle(color = theme.secondaryText.copy(alpha = 0.75f), fontSize = 11.sp),
-                    maxLines = 1,
-                    modifier = Modifier.weight(1f),
-                )
-                if (showTimeBattery) {
+            if (showFooter) {
+                Row(
+                    modifier = Modifier
+                        .align(Alignment.BottomCenter)
+                        .fillMaxWidth()
+                        .padding(
+                            start = horizontalPadding,
+                            end = horizontalPadding,
+                            bottom = PageBottomPadding,
+                        )
+                        .height(PageFooterHeight),
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
                     Text(
-                        text = readerStatusText(enabled = true),
+                        text = "${snapshot.pageIndex + 1} / ${snapshot.pageCount}",
                         style = TextStyle(color = theme.secondaryText.copy(alpha = 0.75f), fontSize = 11.sp),
                         maxLines = 1,
+                        modifier = Modifier.weight(1f),
                     )
+                    if (showTimeBattery) {
+                        Text(
+                            text = readerStatusText(enabled = true),
+                            style = TextStyle(color = theme.secondaryText.copy(alpha = 0.75f), fontSize = 11.sp),
+                            maxLines = 1,
+                        )
+                    }
                 }
             }
         }
