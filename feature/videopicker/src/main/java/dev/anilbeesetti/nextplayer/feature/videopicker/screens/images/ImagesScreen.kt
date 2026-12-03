@@ -10,6 +10,7 @@ import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.lazy.grid.LazyGridState
 import androidx.compose.foundation.lazy.grid.rememberLazyGridState
@@ -52,6 +53,7 @@ import androidx.lifecycle.compose.LifecycleResumeEffect
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import dev.anilbeesetti.nextplayer.core.common.extensions.hasAllFilesAccess
 import dev.anilbeesetti.nextplayer.core.common.extensions.openAllFilesAccessSettings
+import dev.anilbeesetti.nextplayer.core.data.service.TwitterImageOrganizeService
 import dev.anilbeesetti.nextplayer.core.model.ImageFile
 import dev.anilbeesetti.nextplayer.core.ui.R
 import dev.anilbeesetti.nextplayer.core.ui.components.BindTopLevelBottomBarVisible
@@ -177,6 +179,16 @@ internal fun ImagesScreenContent(
                         .ifEmpty { listOf(target) }
                     viewerImagePath = target.path
                 }
+            },
+            secondaryIconRes = if (state.preferences.showLegacyShelfImport) {
+                R.drawable.ic_x_logo
+            } else {
+                null
+            },
+            secondaryOnClick = if (state.preferences.showLegacyShelfImport) {
+                { onAction(ImagesAction.OrganizeTwitterImages) }
+            } else {
+                null
             },
         )
     }
@@ -545,6 +557,13 @@ internal fun ImagesScreenContent(
             dismissButton = { CancelButton(onClick = { showDeleteConfirmation = false }) },
         )
     }
+
+    state.twitterOrganizeResult?.let { result ->
+        TwitterOrganizeResultDialog(
+            result = result,
+            onDismiss = { onAction(ImagesAction.DismissTwitterOrganizeResult) },
+        )
+    }
 }
 
 @Composable
@@ -613,3 +632,58 @@ private fun ImageFile.toSelectionItem() = SelectionItem.Video(
     uriString = uriString,
     path = path,
 )
+
+@Composable
+private fun TwitterOrganizeResultDialog(
+    result: TwitterImageOrganizeService.OrganizeResult,
+    onDismiss: () -> Unit,
+) {
+    NextDialog(
+        onDismissRequest = onDismiss,
+        title = { Text("X 图片整理结果", modifier = Modifier.fillMaxWidth()) },
+        confirmButton = {
+            TextButton(onClick = onDismiss) { Text(stringResource(R.string.okay)) }
+        },
+        content = {
+            Column(
+                modifier = Modifier
+                    .heightIn(max = 380.dp)
+                    .verticalScroll(rememberScrollState()),
+                verticalArrangement = Arrangement.spacedBy(6.dp),
+            ) {
+                Text(
+                    text = "共扫描 ${result.totalScanned} 张，成功移动 ${result.moved} 张，" +
+                        "未匹配 ${result.unmatched} 张，失败 ${result.failed.size} 张",
+                    style = MaterialTheme.typography.titleSmall,
+                )
+                if (result.movedByTarget.isNotEmpty()) {
+                    Text("已移动到：", style = MaterialTheme.typography.bodyMedium)
+                    result.movedByTarget.forEach { (path, count) ->
+                        Text("· $path：$count 张", style = MaterialTheme.typography.bodySmall)
+                    }
+                }
+                if (result.failed.isNotEmpty()) {
+                    Text(
+                        "移动失败 ${result.failed.size} 张：",
+                        style = MaterialTheme.typography.bodyMedium,
+                    )
+                    result.failed.take(8).forEach {
+                        Text("  · $it", style = MaterialTheme.typography.bodySmall)
+                    }
+                    if (result.failed.size > 8) {
+                        Text(
+                            "  ……还有 ${result.failed.size - 8} 张",
+                            style = MaterialTheme.typography.bodySmall,
+                        )
+                    }
+                }
+                if (result.totalScanned == 0) {
+                    Text(
+                        "Twitter 目录里没有找到图片，或尚未在「管理图片文件夹」中配置目标目录。",
+                        style = MaterialTheme.typography.bodyMedium,
+                    )
+                }
+            }
+        },
+    )
+}

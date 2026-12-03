@@ -10,6 +10,7 @@ import dev.anilbeesetti.nextplayer.core.common.extensions.hasAllFilesAccess
 import dev.anilbeesetti.nextplayer.core.common.extensions.prettyName
 import dev.anilbeesetti.nextplayer.core.common.service.system.SystemService
 import dev.anilbeesetti.nextplayer.core.data.repository.PreferencesRepository
+import dev.anilbeesetti.nextplayer.core.data.service.TwitterImageOrganizeService
 import dev.anilbeesetti.nextplayer.core.media.index.ImageFileIndex
 import dev.anilbeesetti.nextplayer.core.media.services.MediaOperationsService
 import dev.anilbeesetti.nextplayer.core.media.services.TransferEvent
@@ -45,6 +46,7 @@ class ImagesViewModel(
     private val imageFileIndex: ImageFileIndex,
     private val preferencesRepository: PreferencesRepository,
     private val mediaOperationsService: MediaOperationsService,
+    private val twitterImageOrganizeService: TwitterImageOrganizeService,
     private val systemService: SystemService,
     private val context: Context,
     @Named(DiQualifiers.DEFAULT_DISPATCHER) private val defaultDispatcher: CoroutineDispatcher,
@@ -69,21 +71,32 @@ class ImagesViewModel(
     private val imagesInternal = MutableStateFlow<List<ImageFile>?>(null)
     private val refreshing = MutableStateFlow(false)
     private val transferFlowState = MutableStateFlow<TransferFlowState>(TransferFlowState.Idle)
+    private val twitterOrganizeResult =
+        MutableStateFlow<TwitterImageOrganizeService.OrganizeResult?>(null)
 
     private var transferJob: Job? = null
+
+    // combine 的类型安全重载最多接受 5 个 flow；把刷新与整理结果先合并成一对，
+    // 保持主 combine 为 5 个参数，避免退化为 Array<Any?> 重载导致类型推断失败。
+    private val refreshOrganizeState =
+        combine(refreshing, twitterOrganizeResult) { isRefreshing, result ->
+            isRefreshing to result
+        }
 
     val state: StateFlow<ImagesUiState> = combine(
         folderPath,
         imagesInternal,
         preferencesRepository.applicationPreferences,
-        refreshing,
+        refreshOrganizeState,
         transferFlowState,
-    ) { path, images, preferences, isRefreshing, transferFlow ->
+    ) { path, images, preferences, refreshOrganize, transferFlow ->
+        val (isRefreshing, organizeResult) = refreshOrganize
         images.toUiState(
             path = path,
             preferences = preferences,
             refreshing = isRefreshing,
             transferFlow = transferFlow,
+            twitterOrganizeResult = organizeResult,
         )
     }
         .flowOn(defaultDispatcher)
@@ -174,6 +187,10 @@ class ImagesViewModel(
                 transferJob = null
                 transferFlowState.value = TransferFlowState.Idle
             }
+
+            ImagesAction.OrganizeTwitterImages -> organizeTwitterImages()
+
+            ImagesAction.DismissTwitterOrganizeResult -> twitterOrganizeResult.value = null
         }
     }
 
@@ -214,6 +231,15 @@ class ImagesViewModel(
     /** 页面从后台恢复时强制刷新当前文件夹，清掉第三方改名/删除后已不存在的文件。 */
     fun refreshOnResume() {
         if (context.hasAllFilesAccess()) refresh(force = true, silent = true)
+    }
+
+    private fun organizeTwitterImages() {
+        viewModelScope.launch(defaultDispatcher) {
+            val result = twitterImageOrganizeService.organize()
+            twitterOrganizeResult.value = result
+            // 文件移动后刷新图片索引，让列表反映新位置。
+            if (result.moved > 0) refresh(force = true, silent = true)
+        }
     }
 
     private fun markImageViewed(path: String) {
@@ -377,6 +403,7 @@ class ImagesViewModel(
         preferences: ApplicationPreferences,
         refreshing: Boolean,
         transferFlow: TransferFlowState,
+        twitterOrganizeResult: TwitterImageOrganizeService.OrganizeResult?,
     ): ImagesUiState {
         val imagePreferences = preferences.toImagePreferences()
         val roots = preferences.imageFolders.map(::normalizePath).toSet()
@@ -427,6 +454,7 @@ class ImagesViewModel(
             hasAllFilesAccess = context.hasAllFilesAccess(),
             refreshing = refreshing,
             transferFlow = transferFlow,
+            twitterOrganizeResult = twitterOrganizeResult,
         )
     }
 
@@ -532,6 +560,8 @@ data class ImagesUiState(
     val hasAllFilesAccess: Boolean = true,
     val refreshing: Boolean = false,
     val transferFlow: TransferFlowState = TransferFlowState.Idle,
+    /** X 图片整理结果，非空时弹出结果对话框。 */
+    val twitterOrganizeResult: TwitterImageOrganizeService.OrganizeResult? = null,
 )
 
 private data class ImagesTree(val folders: List<Folder>, val directImages: List<ImageFile>)
@@ -555,6 +585,8 @@ sealed interface ImagesAction {
     data class MoveSelected(val items: Set<SelectionItem>) : ImagesAction
     data object CancelTransfer : ImagesAction
     data object Refresh : ImagesAction
+    data object OrganizeTwitterImages : ImagesAction
+    data object DismissTwitterOrganizeResult : ImagesAction
 }
 
 private fun normalizePath(path: String): String = path.trimEnd('/').ifEmpty { "/" }

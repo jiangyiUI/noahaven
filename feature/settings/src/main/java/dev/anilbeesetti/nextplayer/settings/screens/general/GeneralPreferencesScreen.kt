@@ -41,7 +41,6 @@ import dev.anilbeesetti.nextplayer.core.ui.components.tvListFocus
 import dev.anilbeesetti.nextplayer.core.ui.designsystem.NextIcons
 import dev.anilbeesetti.nextplayer.settings.backup.LegacyShelfImportService.LegacyShelfImportPreview
 import dev.anilbeesetti.nextplayer.settings.backup.ReadingProgressImportService.ReadingProgressPreview
-import dev.anilbeesetti.nextplayer.settings.backup.TwitterImageOrganizeService
 import java.text.SimpleDateFormat
 import java.util.Date
 import java.util.Locale
@@ -223,15 +222,6 @@ private fun GeneralPreferencesScreenContent(
                                 ),
                             )
                         },
-                    )
-                    ClickablePreferenceItem(
-                        title = "X图片整理归类",
-                        description = "一键整理 /storage/emulated/0/Pictures/Twitter 目录下图片",
-                        icon = NextIcons.Folder,
-                        enabled = !state.isBusy,
-                        onClick = {
-                            onAction(GeneralPreferencesUiEvent.OrganizeTwitterImages)
-                        },
                         isLastItem = true,
                     )
                 }
@@ -345,13 +335,6 @@ private fun GeneralPreferencesScreenContent(
                 preview = preview,
                 onConfirm = { onAction(GeneralPreferencesUiEvent.ConfirmProgressImport) },
                 onDismiss = { onAction(GeneralPreferencesUiEvent.DismissProgressPreview) },
-            )
-        }
-
-        state.twitterOrganizeResult?.let { result ->
-            TwitterOrganizeResultDialog(
-                result = result,
-                onDismiss = { onAction(GeneralPreferencesUiEvent.DismissTwitterOrganizeResult) },
             )
         }
     }
@@ -474,61 +457,6 @@ private fun ProgressImportPreviewDialog(
                             style = MaterialTheme.typography.bodySmall,
                         )
                     }
-                }
-            }
-        },
-    )
-}
-
-@Composable
-private fun TwitterOrganizeResultDialog(
-    result: TwitterImageOrganizeService.OrganizeResult,
-    onDismiss: () -> Unit,
-) {
-    NextDialog(
-        onDismissRequest = onDismiss,
-        title = { Text("X 图片整理结果", modifier = Modifier.fillMaxWidth()) },
-        confirmButton = {
-            TextButton(onClick = onDismiss) { Text("知道了") }
-        },
-        content = {
-            Column(
-                modifier = Modifier
-                    .heightIn(max = 380.dp)
-                    .verticalScroll(rememberScrollState()),
-                verticalArrangement = Arrangement.spacedBy(6.dp),
-            ) {
-                Text(
-                    "共扫描 ${result.totalScanned} 张，成功移动 ${result.moved} 张，" +
-                        "未匹配 ${result.unmatched} 张，失败 ${result.failed.size} 张",
-                    style = MaterialTheme.typography.titleSmall,
-                )
-                if (result.movedByTarget.isNotEmpty()) {
-                    Text("已移动到：", style = MaterialTheme.typography.bodyMedium)
-                    result.movedByTarget.forEach { (path, count) ->
-                        Text("· $path：$count 张", style = MaterialTheme.typography.bodySmall)
-                    }
-                }
-                if (result.failed.isNotEmpty()) {
-                    Text(
-                        "移动失败 ${result.failed.size} 张：",
-                        style = MaterialTheme.typography.bodyMedium,
-                    )
-                    result.failed.take(8).forEach {
-                        Text("  · $it", style = MaterialTheme.typography.bodySmall)
-                    }
-                    if (result.failed.size > 8) {
-                        Text(
-                            "  ……还有 ${result.failed.size - 8} 张",
-                            style = MaterialTheme.typography.bodySmall,
-                        )
-                    }
-                }
-                if (result.totalScanned == 0) {
-                    Text(
-                        "Twitter 目录里没有找到图片，或尚未在「管理图片文件夹」中配置目标目录。",
-                        style = MaterialTheme.typography.bodyMedium,
-                    )
                 }
             }
         },

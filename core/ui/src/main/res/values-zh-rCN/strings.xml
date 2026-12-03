@@ -18,7 +18,6 @@
     <string name="settings_reading_progress_import_success">阅读进度同步完成</string>
     <string name="settings_reading_progress_import_failed">无法识别备份文件，阅读进度同步失败</string>
     <string name="settings_reading_progress_import_empty">备份里没有可同步的阅读进度</string>
-    <string name="twitter_organize_failed">整理 Twitter 图片失败，请重试。</string>
     <string name="about_name">关于</string>
     <string name="about_legacy_import_enabled">已开启书架导入入口（常规设置）</string>
     <string name="menu">菜单</string>

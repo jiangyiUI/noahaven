@@ -21,7 +21,12 @@ class LibraryTabsViewModel(
         .stateIn(
             scope = viewModelScope,
             started = SharingStarted.WhileSubscribed(5_000),
-            initialValue = MediaLibraryTab.defaultOrder,
+            // 首帧就读已加载的真实顺序，而不是写死的 defaultOrder。否则首帧 order 先等于
+            // [IMAGES, COMICS]，ImagesScreen 会先组合并绑定带 X 的 FAB，等真实顺序（如用户
+            // 把 COMICS 排第一）发射后才切走，造成 X 按钮在漫画页「先显示后隐藏」地闪一下。
+            initialValue = MediaLibraryTab.sanitize(
+                preferencesRepository.applicationPreferences.value.imageLibraryTabOrder,
+            ),
         )
 
     fun moveTab(fromIndex: Int, toIndex: Int) {

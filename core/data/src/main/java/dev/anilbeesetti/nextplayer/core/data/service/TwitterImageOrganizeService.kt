@@ -1,4 +1,4 @@
-package dev.anilbeesetti.nextplayer.settings.backup
+package dev.anilbeesetti.nextplayer.core.data.service
 
 import dev.anilbeesetti.nextplayer.core.data.repository.PreferencesRepository
 import java.io.File

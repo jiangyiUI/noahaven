@@ -1,0 +1,15 @@
+<vector xmlns:android="http://schemas.android.com/apk/res/android"
+    android:width="24dp"
+    android:height="24dp"
+    android:viewportWidth="1279"
+    android:viewportHeight="1194">
+    <!-- 原始 X 图标路径填满整个 viewport、没有内部留白，在 FAB 里会显得比 Material 图标大。
+         这里把 viewport 四周各扩出约 2dp 等效留白，并把原路径平移到中心，与 Material 图标惯例对齐。 -->
+    <group
+        android:translateX="91"
+        android:translateY="85">
+        <path
+            android:fillColor="#FFFFFFFF"
+            android:pathData="M864.073143 0h168.228571l-367.542857 422.473143L1097.142857 997.376h-338.541714l-265.179429-348.672-303.433143 348.708571H21.650286l393.142857-451.913142L0 0h347.136l239.689143 318.72L864.036571 0z m-59.062857 896.109714h93.257143L296.448 95.926857H196.461714l608.548572 800.182857z" />
+    </group>
+</vector>

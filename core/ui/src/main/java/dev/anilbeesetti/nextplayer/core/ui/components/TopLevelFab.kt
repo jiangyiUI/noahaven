@@ -20,6 +20,16 @@ data class TopLevelFabState(
     val icon: ImageVector,
     val onClick: () -> Unit,
     val upFocusRequester: FocusRequester = FocusRequester.Default,
+    /** 次要 FAB（渲染在主 FAB 上方），不需要时为 null。 */
+    val secondary: TopLevelFabSecondary? = null,
+)
+
+/**
+ * 次要 FAB 描述。icon 用 drawable 资源 id（而非 ImageVector），以便使用非 Material 图标。
+ */
+data class TopLevelFabSecondary(
+    val iconRes: Int,
+    val onClick: () -> Unit,
 )
 
 val LocalTopLevelFabSetter = compositionLocalOf<(String, TopLevelFabState?) -> Unit> { { _, _ -> } }
@@ -43,16 +53,21 @@ fun BindTopLevelFab(
     key: String,
     icon: ImageVector,
     upFocusRequester: FocusRequester = FocusRequester.Default,
+    secondaryIconRes: Int? = null,
+    secondaryOnClick: (() -> Unit)? = null,
     onClick: () -> Unit,
 ) {
     val setter = LocalTopLevelFabSetter.current
     val currentOnClick = rememberUpdatedState(newValue = onClick)
+    val currentSecondaryOnClick = rememberUpdatedState(newValue = secondaryOnClick)
 
     DisposableEffect(
         key,
         icon,
         upFocusRequester,
         setter,
+        secondaryIconRes,
+        secondaryOnClick,
     ) {
         setter(
             key,
@@ -60,6 +75,14 @@ fun BindTopLevelFab(
                 icon = icon,
                 onClick = { currentOnClick.value() },
                 upFocusRequester = upFocusRequester,
+                secondary = secondaryIconRes?.let { res ->
+                    currentSecondaryOnClick.value?.let { onClick ->
+                        TopLevelFabSecondary(
+                            iconRes = res,
+                            onClick = { onClick() },
+                        )
+                    }
+                },
             ),
         )
         onDispose {

@@ -47,6 +47,7 @@ import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.FloatingActionButton
 import androidx.compose.material3.Icon
+import androidx.compose.ui.res.painterResource
 import androidx.compose.material3.LocalContentColor
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.NavigationRail
@@ -548,63 +549,81 @@ fun NextNavigationBar(
         }
 
         fabState?.let { fab ->
-            FloatingActionButton(
-                onClick = fab.onClick,
+            Column(
                 modifier = Modifier
                     .align(alignment = Alignment.BottomEnd)
                     // 手机端 FAB 悬浮在全宽胶囊上方 30dp；offset 只平移视觉与触摸位置，
                     // 布局占位不变。平板 showFabOnly 无胶囊，保持右下角原位。
                     .thenIf(condition = !showFabOnly) {
                         offset(y = -(NavigationBarHeight + FabGapAboveBar))
-                    }
-                    .testTag(tag = "top_level_fab")
-                    .focusRequester(focusRequester = fabFocusRequester)
-                    .tvFocusRing(shape = MaterialTheme.shapes.large)
-                    .focusProperties {
-                        if (isTv) {
-                            up =
-                                fab.upFocusRequester.takeUnless { it == FocusRequester.Default }
-                                    ?: contentFocusRequester
-                        }
                     },
-                shape = MaterialTheme.shapes.large,
+                horizontalAlignment = Alignment.End,
+                verticalArrangement = Arrangement.spacedBy(12.dp),
             ) {
-                AnimatedContent(
-                    targetState = fab,
-                    transitionSpec = {
-                        fadeIn(
-                            animationSpec = tween(
-                                durationMillis = 250,
-                                easing = FastOutSlowInEasing,
-                            ),
-                        ) +
-                            scaleIn(
-                                animationSpec = tween(
-                                    durationMillis = 250,
-                                    easing = FastOutSlowInEasing,
-                                ),
-                                initialScale = 0.25f,
-                            ) togetherWith
-                            fadeOut(
+                fab.secondary?.let { sec ->
+                    FloatingActionButton(
+                        onClick = sec.onClick,
+                        shape = MaterialTheme.shapes.large,
+                        modifier = Modifier.testTag(tag = "top_level_fab_secondary"),
+                    ) {
+                        Icon(
+                            painter = painterResource(id = sec.iconRes),
+                            contentDescription = null,
+                        )
+                    }
+                }
+                FloatingActionButton(
+                    onClick = fab.onClick,
+                    modifier = Modifier
+                        .testTag(tag = "top_level_fab")
+                        .focusRequester(focusRequester = fabFocusRequester)
+                        .tvFocusRing(shape = MaterialTheme.shapes.large)
+                        .focusProperties {
+                            if (isTv) {
+                                up =
+                                    fab.upFocusRequester.takeUnless { it == FocusRequester.Default }
+                                        ?: contentFocusRequester
+                            }
+                        },
+                    shape = MaterialTheme.shapes.large,
+                ) {
+                    AnimatedContent(
+                        targetState = fab,
+                        transitionSpec = {
+                            fadeIn(
                                 animationSpec = tween(
                                     durationMillis = 250,
                                     easing = FastOutSlowInEasing,
                                 ),
                             ) +
-                            scaleOut(
-                                animationSpec = tween(
-                                    durationMillis = 250,
-                                    easing = FastOutSlowInEasing,
-                                ),
-                                targetScale = 0.25f,
-                            )
-                    },
-                    label = "fab_icon_swap",
-                ) { fab ->
-                    Icon(
-                        imageVector = fab.icon,
-                        contentDescription = null,
-                    )
+                                scaleIn(
+                                    animationSpec = tween(
+                                        durationMillis = 250,
+                                        easing = FastOutSlowInEasing,
+                                    ),
+                                    initialScale = 0.25f,
+                                ) togetherWith
+                                fadeOut(
+                                    animationSpec = tween(
+                                        durationMillis = 250,
+                                        easing = FastOutSlowInEasing,
+                                    ),
+                                ) +
+                                scaleOut(
+                                    animationSpec = tween(
+                                        durationMillis = 250,
+                                        easing = FastOutSlowInEasing,
+                                    ),
+                                    targetScale = 0.25f,
+                                )
+                        },
+                        label = "fab_icon_swap",
+                    ) { fab ->
+                        Icon(
+                            imageVector = fab.icon,
+                            contentDescription = null,
+                        )
+                    }
                 }
             }
         }
