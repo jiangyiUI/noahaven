@@ -62,3 +62,6 @@ AGENTS.md
 
 # 本地备份目录
 backup_appicon_20261124/
+
+# 本地环境备份清单（不随仓库发布）
+ENV-RESTORE.md

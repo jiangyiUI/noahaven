@@ -13,6 +13,7 @@ import dev.anilbeesetti.nextplayer.settings.backup.LegacyShelfImportService
 import dev.anilbeesetti.nextplayer.settings.backup.ReadingProgressImportService
 import dev.anilbeesetti.nextplayer.settings.backup.ReadingProgressImportService.ReadingProgressPreview
 import dev.anilbeesetti.nextplayer.settings.backup.SettingsBackupService
+import dev.anilbeesetti.nextplayer.settings.backup.TwitterImageOrganizeService
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
@@ -30,6 +31,7 @@ class GeneralPreferencesViewModel(
     private val settingsBackupService: SettingsBackupService,
     private val legacyShelfImportService: LegacyShelfImportService,
     private val readingProgressImportService: ReadingProgressImportService,
+    private val twitterImageOrganizeService: TwitterImageOrganizeService,
     @InjectedParam internal var output: Output,
 ) : MviViewModel<GeneralPreferencesUiState, GeneralPreferencesUiEvent>() {
 
@@ -83,6 +85,11 @@ class GeneralPreferencesViewModel(
 
             is GeneralPreferencesUiEvent.DismissProgressPreview ->
                 stateInternal.update { it.copy(progressPreview = null) }
+
+            is GeneralPreferencesUiEvent.OrganizeTwitterImages -> organizeTwitterImages()
+
+            is GeneralPreferencesUiEvent.DismissTwitterOrganizeResult ->
+                stateInternal.update { it.copy(twitterOrganizeResult = null) }
         }
     }
 
@@ -189,6 +196,13 @@ class GeneralPreferencesViewModel(
         }
     }
 
+    private fun organizeTwitterImages() {
+        backupOperation(R.string.twitter_organize_failed) {
+            val result = twitterImageOrganizeService.organize()
+            stateInternal.update { it.copy(twitterOrganizeResult = result) }
+        }
+    }
+
     private fun backupOperation(failureMessage: Int, operation: suspend () -> Unit) {
         if (stateInternal.value.isBusy) return
         stateInternal.update { it.copy(isBusy = true) }
@@ -215,6 +229,8 @@ data class GeneralPreferencesUiState(
     val isBusy: Boolean = false,
     val legacyPreview: LegacyShelfImportPreview? = null,
     val progressPreview: ReadingProgressPreview? = null,
+    /** X 图片整理归类的结果，非空时弹出结果对话框。 */
+    val twitterOrganizeResult: TwitterImageOrganizeService.OrganizeResult? = null,
     /** 是否显示彩蛋导入入口（关于页连点应用名 5 下后开启）。 */
     val showLegacyShelfImport: Boolean = false,
 )
@@ -243,4 +259,6 @@ sealed interface GeneralPreferencesUiEvent {
     data class PickProgressBackup(val uri: Uri) : GeneralPreferencesUiEvent
     data object ConfirmProgressImport : GeneralPreferencesUiEvent
     data object DismissProgressPreview : GeneralPreferencesUiEvent
+    data object OrganizeTwitterImages : GeneralPreferencesUiEvent
+    data object DismissTwitterOrganizeResult : GeneralPreferencesUiEvent
 }
