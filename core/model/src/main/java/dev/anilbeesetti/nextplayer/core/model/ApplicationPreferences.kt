@@ -96,6 +96,8 @@ data class ApplicationPreferences(
     val bookLastViewedAt: Map<String, Long> = emptyMap(),
     /** 每本书的书签列表，key = 书籍绝对路径。 */
     val bookBookmarks: Map<String, List<Bookmark>> = emptyMap(),
+    /** 每本书已读过的章节索引，key = 书籍绝对路径；点开该章或翻页到达即记入。 */
+    val bookReadChapters: Map<String, Set<Int>> = emptyMap(),
     /** 每本书的阅读器全文搜索历史，key = 书籍绝对路径，列表按最近使用排序（最新在前）。 */
     val bookSearchHistory: Map<String, List<String>> = emptyMap(),
     /**

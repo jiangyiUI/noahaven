@@ -790,9 +790,12 @@ private fun ReaderContent(
                 theme = theme,
                 content = content,
                 currentChapter = snapshot?.chapterIndex ?: state.positionChapter,
+                readChapters = state.readChapters,
                 bookmarks = state.bookmarks,
                 onSelectChapter = { index ->
                     showToc = false
+                    // 在目录里点过这一章，即使跳转没成功也算已读。
+                    viewModel.onAction(ReaderAction.MarkChapterRead(index))
                     jumpToChapter(index)
                 },
                 onOpenBookmark = { bookmark ->

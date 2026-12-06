@@ -71,6 +71,7 @@ fun ReaderTocSheet(
     theme: ReaderTheme,
     content: BookContent,
     currentChapter: Int,
+    readChapters: Set<Int>,
     bookmarks: List<Bookmark>,
     onSelectChapter: (Int) -> Unit,
     onOpenBookmark: (Bookmark) -> Unit,
@@ -148,6 +149,7 @@ fun ReaderTocSheet(
                     theme = theme,
                     content = content,
                     currentChapter = currentChapter,
+                    readChapters = readChapters,
                     removable = removable,
                     onSelect = onSelectChapter,
                     onRemove = onRemoveChapter,
@@ -196,6 +198,7 @@ private fun ReaderChapterList(
     theme: ReaderTheme,
     content: BookContent,
     currentChapter: Int,
+    readChapters: Set<Int>,
     removable: Boolean,
     onSelect: (Int) -> Unit,
     onRemove: (Int) -> Unit,
@@ -218,6 +221,8 @@ private fun ReaderChapterList(
     ) {
         itemsIndexed(content.chapters) { index, chapter ->
             val selected = index == currentChapter
+            // 已读章节照抄视频「已播完」的样式：文字降到 60% 不透明度；当前章保持高亮不受影响。
+            val readAlpha = if (index in readChapters && !selected) 0.6f else 1f
             Row(
                 modifier = Modifier
                     .fillMaxWidth()
@@ -230,7 +235,7 @@ private fun ReaderChapterList(
                 Text(
                     text = "${index + 1}",
                     style = TextStyle(
-                        color = if (selected) theme.accent else theme.panelSub,
+                        color = if (selected) theme.accent else theme.panelSub.copy(alpha = readAlpha),
                         fontSize = 13.sp,
                     ),
                     modifier = Modifier.width(36.dp),
@@ -244,7 +249,7 @@ private fun ReaderChapterList(
                     Text(
                         text = chapterTitle,
                         style = TextStyle(
-                            color = if (selected) theme.accent else theme.panelText,
+                            color = if (selected) theme.accent else theme.panelText.copy(alpha = readAlpha),
                             fontSize = 15.sp,
                             fontWeight = if (selected) FontWeight.SemiBold else FontWeight.Normal,
                         ),
@@ -258,7 +263,10 @@ private fun ReaderChapterList(
                     }
                     Text(
                         text = "$percent%",
-                        style = TextStyle(color = theme.panelSub, fontSize = 11.sp),
+                        style = TextStyle(
+                            color = theme.panelSub.copy(alpha = readAlpha),
+                            fontSize = 11.sp,
+                        ),
                     )
                 }
                 if (canRemove) {

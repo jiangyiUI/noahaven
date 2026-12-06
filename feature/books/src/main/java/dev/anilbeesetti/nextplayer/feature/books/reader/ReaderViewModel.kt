@@ -126,7 +126,14 @@ class ReaderViewModel(
             preferencesRepository.applicationPreferences.collect { prefs ->
                 val list = prefs.bookBookmarks[bookPath].orEmpty().sortedBy { it.createdAt }
                 val history = prefs.bookSearchHistory[bookPath].orEmpty()
-                stateInternal.update { it.copy(bookmarks = list, searchHistory = history) }
+                val readChapters = prefs.bookReadChapters[bookPath].orEmpty()
+                stateInternal.update {
+                    it.copy(
+                        bookmarks = list,
+                        searchHistory = history,
+                        readChapters = readChapters,
+                    )
+                }
             }
         }
         viewModelScope.launch {
@@ -183,6 +190,27 @@ class ReaderViewModel(
                     finished = book.finished,
                 )
             }
+            // 打开书时落在的这一章已经展示给用户，算作读过。
+            if (content != null) markChapterRead(index = chapterIndex)
+        }
+    }
+
+    /**
+     * 把某一章记为已读。只有首次记录时才写库，翻页过程中反复调用不会频繁落盘。
+     */
+    private fun markChapterRead(index: Int) {
+        if (index < 0) return
+        if (index in stateInternal.value.readChapters) return
+        stateInternal.update { it.copy(readChapters = it.readChapters + index) }
+        viewModelScope.launch {
+            preferencesRepository.updateApplicationPreferences { prefs ->
+                val read = prefs.bookReadChapters[bookPath].orEmpty()
+                if (index in read) {
+                    prefs
+                } else {
+                    prefs.copy(bookReadChapters = prefs.bookReadChapters + (bookPath to (read + index)))
+                }
+            }
         }
     }
 
@@ -226,6 +254,8 @@ class ReaderViewModel(
             is ReaderAction.Rechapter -> rechapter(ruleIds = action.ruleIds, onDone = action.onDone)
 
             is ReaderAction.RemoveChapter -> removeChapter(index = action.index)
+
+            is ReaderAction.MarkChapterRead -> markChapterRead(index = action.chapterIndex)
 
             ReaderAction.SaveNow -> saveNow()
         }
@@ -319,6 +349,7 @@ class ReaderViewModel(
                 finished = finished,
             )
         }
+        markChapterRead(index = action.chapterIndex)
         saveJob?.cancel()
         saveJob = viewModelScope.launch {
             delay(SAVE_DEBOUNCE_MS)
@@ -448,6 +479,8 @@ data class ReaderUiState(
     val finished: Boolean = false,
     /** 当前书籍的书签，按创建时间升序。 */
     val bookmarks: List<Bookmark> = emptyList(),
+    /** 当前书籍已读过的章节索引。 */
+    val readChapters: Set<Int> = emptySet(),
     /** 当前书籍的阅读器全文搜索历史，最近使用在前。 */
     val searchHistory: List<String> = emptyList(),
 )
@@ -505,6 +538,9 @@ sealed interface ReaderAction {
 
     /** 删除目录中的一条（仅 TXT），其正文并入相邻章节；重新分章后会按规则重现。 */
     data class RemoveChapter(val index: Int) : ReaderAction
+
+    /** 把某一章记为已读（目录里点开该章时调用）。 */
+    data class MarkChapterRead(val chapterIndex: Int) : ReaderAction
 
     data object SaveNow : ReaderAction
 }
