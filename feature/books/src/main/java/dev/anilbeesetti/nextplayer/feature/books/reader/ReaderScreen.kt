@@ -632,6 +632,11 @@ private fun ReaderContent(
                     // 否则会与列表的跟手滚动冲突。
                     if (settings.pageTurn == ReaderPageTurn.VERTICAL || settings.pageTurn == ReaderPageTurn.COVER) return@pointerInput
                     detectTapGestures { offset ->
+                        // 上下栏展开时，点正文任意位置先收起菜单，不触发左右翻页。
+                        if (barsVisible) {
+                            barsVisible = false
+                            return@detectTapGestures
+                        }
                         val width = size.width.toFloat()
                         // 单手模式开启时，左右两侧都翻到下一页。
                         val oneHand = settings.oneHandMode
@@ -687,6 +692,7 @@ private fun ReaderContent(
                     onGoNextChapter = ::turnNext,
                     onGoPrevChapter = ::turnPrevious,
                     onToggleBars = { barsVisible = !barsVisible },
+                    barsVisible = barsVisible,
                 )
             } else if (settings.pageTurn == ReaderPageTurn.COVER && currentPager != null && snapshot != null) {
                 CoverPageReader(
@@ -697,6 +703,7 @@ private fun ReaderContent(
                     onTurnNext = ::turnNext,
                     onTurnPrevious = ::turnPrevious,
                     onToggleBars = { barsVisible = !barsVisible },
+                    barsVisible = barsVisible,
                     oneHandMode = settings.oneHandMode,
                     content = content,
                     theme = theme,
@@ -1188,6 +1195,7 @@ private fun ReaderVerticalPager(
     onGoNextChapter: () -> Unit,
     onGoPrevChapter: () -> Unit,
     onToggleBars: () -> Unit,
+    barsVisible: Boolean,
 ) {
     val density = LocalDensity.current
     val scope = rememberCoroutineScope()
@@ -1267,8 +1275,13 @@ private fun ReaderVerticalPager(
     Box(
         modifier = Modifier
             .fillMaxSize()
-            .pointerInput(oneScreenPx) {
+            .pointerInput(oneScreenPx, barsVisible) {
                 detectTapGestures { offset ->
+                    // 上下栏展开时，点正文任意位置先收起菜单，不触发滚动。
+                    if (barsVisible) {
+                        onToggleBars()
+                        return@detectTapGestures
+                    }
                     val height = size.height.toFloat()
                     when {
                         offset.y < height * 0.30f ->
@@ -1404,6 +1417,7 @@ private fun CoverPageReader(
     onTurnNext: () -> Unit,
     onTurnPrevious: () -> Unit,
     onToggleBars: () -> Unit,
+    barsVisible: Boolean,
     oneHandMode: Boolean,
     content: BookContent,
     theme: ReaderTheme,
@@ -1508,9 +1522,14 @@ private fun CoverPageReader(
                 containerWidth = it.width.toFloat()
                 containerHeight = it.height.toFloat()
             }
-            .pointerInput(pager, oneHandMode) {
+            .pointerInput(pager, oneHandMode, barsVisible) {
                 detectTapGestures { tapOffset ->
                     if (settleJob?.isActive == true) return@detectTapGestures
+                    // 上下栏展开时，点正文任意位置先收起菜单，不触发左右翻页。
+                    if (barsVisible) {
+                        onToggleBars()
+                        return@detectTapGestures
+                    }
                     val width = size.width.toFloat()
                     when {
                         tapOffset.x < width * 0.28f ->
