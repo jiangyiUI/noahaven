@@ -7,6 +7,8 @@ import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.combinedClickable
+import androidx.compose.foundation.gestures.awaitEachGesture
+import androidx.compose.foundation.gestures.awaitFirstDown
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.layout.Arrangement
@@ -14,14 +16,17 @@ import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.heightIn
+import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.LazyListState
 import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.rememberScrollState
@@ -48,11 +53,15 @@ import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.ui.layout.onSizeChanged
+import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.font.FontWeight
@@ -64,6 +73,7 @@ import dev.anilbeesetti.nextplayer.core.model.Bookmark
 import dev.anilbeesetti.nextplayer.core.ui.R
 import dev.anilbeesetti.nextplayer.core.ui.designsystem.NextIcons
 import dev.anilbeesetti.nextplayer.feature.books.model.BookContent
+import kotlinx.coroutines.launch
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
@@ -82,6 +92,8 @@ fun ReaderTocSheet(
     onDismiss: () -> Unit,
 ) {
     var tab by remember { mutableIntStateOf(0) }
+    // 不记忆排序，重新打开目录时回到正序。
+    var descending by remember { mutableStateOf(false) }
     ModalBottomSheet(
         onDismissRequest = onDismiss,
         containerColor = theme.surface,
@@ -92,7 +104,8 @@ fun ReaderTocSheet(
         Column(
             modifier = Modifier
                 .fillMaxWidth()
-                .padding(horizontal = 20.dp)
+                // 右侧留窄一点，给滚动条留出更靠边、更好按的位置。
+                .padding(start = 20.dp, end = 12.dp)
                 .padding(bottom = 24.dp),
         ) {
             Row(
@@ -119,6 +132,24 @@ fun ReaderTocSheet(
                     )
                 }
                 Spacer(modifier = Modifier.weight(1f))
+                Row(
+                    modifier = Modifier
+                        .clip(CircleShape)
+                        .background(theme.accent.copy(alpha = 0.12f))
+                        .clickable { descending = !descending }
+                        .padding(horizontal = 16.dp, vertical = 7.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
+                    Text(
+                        text = if (descending) "倒序" else "正序",
+                        style = TextStyle(
+                            color = theme.accent,
+                            fontSize = 14.sp,
+                            fontWeight = FontWeight.SemiBold,
+                        ),
+                    )
+                }
+                Spacer(modifier = Modifier.width(8.dp))
                 Row(
                     modifier = Modifier
                         .clip(CircleShape)
@@ -150,6 +181,7 @@ fun ReaderTocSheet(
                     content = content,
                     currentChapter = currentChapter,
                     readChapters = readChapters,
+                    descending = descending,
                     removable = removable,
                     onSelect = onSelectChapter,
                     onRemove = onRemoveChapter,
@@ -199,86 +231,227 @@ private fun ReaderChapterList(
     content: BookContent,
     currentChapter: Int,
     readChapters: Set<Int>,
+    descending: Boolean,
     removable: Boolean,
     onSelect: (Int) -> Unit,
     onRemove: (Int) -> Unit,
 ) {
     val canRemove = removable && content.chapters.size > 1
+    val total = content.chapters.size
+    val displayChapters = if (descending) content.chapters.asReversed() else content.chapters
+    val currentDisplayIndex = if (currentChapter in 0 until total) {
+        if (descending) total - 1 - currentChapter else currentChapter
+    } else {
+        -1
+    }
     val listState = rememberLazyListState()
-    // 目录打开 / 当前章变化时，瞬间定位到当前章那一行。
+    // 目录打开 / 当前章变化 / 切换排序时，瞬间定位到当前章那一行。
     // 故意用 scrollToItem 而不是 animateScrollToItem：上千章的列表动画滚动会非常慢且卡顿。
-    LaunchedEffect(currentChapter) {
-        if (currentChapter in 0 until content.chapters.size) {
-            listState.scrollToItem(currentChapter)
+    LaunchedEffect(currentDisplayIndex) {
+        if (currentDisplayIndex >= 0) {
+            listState.scrollToItem(currentDisplayIndex)
         }
     }
-    LazyColumn(
-        state = listState,
+    Box(
         modifier = Modifier
             .fillMaxWidth()
             .heightIn(max = 520.dp),
-        verticalArrangement = Arrangement.spacedBy(6.dp),
     ) {
-        itemsIndexed(content.chapters) { index, chapter ->
-            val selected = index == currentChapter
-            // 已读章节照抄视频「已播完」的样式：文字降到 60% 不透明度；当前章保持高亮不受影响。
-            val readAlpha = if (index in readChapters && !selected) 0.6f else 1f
-            Row(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .clip(RoundedCornerShape(12.dp))
-                    .background(if (selected) theme.accent.copy(alpha = 0.10f) else Color.Transparent)
-                    .clickable { onSelect(index) }
-                    .padding(horizontal = 14.dp, vertical = 12.dp),
-                verticalAlignment = Alignment.CenterVertically,
-            ) {
-                Text(
-                    text = "${index + 1}",
-                    style = TextStyle(
-                        color = if (selected) theme.accent else theme.panelSub.copy(alpha = readAlpha),
-                        fontSize = 13.sp,
-                    ),
-                    modifier = Modifier.width(36.dp),
-                )
-                Column(modifier = Modifier.weight(1f)) {
-                    val chapterTitle = if (chapter.title.isBlank()) {
-                        stringResource(R.string.reader_untitled_chapter)
-                    } else {
-                        chapter.title
-                    }
+        LazyColumn(
+            state = listState,
+            // 补回 8dp，让章节行的宽度和左边距保持不变，滚动条独占右侧空出来的窄条。
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(end = 8.dp),
+            verticalArrangement = Arrangement.spacedBy(6.dp),
+        ) {
+            itemsIndexed(displayChapters) { displayIndex, chapter ->
+                // 倒序时列表位置和真实章节索引相反，序号、选中、删除都按真实索引来。
+                val index = if (descending) total - 1 - displayIndex else displayIndex
+                val selected = index == currentChapter
+                // 已读章节照抄视频「已播完」的样式：文字降到 60% 不透明度；当前章保持高亮不受影响。
+                val readAlpha = if (index in readChapters && !selected) 0.6f else 1f
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .clip(RoundedCornerShape(12.dp))
+                        .background(if (selected) theme.accent.copy(alpha = 0.10f) else Color.Transparent)
+                        .clickable { onSelect(index) }
+                        .padding(horizontal = 14.dp, vertical = 12.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
                     Text(
-                        text = chapterTitle,
+                        text = "${index + 1}",
                         style = TextStyle(
-                            color = if (selected) theme.accent else theme.panelText.copy(alpha = readAlpha),
-                            fontSize = 15.sp,
-                            fontWeight = if (selected) FontWeight.SemiBold else FontWeight.Normal,
+                            color = if (selected) theme.accent else theme.panelSub.copy(alpha = readAlpha),
+                            fontSize = 13.sp,
                         ),
-                        maxLines = 2,
-                        overflow = TextOverflow.Ellipsis,
+                        modifier = Modifier.width(36.dp),
                     )
-                    val percent = if (content.totalChars > 0) {
-                        chapter.startChar * 100 / content.totalChars
-                    } else {
-                        0
-                    }
-                    Text(
-                        text = "$percent%",
-                        style = TextStyle(
-                            color = theme.panelSub.copy(alpha = readAlpha),
-                            fontSize = 11.sp,
-                        ),
-                    )
-                }
-                if (canRemove) {
-                    IconButton(onClick = { onRemove(index) }) {
-                        Icon(
-                            imageVector = NextIcons.Delete,
-                            contentDescription = stringResource(R.string.reader_chapter_delete),
-                            tint = theme.panelSub,
+                    Column(modifier = Modifier.weight(1f)) {
+                        val chapterTitle = if (chapter.title.isBlank()) {
+                            stringResource(R.string.reader_untitled_chapter)
+                        } else {
+                            chapter.title
+                        }
+                        Text(
+                            text = chapterTitle,
+                            style = TextStyle(
+                                color = if (selected) theme.accent else theme.panelText.copy(alpha = readAlpha),
+                                fontSize = 15.sp,
+                                fontWeight = if (selected) FontWeight.SemiBold else FontWeight.Normal,
+                            ),
+                            maxLines = 2,
+                            overflow = TextOverflow.Ellipsis,
                         )
+                        val percent = if (content.totalChars > 0) {
+                            chapter.startChar * 100 / content.totalChars
+                        } else {
+                            0
+                        }
+                        Text(
+                            text = "$percent%",
+                            style = TextStyle(
+                                color = theme.panelSub.copy(alpha = readAlpha),
+                                fontSize = 11.sp,
+                            ),
+                        )
+                    }
+                    if (canRemove) {
+                        IconButton(onClick = { onRemove(index) }) {
+                            Icon(
+                                imageVector = NextIcons.Delete,
+                                contentDescription = stringResource(R.string.reader_chapter_delete),
+                                tint = theme.panelSub,
+                            )
+                        }
                     }
                 }
             }
+        }
+        ReaderChapterScrollBar(
+            listState = listState,
+            theme = theme,
+            modifier = Modifier.matchParentSize(),
+        )
+        ReaderLocateButton(
+            listState = listState,
+            currentDisplayIndex = currentDisplayIndex,
+            theme = theme,
+            modifier = Modifier.align(Alignment.BottomStart),
+        )
+    }
+}
+
+/**
+ * 左下角的定位按钮：当前章还在屏幕内时不显示，滚走后才出现，点一下立刻回到当前章。
+ */
+@Composable
+private fun ReaderLocateButton(
+    listState: LazyListState,
+    currentDisplayIndex: Int,
+    theme: ReaderTheme,
+    modifier: Modifier = Modifier,
+) {
+    if (currentDisplayIndex < 0) return
+    val info = listState.layoutInfo
+    // 首帧还没完成布局时先不显示，避免打开目录瞬间闪一下按钮。
+    if (info.totalItemsCount == 0) return
+    if (info.visibleItemsInfo.any { it.index == currentDisplayIndex }) return
+    val scope = rememberCoroutineScope()
+    Box(
+        modifier = modifier
+            .padding(start = 4.dp, bottom = 8.dp)
+            .size(40.dp)
+            .clip(CircleShape)
+            .background(theme.accent.copy(alpha = 0.15f))
+            .clickable { scope.launch { listState.scrollToItem(currentDisplayIndex) } },
+        contentAlignment = Alignment.Center,
+    ) {
+        Icon(
+            imageVector = NextIcons.Location,
+            contentDescription = "定位到当前章节",
+            tint = theme.accent,
+            modifier = Modifier.size(20.dp),
+        )
+    }
+}
+
+/**
+ * 目录右侧的拖动条：只占一条窄边，避免遮挡章节行的内容和删除按钮。
+ * 内容不足一屏时不显示；在轨道上拖动会按比例跳到对应章节。
+ */
+@Composable
+private fun ReaderChapterScrollBar(
+    listState: LazyListState,
+    theme: ReaderTheme,
+    modifier: Modifier = Modifier,
+) {
+    val info = listState.layoutInfo
+    val total = info.totalItemsCount
+    val visible = info.visibleItemsInfo
+    if (total <= 0 || visible.isEmpty() || total <= visible.size) return
+
+    val density = LocalDensity.current
+    val scope = rememberCoroutineScope()
+    var trackHeightPx by remember { mutableFloatStateOf(0f) }
+
+    val visibleFraction = (visible.size.toFloat() / total).coerceIn(0.02f, 1f)
+    val maxFirst = (total - visible.size).coerceAtLeast(1)
+    val progress = (visible.first().index.toFloat() / maxFirst).coerceIn(0f, 1f)
+    val thumbHeightPx = (trackHeightPx * visibleFraction)
+        .coerceAtLeast(with(density) { 24.dp.toPx() })
+    val thumbOffsetPx = (trackHeightPx - thumbHeightPx).coerceAtLeast(0f) * progress
+
+    fun scrollToFraction(y: Float) {
+        if (trackHeightPx <= 0f) return
+        val target = ((y / trackHeightPx) * total).toInt().coerceIn(0, total - 1)
+        scope.launch { listState.scrollToItem(target) }
+    }
+
+    Box(modifier = modifier) {
+        Box(
+            modifier = Modifier
+                .align(Alignment.CenterEnd)
+                // 视觉只有几 dp，但触摸区域放宽到 24dp，方便按住拖动。
+                .width(24.dp)
+                .fillMaxHeight()
+                .onSizeChanged { trackHeightPx = it.height.toFloat() }
+                .pointerInput(total, trackHeightPx) {
+                    // 按下就立刻接管手势并持续消费事件，避免拖到底部后残余的向下滑动
+                    // 被 ModalBottomSheet 的关闭手势抢走，导致目录被关掉。
+                    awaitEachGesture {
+                        val down = awaitFirstDown(requireUnconsumed = false)
+                        down.consume()
+                        scrollToFraction(down.position.y)
+                        var change = down
+                        while (change.pressed) {
+                            change = awaitPointerEvent().changes.firstOrNull { it.id == down.id } ?: break
+                            change.consume()
+                            scrollToFraction(change.position.y)
+                        }
+                    }
+                },
+        ) {
+            Box(
+                modifier = Modifier
+                    .align(Alignment.TopEnd)
+                    .padding(end = 2.dp, top = 2.dp, bottom = 2.dp)
+                    .width(3.dp)
+                    .fillMaxHeight()
+                    .clip(CircleShape)
+                    .background(theme.panelSub.copy(alpha = 0.10f)),
+            )
+            Box(
+                modifier = Modifier
+                    .align(Alignment.TopEnd)
+                    .padding(end = 1.dp)
+                    .width(5.dp)
+                    .height(with(density) { thumbHeightPx.toDp() })
+                    .offset(y = with(density) { thumbOffsetPx.toDp() })
+                    .clip(CircleShape)
+                    .background(theme.panelSub.copy(alpha = 0.38f)),
+            )
         }
     }
 }
@@ -307,6 +480,7 @@ private fun ReaderBookmarkList(
     LazyColumn(
         modifier = Modifier
             .fillMaxWidth()
+            .padding(end = 8.dp)
             .heightIn(max = 520.dp),
         verticalArrangement = Arrangement.spacedBy(6.dp),
     ) {
