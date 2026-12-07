@@ -369,7 +369,7 @@ private fun ReaderLocateButton(
         contentAlignment = Alignment.Center,
     ) {
         Icon(
-            imageVector = NextIcons.Location,
+            imageVector = NextIcons.MyLocation,
             contentDescription = "定位到当前章节",
             tint = theme.accent,
             modifier = Modifier.size(20.dp),
@@ -591,7 +591,7 @@ fun ReaderSettingsSheet(
                     text = "A",
                     style = TextStyle(color = theme.panelSub, fontSize = 14.sp),
                     textAlign = TextAlign.Start,
-                    modifier = Modifier.width(48.dp),
+                    modifier = Modifier.width(18.dp),
                 )
                 Slider(
                     value = fontSize,
@@ -602,15 +602,13 @@ fun ReaderSettingsSheet(
                     valueRange = settings.fontSizeMin..settings.fontSizeMax,
                     steps = settings.fontSizeSteps,
                     colors = readerSliderColors(theme),
-                    modifier = Modifier
-                        .weight(1f)
-                        .padding(horizontal = 10.dp),
+                    modifier = Modifier.weight(1f),
                 )
+                Spacer(modifier = Modifier.width(8.dp))
                 Text(
                     text = "A",
                     style = TextStyle(color = theme.panelSub, fontSize = 24.sp),
-                    textAlign = TextAlign.End,
-                    modifier = Modifier.width(48.dp),
+                    maxLines = 1,
                 )
             }
 
@@ -637,10 +635,9 @@ fun ReaderSettingsSheet(
                     valueRange = settings.lineSpacingMin..settings.lineSpacingMax,
                     steps = settings.lineSpacingSteps,
                     colors = readerSliderColors(theme),
-                    modifier = Modifier
-                        .weight(1f)
-                        .padding(horizontal = 10.dp),
+                    modifier = Modifier.weight(1f),
                 )
+                Spacer(modifier = Modifier.width(8.dp))
                 SliderValueText(
                     text = "%.1f".format(lineSpacing),
                     theme = theme,
@@ -672,10 +669,9 @@ fun ReaderSettingsSheet(
                     valueRange = settings.paragraphSpacingMin..settings.paragraphSpacingMax,
                     steps = settings.paragraphSpacingSteps,
                     colors = readerSliderColors(theme),
-                    modifier = Modifier
-                        .weight(1f)
-                        .padding(horizontal = 10.dp),
+                    modifier = Modifier.weight(1f),
                 )
+                Spacer(modifier = Modifier.width(8.dp))
                 SliderValueText(
                     text = if (paragraphSpacing <= 0.06f) {
                         stringResource(R.string.reader_spacing_none)
@@ -711,10 +707,9 @@ fun ReaderSettingsSheet(
                     valueRange = settings.horizontalPaddingMin..settings.horizontalPaddingMax,
                     steps = settings.horizontalPaddingSteps,
                     colors = readerSliderColors(theme),
-                    modifier = Modifier
-                        .weight(1f)
-                        .padding(horizontal = 10.dp),
+                    modifier = Modifier.weight(1f),
                 )
+                Spacer(modifier = Modifier.width(8.dp))
                 SliderValueText(
                     text = "${horizontalPadding.toInt()}dp",
                     theme = theme,
@@ -744,10 +739,9 @@ fun ReaderSettingsSheet(
                     valueRange = 0f..1f,
                     steps = settings.brightnessSteps,
                     colors = readerSliderColors(theme),
-                    modifier = Modifier
-                        .weight(1f)
-                        .padding(horizontal = 10.dp),
+                    modifier = Modifier.weight(1f),
                 )
+                Spacer(modifier = Modifier.width(8.dp))
                 SliderValueText(
                     text = if (brightness <= 0.02f) {
                         stringResource(R.string.reader_brightness_follow)
@@ -940,9 +934,7 @@ fun ReaderSettingsSheet(
                     valueRange = settings.fontWeightMin..settings.fontWeightMax,
                     steps = settings.fontWeightSteps,
                     colors = readerSliderColors(theme),
-                    modifier = Modifier
-                        .weight(1f)
-                        .padding(horizontal = 10.dp),
+                    modifier = Modifier.weight(1f),
                 )
                 Text(
                     text = "A",
@@ -1070,7 +1062,8 @@ private fun SectionLabel(
 }
 
 /**
- * 滑块行右侧的数值显示：统一 14sp、48dp 宽、右对齐，保证所有滑块行的数值右缘对齐。
+ * 滑块行右侧的数值显示：自然宽度、14sp。
+ * 前面固定 8dp 空隙，文字右缘贴着内容区右边，滑块则自动吃掉剩余宽度。
  */
 @Composable
 private fun SliderValueText(
@@ -1081,8 +1074,9 @@ private fun SliderValueText(
     Text(
         text = text,
         style = TextStyle(color = theme.panelSub, fontSize = 14.sp),
-        textAlign = TextAlign.End,
-        modifier = modifier.width(48.dp),
+        maxLines = 1,
+        softWrap = false,
+        modifier = modifier,
     )
 }
 

@@ -76,6 +76,7 @@ import androidx.compose.material.icons.rounded.MiscellaneousServices
 import androidx.compose.material.icons.rounded.MoreHoriz
 import androidx.compose.material.icons.rounded.MoreVert
 import androidx.compose.material.icons.rounded.Movie
+import androidx.compose.material.icons.rounded.MyLocation
 import androidx.compose.material.icons.rounded.MenuBook
 import androidx.compose.material.icons.rounded.Padding
 import androidx.compose.material.icons.rounded.Palette
@@ -155,6 +156,7 @@ object NextIcons {
     val Length = Icons.Rounded.Straighten
     val Link = Icons.Rounded.Link
     val Location = Icons.Rounded.LocationOn
+    val MyLocation = Icons.Rounded.MyLocation
     val Movie = Icons.Rounded.LocalMovies
     val Pip = Icons.Rounded.PictureInPictureAlt
     val Pinch = Icons.Rounded.Pinch
