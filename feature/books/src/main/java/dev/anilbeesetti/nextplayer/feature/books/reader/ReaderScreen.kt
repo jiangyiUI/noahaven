@@ -96,7 +96,9 @@ import androidx.compose.ui.input.key.onPreviewKeyEvent
 import androidx.compose.ui.input.key.type
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.layout.onGloballyPositioned
 import androidx.compose.ui.layout.onSizeChanged
+import androidx.compose.ui.layout.positionInWindow
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.res.stringResource
@@ -284,7 +286,7 @@ private fun ReaderContent(
     }
 
     var barsVisible by remember { mutableStateOf(false) }
-    // 根 Box（fillMaxSize，无任何 padding）的真实全屏高度（px），传给 COVER 翻页让纸张铺满屏幕。
+    // 物理全屏高度（px，根 Box 实测高 + 其窗口 y），传给 COVER / CURL 翻页让纸张铺满屏幕。
     var screenHeightPx by remember { mutableFloatStateOf(0f) }
     // 覆盖翻页的共享几何：供根级全屏层绘制阴影（突破 safeDrawing 高度限制）。
     val coverFlipState = remember { CoverFlipState() }
@@ -526,7 +528,11 @@ private fun ReaderContent(
     Box(
         modifier = Modifier
             .fillMaxSize()
-            .onSizeChanged { screenHeightPx = it.height.toFloat() },
+            .onGloballyPositioned { coords ->
+                // 根 Box 可能已被祖先消费掉一部分顶部 inset（实测高度 < 物理屏高），
+                // 叠上它在窗口中的 y 才是真正的物理屏高，供 COVER / CURL 纸张铺满整块屏幕。
+                screenHeightPx = (coords.size.height + coords.positionInWindow().y).toFloat()
+            },
     ) {
         ReaderBackground(theme = theme)
         BoxWithConstraints(
@@ -630,7 +636,12 @@ private fun ReaderContent(
                 .pointerInput(settings.pageTurn, settings.oneHandMode) {
                     // 垂直模式：单击 / 滚动 / 翻章全部由内部 LazyColumn 处理，外层不再拦截，
                     // 否则会与列表的跟手滚动冲突。
-                    if (settings.pageTurn == ReaderPageTurn.VERTICAL || settings.pageTurn == ReaderPageTurn.COVER) return@pointerInput
+                    if (settings.pageTurn == ReaderPageTurn.VERTICAL ||
+                        settings.pageTurn == ReaderPageTurn.COVER ||
+                        settings.pageTurn == ReaderPageTurn.CURL
+                    ) {
+                        return@pointerInput
+                    }
                     detectTapGestures { offset ->
                         // 上下栏展开时，点正文任意位置先收起菜单，不触发左右翻页。
                         if (barsVisible) {
@@ -648,7 +659,12 @@ private fun ReaderContent(
                     }
                 }
                 .pointerInput(settings.pageTurn) {
-                    if (settings.pageTurn == ReaderPageTurn.VERTICAL || settings.pageTurn == ReaderPageTurn.COVER) return@pointerInput
+                    if (settings.pageTurn == ReaderPageTurn.VERTICAL ||
+                        settings.pageTurn == ReaderPageTurn.COVER ||
+                        settings.pageTurn == ReaderPageTurn.CURL
+                    ) {
+                        return@pointerInput
+                    }
                     var totalDrag = 0f
                     detectHorizontalDragGestures(
                         onDragStart = { totalDrag = 0f },
@@ -717,7 +733,7 @@ private fun ReaderContent(
                     showChapterTitle = settings.showChapterTitle,
                     showTimeBattery = settings.showTimeBattery,
                 )
-            } else {
+            } else if (settings.pageTurn != ReaderPageTurn.CURL) {
             AnimatedContent(
                 targetState = snapshot,
                 transitionSpec = {
@@ -730,8 +746,8 @@ private fun ReaderContent(
                         ReaderPageTurn.NONE ->
                             EnterTransition.None togetherWith ExitTransition.None
 
-                        ReaderPageTurn.COVER -> {
-                            // 新页从翻页方向盖上来，旧页保持不动。
+                        ReaderPageTurn.COVER, ReaderPageTurn.CURL -> {
+                            // CURL 在独立分支处理；这里只为 AnimatedContent 的穷举保留。
                             slideInHorizontally(animationSpec = tween(260)) { width ->
                                 if (forward) width else -width
                             } togetherWith ExitTransition.None
@@ -790,6 +806,34 @@ private fun ReaderContent(
             }
             }
 
+        }
+
+        // CURL 挂在 safeDrawing 容器内，布局骨架与 COVER 一致：文字留在 safe 区普通流，
+        // 仅纸张底色与卷曲路径向系统栏区域延伸，实现沉浸且翻页时文字不位移。
+        if (settings.pageTurn == ReaderPageTurn.CURL && snapshot != null) {
+            pager?.let { curlPager ->
+                CurlPageReader(
+                    current = snapshot,
+                    pager = curlPager,
+                    screenHeightPx = screenHeightPx,
+                    onTurnNext = ::turnNext,
+                    onTurnPrevious = ::turnPrevious,
+                    onToggleBars = { barsVisible = !barsVisible },
+                    barsVisible = barsVisible,
+                    oneHandMode = settings.oneHandMode,
+                    content = content,
+                    theme = theme,
+                    bodyStyle = bodyStyle,
+                    headingStyle = headingStyle,
+                    paragraphSpacing = with(density) { paragraphSpacingPx.toDp() },
+                    headingSpacing = with(density) { headingSpacingPx.toDp() },
+                    horizontalPadding = pageHorizontalPadding,
+                    firstLineIndent = settings.firstLineIndent,
+                    justifyText = settings.justifyText,
+                    showChapterTitle = settings.showChapterTitle,
+                    showTimeBattery = settings.showTimeBattery,
+                )
+            }
         }
 
         if (showToc) {
@@ -1081,7 +1125,7 @@ private fun ReaderPlaceholder(
     }
 }
 
-private data class ReaderSnapshot(
+internal data class ReaderSnapshot(
     val page: ReaderPage?,
     val chapterIndex: Int,
     val pageIndex: Int,
@@ -1444,7 +1488,7 @@ private fun CoverPageReader(
     // 松手 / 点击后的 settle 动画句柄，新一次拖动开始时取消。
     var settleJob by remember { mutableStateOf<Job?>(null) }
 
-    // 容器高度（px）：根 Box onSizeChanged 回调，仅作首帧 screenHeightPx 未到位时的回退兜底。
+    // 容器高度（px）：根 Box onGloballyPositioned 回调，仅作首帧 screenHeightPx 未到位时的回退兜底。
     var containerHeight by remember { mutableFloatStateOf(0f) }
     val density = LocalDensity.current
     // 翻页纸张纵向突破 safeDrawing：根容器在 safeDrawing 区（顶部已被推下状态栏高度），
@@ -1624,8 +1668,8 @@ private fun CoverPageReader(
                 justifyText = justifyText,
                 showChapterTitle = showChapterTitle,
                 showTimeBattery = showTimeBattery,
-                // 下层是被盖住的预览页，不画页脚，避免与上层页脚重叠出现两个时间 / 两个页码。
-                showFooter = false,
+                // 下层预览页同样绘制页脚，翻页过程中也能看到目标页的页码 / 时间电量。
+                showFooter = true,
             )
         }
 
@@ -1710,7 +1754,7 @@ private fun CoverFlipShadowOverlay(state: CoverFlipState) {
 }
 
 @Composable
-private fun ReaderPageLayout(
+internal fun ReaderPageLayout(
     snapshot: ReaderSnapshot?,
     content: BookContent,
     theme: ReaderTheme,

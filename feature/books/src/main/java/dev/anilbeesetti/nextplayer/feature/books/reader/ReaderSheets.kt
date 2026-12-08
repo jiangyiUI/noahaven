@@ -919,9 +919,11 @@ fun ReaderSettingsSheet(
                     text = "A",
                     style = TextStyle(
                         color = theme.panelSub,
-                        fontSize = 13.sp,
+                        fontSize = 14.sp,
                         fontWeight = FontWeight.Thin,
                     ),
+                    textAlign = TextAlign.Start,
+                    modifier = Modifier.width(18.dp),
                 )
                 Slider(
                     value = fontWeight,
@@ -936,13 +938,15 @@ fun ReaderSettingsSheet(
                     colors = readerSliderColors(theme),
                     modifier = Modifier.weight(1f),
                 )
+                Spacer(modifier = Modifier.width(8.dp))
                 Text(
                     text = "A",
                     style = TextStyle(
                         color = theme.panelSub,
-                        fontSize = 22.sp,
+                        fontSize = 24.sp,
                         fontWeight = FontWeight.Black,
                     ),
+                    maxLines = 1,
                 )
             }
 

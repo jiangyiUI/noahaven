@@ -654,6 +654,7 @@
     <string name="reader_page_turn">翻頁方式</string>
     <string name="reader_page_turn_slide">平移</string>
     <string name="reader_page_turn_cover">覆蓋</string>
+    <string name="reader_page_turn_curl">擬真</string>
     <string name="reader_page_turn_vertical">上下滑動</string>
     <string name="reader_page_turn_none">無動畫</string>
     <string name="reader_font_family">字體</string>

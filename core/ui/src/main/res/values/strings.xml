@@ -781,6 +781,7 @@
     <string name="reader_page_turn">Page turn</string>
     <string name="reader_page_turn_slide">Slide</string>
     <string name="reader_page_turn_cover">Cover</string>
+    <string name="reader_page_turn_curl">Curl</string>
     <string name="reader_page_turn_vertical">Vertical</string>
     <string name="reader_page_turn_none">None</string>
     <string name="reader_font_family">Font</string>

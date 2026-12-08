@@ -225,13 +225,14 @@ data class ReaderCustomFont(val path: String) {
         get() = path.substringAfterLast('/').substringBeforeLast('.')
 }
 
-/** 翻页方式：平移 / 覆盖 / 上下滑动 / 无动画。 */
+/** 翻页方式：平移 / 覆盖 / 仿真 / 上下滑动 / 无动画。 */
 enum class ReaderPageTurn(
     val storageKey: String,
     val labelRes: Int,
 ) {
     SLIDE(storageKey = "slide", labelRes = R.string.reader_page_turn_slide),
     COVER(storageKey = "cover", labelRes = R.string.reader_page_turn_cover),
+    CURL(storageKey = "curl", labelRes = R.string.reader_page_turn_curl),
     VERTICAL(storageKey = "vertical", labelRes = R.string.reader_page_turn_vertical),
     NONE(storageKey = "none", labelRes = R.string.reader_page_turn_none),
     ;
