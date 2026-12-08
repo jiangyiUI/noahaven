@@ -71,6 +71,7 @@ internal fun CurlPageReader(
     onTurnNext: () -> Unit,
     onTurnPrevious: () -> Unit,
     onToggleBars: () -> Unit,
+    onCollapseBars: () -> Unit,
     barsVisible: Boolean,
     oneHandMode: Boolean,
     content: BookContent,
@@ -286,6 +287,9 @@ internal fun CurlPageReader(
                         velocityX = 0f
                         lastChangeTime = 0L
                         lastPosition = startOffset
+                        // 滑动开始即收起上下栏；不把 barsVisible 放进 pointerInput key，
+                        // 避免收栏重组导致正在进行的手势检测器重启。
+                        onCollapseBars()
                     },
                     onDragCancel = {
                         val dir = direction
@@ -310,7 +314,7 @@ internal fun CurlPageReader(
                         lastPosition = change.position
 
                         var dir = direction
-                        if (dir == null && abs(total.x) >= 2f) {
+                        if (dir == null && abs(total.x) >= 0.5f) {
                             val candidate = if (total.x < 0f) CurlDirection.NEXT else CurlDirection.PREV
                             val page = peekFor(candidate)
                             if (page != null) {
@@ -323,11 +327,13 @@ internal fun CurlPageReader(
                             }
                         }
                         if (dir != null && peeked != null) {
-                            progress = if (dir == CurlDirection.NEXT) {
-                                (-total.x / width).coerceIn(0f, 1f)
+                            if (dir == CurlDirection.PREV) {
+                                // 上一页是倒放：进度直接跟随手指绝对横坐标。从屏幕中间起滑时
+                                // 首帧就是半翻状态，继续向右直到 x=width，纸页恰好完整盖上。
+                                progress = (1f - change.position.x / width).coerceIn(0f, 1f)
                             } else {
-                                // 右滑就是下一页动画的倒退：进度从 1 向 0 回收。
-                                (1f - total.x / width).coerceIn(0f, 1f)
+                                // 下一页从完整盖住屏幕开始，按本次左滑增量逐渐掀起。
+                                progress = (-total.x / width).coerceIn(0f, 1f)
                             }
                             freeY = (cornerY + total.y).coerceIn(paperTop, paperBottom)
                         }
@@ -343,11 +349,18 @@ internal fun CurlPageReader(
                         } else {
                             velocityX > 700f
                         }
-                        val willTurn = if (dir == CurlDirection.NEXT) {
-                            progress > 0.32f || (fast && progress > 0.05f)
+                        // 松手是否翻页仍看本次实际拖动距离（而非绝对进度）：从屏幕中间起滑时
+                        // 首帧进度本来就有 0.5，直接用 progress 会导致轻触误翻页。
+                        val dragFraction = abs(total.x) / width
+                        // 已直接拖到屏幕边缘（纸页完全展开 / 完全掀起）也判定完成。
+                        val reachedEdge = if (dir == CurlDirection.PREV) {
+                            progress <= 0.02f
                         } else {
-                            progress < 0.68f || (fast && progress < 0.95f)
+                            progress >= 0.98f
                         }
+                        val willTurn = reachedEdge ||
+                            dragFraction > 0.32f ||
+                            (fast && dragFraction > 0.05f)
                         val target = when {
                             willTurn && dir == CurlDirection.NEXT -> 1f
                             willTurn -> 0f

@@ -667,7 +667,11 @@ private fun ReaderContent(
                     }
                     var totalDrag = 0f
                     detectHorizontalDragGestures(
-                        onDragStart = { totalDrag = 0f },
+                        onDragStart = {
+                            totalDrag = 0f
+                            // 上下栏展开时，左右滑动直接收起栏，同一次手势继续翻页。
+                            barsVisible = false
+                        },
                         onDragCancel = { totalDrag = 0f },
                         onHorizontalDrag = { change, dragAmount ->
                             change.consume()
@@ -708,6 +712,7 @@ private fun ReaderContent(
                     onGoNextChapter = ::turnNext,
                     onGoPrevChapter = ::turnPrevious,
                     onToggleBars = { barsVisible = !barsVisible },
+                    onCollapseBars = { barsVisible = false },
                     barsVisible = barsVisible,
                 )
             } else if (settings.pageTurn == ReaderPageTurn.COVER && currentPager != null && snapshot != null) {
@@ -719,6 +724,7 @@ private fun ReaderContent(
                     onTurnNext = ::turnNext,
                     onTurnPrevious = ::turnPrevious,
                     onToggleBars = { barsVisible = !barsVisible },
+                    onCollapseBars = { barsVisible = false },
                     barsVisible = barsVisible,
                     oneHandMode = settings.oneHandMode,
                     content = content,
@@ -819,6 +825,7 @@ private fun ReaderContent(
                     onTurnNext = ::turnNext,
                     onTurnPrevious = ::turnPrevious,
                     onToggleBars = { barsVisible = !barsVisible },
+                    onCollapseBars = { barsVisible = false },
                     barsVisible = barsVisible,
                     oneHandMode = settings.oneHandMode,
                     content = content,
@@ -1239,6 +1246,7 @@ private fun ReaderVerticalPager(
     onGoNextChapter: () -> Unit,
     onGoPrevChapter: () -> Unit,
     onToggleBars: () -> Unit,
+    onCollapseBars: () -> Unit,
     barsVisible: Boolean,
 ) {
     val density = LocalDensity.current
@@ -1289,6 +1297,7 @@ private fun ReaderVerticalPager(
     // 章首 / 章尾 overscroll 翻章：列表自身消费不掉的滚动手势（到达边界）累计超过阈值后翻章。
     val nextChapterState = rememberUpdatedState(onGoNextChapter)
     val prevChapterState = rememberUpdatedState(onGoPrevChapter)
+    val collapseBarsState = rememberUpdatedState(onCollapseBars)
     val overscrollConnection = remember {
         val threshold = with(density) { 40.dp.toPx() }
         object : NestedScrollConnection {
@@ -1299,6 +1308,12 @@ private fun ReaderVerticalPager(
                 available: Offset,
                 source: NestedScrollSource,
             ): Offset {
+                if (source == NestedScrollSource.UserInput &&
+                    (consumed.y != 0f || available.y != 0f)
+                ) {
+                    // 真实的用户滚动（含边界 overscroll）直接收起上下栏，不中断本次滚动 / 翻章。
+                    collapseBarsState.value()
+                }
                 if (source != NestedScrollSource.UserInput || available.y == 0f) {
                     // 列表正常消费（非边界）时清零累计，避免跨段落残留。
                     if (available.y == 0f) accumulated = 0f
@@ -1461,6 +1476,7 @@ private fun CoverPageReader(
     onTurnNext: () -> Unit,
     onTurnPrevious: () -> Unit,
     onToggleBars: () -> Unit,
+    onCollapseBars: () -> Unit,
     barsVisible: Boolean,
     oneHandMode: Boolean,
     content: BookContent,
@@ -1592,6 +1608,8 @@ private fun CoverPageReader(
                         dragAmount = 0f
                         dragDir = null
                         peeked = null
+                        // 滑动开始即收起上下栏；false 是幂等赋值，也不会重启手势检测器。
+                        onCollapseBars()
                     },
                     onDragCancel = {
                         val dir = dragDir
