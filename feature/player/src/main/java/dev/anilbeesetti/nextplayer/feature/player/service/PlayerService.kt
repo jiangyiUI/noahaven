@@ -6,6 +6,7 @@ import android.content.Intent
 import android.graphics.Bitmap
 import android.media.audiofx.LoudnessEnhancer
 import android.net.Uri
+import android.os.Build
 import android.os.Bundle
 import android.os.SystemClock
 import androidx.annotation.OptIn
@@ -29,6 +30,7 @@ import androidx.media3.datasource.DataSourceBitmapLoader
 import androidx.media3.exoplayer.ExoPlaybackException
 import androidx.media3.exoplayer.ExoPlayer
 import androidx.media3.exoplayer.analytics.AnalyticsListener
+import androidx.media3.exoplayer.mediacodec.MediaCodecAdapter
 import androidx.media3.exoplayer.trackselection.DefaultTrackSelector
 import androidx.media3.session.CommandButton
 import androidx.media3.session.CommandButton.ICON_UNDEFINED
@@ -83,7 +85,9 @@ import dev.anilbeesetti.nextplayer.feature.player.extensions.videoZoom
 import dev.anilbeesetti.nextplayer.feature.player.extensions.withExternalAudio
 import dev.anilbeesetti.nextplayer.feature.player.model.DecoderMode
 import dev.anilbeesetti.nextplayer.feature.player.model.DecoderTrackType
+import dev.anilbeesetti.nextplayer.feature.player.model.VideoDynamicRange
 import dev.anilbeesetti.nextplayer.feature.player.model.playerMode
+import dev.anilbeesetti.nextplayer.feature.player.model.videoDynamicRange
 import dev.anilbeesetti.nextplayer.feature.player.utils.hasApiPosition
 import dev.anilbeesetti.nextplayer.feature.player.utils.isExplicitPlaylistItem
 import io.github.anilbeesetti.nextlib.media3ext.ffdecoder.DecoderManager
@@ -147,7 +151,12 @@ class PlayerService : MediaSessionService() {
     private lateinit var trackSelector: DefaultTrackSelector
     private val decoderRecoveryManager = DecoderRecoveryManager()
     private var videoDecoderSelectionTimeMs: Long? = null
+    private var videoDecoderName: String? = null
+    private var audioDecoderName: String? = null
     private var ffmpegReaderFailed = false
+    private val hdrToneMapping = HdrToneMapping(::publishDecoderState)
+    @Volatile
+    private var pendingHdrSwitch: Boolean = false
 
     private val decoderAnalyticsListener = object : AnalyticsListener {
         override fun onEvents(player: Player, events: AnalyticsListener.Events) {
@@ -160,6 +169,7 @@ class PlayerService : MediaSessionService() {
             initializedTimestampMs: Long,
             initializationDurationMs: Long,
         ) {
+            videoDecoderName = decoderName
             Logger.logInfo(
                 tag = DECODER_LOG_TAG,
                 message = "Video decoder initialized with requested=${decoderManager.videoMode} " +
@@ -173,12 +183,27 @@ class PlayerService : MediaSessionService() {
             initializedTimestampMs: Long,
             initializationDurationMs: Long,
         ) {
+            audioDecoderName = decoderName
             Logger.logInfo(
                 tag = DECODER_LOG_TAG,
                 message = "Audio decoder initialized with requested=${decoderManager.audioMode} " +
                     "as ${decoderManager.activeAudioMode}: $decoderName",
             )
             decoderRecoveryManager.onDecoderInitialized(DecoderTrackType.AUDIO)
+        }
+
+        override fun onVideoDecoderReleased(
+            eventTime: AnalyticsListener.EventTime,
+            decoderName: String,
+        ) {
+            videoDecoderName = null
+        }
+
+        override fun onAudioDecoderReleased(
+            eventTime: AnalyticsListener.EventTime,
+            decoderName: String,
+        ) {
+            audioDecoderName = null
         }
 
         override fun onTracksChanged(eventTime: AnalyticsListener.EventTime, tracks: Tracks) {
@@ -244,6 +269,7 @@ class PlayerService : MediaSessionService() {
                 reason,
             )
             if (reason == Player.MEDIA_ITEM_TRANSITION_REASON_REPEAT) return
+            pendingHdrSwitch = false
             val sourceReload =
                 mediaItem?.mediaId == pendingSourceReloadId && pendingSourceReloadId != null
             if (sourceReload) {
@@ -416,11 +442,13 @@ class PlayerService : MediaSessionService() {
                 decoderRecoveryManager.onDecoderInitialized(DecoderTrackType.VIDEO)
             }
             if (shouldResetTrackSelectionParameters) {
+                pendingHdrSwitch = false
                 mediaSession?.player?.trackSelectionParameters = TrackSelectionParameters.DEFAULT
             }
         }
 
         override fun onPlayerError(error: PlaybackException) {
+            pendingHdrSwitch = false
             val item = mediaSession?.player?.currentMediaItem
             val primaryParserError = item != null &&
                 item.copy(videoDecoderMode = DecoderMode.HW_PLUS).usesFfmpegExtractor &&
@@ -780,6 +808,7 @@ class PlayerService : MediaSessionService() {
                             useFfmpegForSoftware = !ffmpegReaderFailed,
                         )?.videoDecoderBackend ?: mode,
                     )
+                    pendingHdrSwitch = false
                     videoDecoderSelectionTimeMs = SystemClock.elapsedRealtime()
                     selectDecoder(
                         DecoderTrackType.VIDEO,
@@ -814,6 +843,48 @@ class PlayerService : MediaSessionService() {
                         )
                     }
                     return@future SessionResult(SessionResult.RESULT_SUCCESS)
+                }
+
+                CustomCommands.SET_HDR_ENABLED -> {
+                    val player = mediaSession?.player as? ExoPlayer
+                        ?: return@future SessionResult(SessionResult.RESULT_ERROR_INVALID_STATE)
+                    val sourceRange = player.videoFormat?.videoDynamicRange()
+                    if (Build.VERSION.SDK_INT < 31 ||
+                        decoderManager.activeVideoMode?.playerMode() == DecoderMode.FFMPEG ||
+                        sourceRange == null ||
+                        sourceRange == VideoDynamicRange.SDR ||
+                        !args.containsKey(CustomCommands.HDR_ENABLED_KEY)
+                    ) {
+                        return@future SessionResult(SessionResult.RESULT_ERROR_BAD_VALUE)
+                    }
+                    if (pendingHdrSwitch ||
+                        C.TRACK_TYPE_VIDEO in player.trackSelectionParameters.disabledTrackTypes
+                    ) {
+                        return@future SessionResult(SessionResult.RESULT_ERROR_INVALID_STATE)
+                    }
+                    val enabled = args.getBoolean(CustomCommands.HDR_ENABLED_KEY)
+                    if (hdrToneMapping.hdrEnabled != enabled) {
+                        pendingHdrSwitch = true
+                        hdrToneMapping.setHdrEnabled(enabled)
+                        restartVideoForHdrSwitch(player)
+                        publishDecoderState()
+                    }
+                    return@future SessionResult(SessionResult.RESULT_SUCCESS)
+                }
+
+                CustomCommands.GET_PLAYBACK_STATS -> {
+                    if (controller.uid != android.os.Process.myUid()) {
+                        return@future SessionResult(SessionError.ERROR_PERMISSION_DENIED)
+                    }
+                    val player = session.player as? ExoPlayer
+                        ?: return@future SessionResult(SessionError.ERROR_INVALID_STATE)
+                    return@future SessionResult(
+                        SessionResult.RESULT_SUCCESS,
+                        player.playbackStats(
+                            videoDecoderName,
+                            audioDecoderName,
+                        ),
+                    )
                 }
 
                 CustomCommands.TRY_DECODER_FALLBACK -> {
@@ -975,9 +1046,10 @@ class PlayerService : MediaSessionService() {
     override fun onCreate() {
         super.onCreate()
         decoderManager = DecoderManager()
-        val renderersFactory = NextRenderersFactory(
-            context = applicationContext,
-        ).setDecoderManager(decoderManager = decoderManager)
+        val renderersFactory = object : NextRenderersFactory(applicationContext) {
+            override fun getCodecAdapterFactory(): MediaCodecAdapter.Factory =
+                hdrToneMapping.codecFactory(super.getCodecAdapterFactory())
+        }.setDecoderManager(decoderManager = decoderManager)
 
         trackSelector = DefaultTrackSelector(applicationContext).apply {
             setParameters(
@@ -1170,20 +1242,27 @@ class PlayerService : MediaSessionService() {
 
                 val existingSubConfigurations =
                     mediaItem.localConfiguration?.subtitleConfigurations ?: emptyList()
-                val subConfigurations = localSubs.map { subtitleUri ->
-                    // 自动发现的本地同名字幕默认选中（带 SELECTION_FLAG_DEFAULT）；
-                    // 若用户曾手动切换过，会由持久化的 subtitleTrackIndex 覆盖此默认值。
-                    uriToSubtitleConfiguration(
-                        uri = subtitleUri,
-                        subtitleEncoding = playerPreferences.subtitleTextEncoding,
-                        isSelected = true,
-                    )
-                } + externalSubs.map { subtitleUri ->
-                    uriToSubtitleConfiguration(
-                        uri = subtitleUri,
-                        subtitleEncoding = playerPreferences.subtitleTextEncoding,
-                    )
+                val filteredLocalSubs = localSubs.filterNot { uri ->
+                    existingSubConfigurations.any { it.uri == uri || it.id == uri.toString() }
                 }
+                val filteredExternalSubs = externalSubs.filterNot { uri ->
+                    existingSubConfigurations.any { it.uri == uri || it.id == uri.toString() }
+                }
+                val subConfigurations =
+                    filteredLocalSubs.map { subtitleUri ->
+                        // 自动发现的本地同名字幕默认选中（带 SELECTION_FLAG_DEFAULT）；
+                        // 若用户曾手动切换过，会由持久化的 subtitleTrackIndex 覆盖此默认值。
+                        uriToSubtitleConfiguration(
+                            uri = subtitleUri,
+                            subtitleEncoding = playerPreferences.subtitleTextEncoding,
+                            isSelected = true,
+                        )
+                    } + filteredExternalSubs.map { subtitleUri ->
+                        uriToSubtitleConfiguration(
+                            uri = subtitleUri,
+                            subtitleEncoding = playerPreferences.subtitleTextEncoding,
+                        )
+                    }
 
                 // Local items get a placeholder now and their real artwork in the background;
                 // network items have no thumbnail to extract, so keep any supplied artwork.
@@ -1237,7 +1316,43 @@ class PlayerService : MediaSessionService() {
     private fun publishDecoderState() {
         val session = mediaSession ?: return
         val recoveryState = decoderRecoveryManager.state
+        val player = session.player as? ExoPlayer
+        val videoFormat = player?.videoFormat
+            ?.takeIf {
+                player.currentTracks.isTypeSelected(C.TRACK_TYPE_VIDEO) &&
+                    player.playerError == null
+            }
+        val videoDynamicRange = videoFormat?.videoDynamicRange()
+        val isSoftwareVideo = decoderManager.activeVideoMode?.playerMode() == DecoderMode.FFMPEG
+        val outputRange = if (isSoftwareVideo) VideoDynamicRange.SDR else hdrToneMapping.outputRange
+        if (pendingHdrSwitch && videoDynamicRange != null) {
+            pendingHdrSwitch = false
+        }
+        val canToggleHdr =
+            Build.VERSION.SDK_INT >= 31 && !isSoftwareVideo && videoDynamicRange != null &&
+                videoDynamicRange != VideoDynamicRange.SDR &&
+                (hdrToneMapping.hdrEnabled || outputRange == VideoDynamicRange.SDR)
         session.sessionExtras = Bundle(session.sessionExtras).apply {
+            putBoolean(
+                CustomCommands.CAN_TOGGLE_HDR_KEY,
+                pendingHdrSwitch || canToggleHdr,
+            )
+            putBoolean(
+                CustomCommands.HDR_ENABLED_KEY,
+                hdrToneMapping.hdrEnabled,
+            )
+            putBoolean(
+                CustomCommands.HDR_SWITCH_IN_PROGRESS_KEY,
+                pendingHdrSwitch,
+            )
+            putString(
+                CustomCommands.OUTPUT_DYNAMIC_RANGE_KEY,
+                (outputRange)?.name,
+            )
+            putString(
+                CustomCommands.VIDEO_DYNAMIC_RANGE_KEY,
+                videoDynamicRange?.name,
+            )
             putString(
                 CustomCommands.VIDEO_DECODER_MODE_KEY,
                 decoderManager.activeVideoMode?.playerMode()?.let {
@@ -1267,6 +1382,35 @@ class PlayerService : MediaSessionService() {
                 recoveryState.unsupportedMode?.name,
             )
         }
+    }
+
+    private fun restartVideoForHdrSwitch(player: ExoPlayer) {
+        if (player.playbackState != Player.STATE_READY ||
+            !player.isCurrentMediaItemSeekable ||
+            !player.currentTracks.isTypeSelected(C.TRACK_TYPE_AUDIO)
+        ) {
+            player.stop()
+            player.prepare()
+            return
+        }
+
+        player.trackSelectionParameters = player.trackSelectionParameters.buildUpon()
+            .setTrackTypeDisabled(
+                C.TRACK_TYPE_VIDEO,
+                true,
+            )
+            .build()
+        // The playback-thread message runs after deselection has reset the video decoder.
+        player.createMessage { _, _ ->
+            if (mediaSession?.player === player) {
+                player.trackSelectionParameters = player.trackSelectionParameters.buildUpon()
+                    .setTrackTypeDisabled(
+                        C.TRACK_TYPE_VIDEO,
+                        false,
+                    )
+                    .build()
+            }
+        }.setLooper(player.applicationLooper).send()
     }
 
     private fun retryDecoderWith(retry: DecoderRetry): Boolean {

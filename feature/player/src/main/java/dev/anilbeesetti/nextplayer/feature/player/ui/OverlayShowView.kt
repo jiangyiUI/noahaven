@@ -5,9 +5,11 @@ import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxScope
 import androidx.compose.runtime.Composable
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.res.stringResource
 import androidx.media3.common.Player
 import androidx.media3.extractor.metadata.Chapter
 import dev.anilbeesetti.nextplayer.core.model.VideoContentScale
+import dev.anilbeesetti.nextplayer.core.ui.R
 import dev.anilbeesetti.nextplayer.feature.player.extensions.noRippleClickable
 import dev.anilbeesetti.nextplayer.feature.player.model.DecoderMode
 import dev.anilbeesetti.nextplayer.feature.player.state.SubtitleOptionsEvent
@@ -18,6 +20,10 @@ fun BoxScope.OverlayShowView(
     overlayView: OverlayView?,
     videoDecoderMode: DecoderMode?,
     audioDecoderMode: DecoderMode?,
+    dynamicRangeLabelRes: Int?,
+    hdrEnabled: Boolean,
+    canToggleHdr: Boolean,
+    hdrSwitchInProgress: Boolean,
     videoContentScale: VideoContentScale,
     chapters: List<Chapter>,
     currentChapterIndex: Int,
@@ -25,6 +31,7 @@ fun BoxScope.OverlayShowView(
     onDismiss: () -> Unit = {},
     onVideoDecoderModeSelected: (DecoderMode) -> Unit = {},
     onAudioDecoderModeSelected: (DecoderMode) -> Unit = {},
+    onHdrEnabledChange: (Boolean) -> Unit = {},
     onSelectSubtitleClick: () -> Unit = {},
     onSelectAudioClick: () -> Unit = {},
     onSubtitleOptionEvent: (SubtitleOptionsEvent) -> Unit = {},
@@ -53,8 +60,13 @@ fun BoxScope.OverlayShowView(
         show = overlayView == OverlayView.DECODER_SELECTOR,
         videoMode = videoDecoderMode,
         audioMode = audioDecoderMode,
+        dynamicRangeLabelRes = dynamicRangeLabelRes,
+        hdrEnabled = hdrEnabled,
+        canToggleHdr = canToggleHdr,
+        hdrSwitchInProgress = hdrSwitchInProgress,
         onVideoModeSelected = onVideoDecoderModeSelected,
         onAudioModeSelected = onAudioDecoderModeSelected,
+        onHdrEnabledChange = onHdrEnabledChange,
     )
 
     SubtitleSelectorView(
@@ -88,6 +100,15 @@ fun BoxScope.OverlayShowView(
         currentChapterIndex = currentChapterIndex,
         onChapterSelected = onChapterSelected,
     )
+
+    if (overlayView == OverlayView.PLAYBACK_STATS) {
+        OverlayView(
+            show = true,
+            title = stringResource(R.string.playback_stats_overview),
+        ) {
+            PlaybackStatsView(player = player)
+        }
+    }
 }
 
 val Configuration.isPortrait: Boolean
@@ -101,4 +122,5 @@ enum class OverlayView {
     VIDEO_CONTENT_SCALE,
     PLAYLIST,
     CHAPTERS,
+    PLAYBACK_STATS,
 }

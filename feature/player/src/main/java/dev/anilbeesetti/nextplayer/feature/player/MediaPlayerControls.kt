@@ -27,7 +27,6 @@ import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.unit.dp
 import androidx.media3.common.Player
 import androidx.media3.common.util.UnstableApi
-import androidx.media3.ui.compose.state.rememberProgressStateWithTickInterval
 import dev.anilbeesetti.nextplayer.core.common.extensions.isTelevision
 import dev.anilbeesetti.nextplayer.core.ui.components.requestFocusUntilLanded
 import dev.anilbeesetti.nextplayer.core.ui.components.thenIf
@@ -39,6 +38,11 @@ import dev.anilbeesetti.nextplayer.feature.player.state.rememberChaptersState
 import dev.anilbeesetti.nextplayer.feature.player.state.rememberMediaPresentationState
 import dev.anilbeesetti.nextplayer.feature.player.state.rememberMetadataState
 import dev.anilbeesetti.nextplayer.feature.player.state.rememberPlayerKeyInputState
+import dev.anilbeesetti.nextplayer.feature.player.state.rememberVisiblePlaybackProgress
+import dev.anilbeesetti.nextplayer.feature.player.model.DecoderServiceState
+import dev.anilbeesetti.nextplayer.feature.player.model.videoDynamicRange
+import dev.anilbeesetti.nextplayer.feature.player.state.rememberDynamicRangeLabel
+import dev.anilbeesetti.nextplayer.feature.player.state.rememberDisplayHdrTypes
 import dev.anilbeesetti.nextplayer.feature.player.ui.OverlayShowView
 import dev.anilbeesetti.nextplayer.feature.player.ui.OverlayView
 import dev.anilbeesetti.nextplayer.feature.player.ui.PlayerGestureIndicators
@@ -66,12 +70,26 @@ internal fun MediaPlayerControls(
     val playerPreferences = state.playerPreferences
     val metadataState = rememberMetadataState(player = player)
     val mediaPresentationState = rememberMediaPresentationState(player = player)
-    val progressState = rememberProgressStateWithTickInterval(player = player)
+    var overlayView by remember { mutableStateOf<OverlayView?>(value = null) }
+    val progressState = rememberVisiblePlaybackProgress(
+        player = player,
+        visible =
+            (controlsVisibilityState.controlsVisible && !controlsVisibilityState.controlsLocked) ||
+                overlayView == OverlayView.CHAPTERS,
+    )
     val chaptersState = rememberChaptersState(
         player = player,
         progressState = progressState,
     )
+    val decoderServiceState: DecoderServiceState = state.decoderServiceState
     val context = LocalContext.current
+    val displayHdrTypes = rememberDisplayHdrTypes()
+    val dynamicRangeLabelRes =
+        rememberDynamicRangeLabel(
+            sourceDynamicRange = decoderServiceState.videoDynamicRange,
+            outputDynamicRange = decoderServiceState.outputDynamicRange,
+            displayHdrTypes = displayHdrTypes,
+        )
     val isTv = remember { context.isTelevision }
     // 键盘方向键快进快退的提示：与双击左右侧共用同一套视觉
     var keyboardSeekMillis by remember { mutableLongStateOf(value = 0L) }
@@ -97,7 +115,6 @@ internal fun MediaPlayerControls(
             }
         },
     )
-    var overlayView by remember { mutableStateOf<OverlayView?>(value = null) }
     LaunchedEffect(metadataState.mediaId) {
         if (overlayView == OverlayView.CHAPTERS) overlayView = null
     }
@@ -150,7 +167,7 @@ internal fun MediaPlayerControls(
                     }
                 },
         ) {
-            if (mediaPresentationState.isBuffering) {
+            if (mediaPresentationState.showBufferingIndicator) {
                 CircularProgressIndicator(
                     Modifier
                         .align(Alignment.Center)
@@ -174,6 +191,10 @@ internal fun MediaPlayerControls(
                     title = metadataState.title.orEmpty(),
                     playerPreferences = playerPreferences,
                     videoDecoderMode = state.decoderServiceState.videoMode,
+                    dynamicRangeLabelRes = dynamicRangeLabelRes,
+                    hdrEnabled = decoderServiceState.hdrEnabled,
+                    canToggleHdr = decoderServiceState.canToggleHdr,
+                    hdrSwitchInProgress = decoderServiceState.hdrSwitchInProgress,
                     controlsVisibilityState = controlsVisibilityState,
                     seekGestureState = seekGestureState,
                     videoZoomAndContentScaleState = videoZoomAndContentScaleState,
@@ -185,6 +206,7 @@ internal fun MediaPlayerControls(
                     onPlayInBackgroundClick = { onAction(PlayerAction.PlayInBackground) },
                     onToggleTimeDisplay = { onAction(PlayerAction.ToggleTimeDisplay) },
                     onPictureInPictureClick = onPictureInPictureClick,
+                    onHdrEnabledChange = { onAction(PlayerAction.SetHdrEnabled(it)) },
                     audioOnly = audioOnly,
                     middleControlsModifier = Modifier.thenIf(condition = isTv) {
                         focusRequester(focusRequester = middleControlsFocusRequester)
@@ -207,6 +229,10 @@ internal fun MediaPlayerControls(
                 },
                 videoDecoderMode = state.decoderServiceState.videoMode,
                 audioDecoderMode = state.decoderServiceState.audioMode,
+                dynamicRangeLabelRes = dynamicRangeLabelRes,
+                hdrEnabled = decoderServiceState.hdrEnabled,
+                canToggleHdr = decoderServiceState.canToggleHdr,
+                hdrSwitchInProgress = decoderServiceState.hdrSwitchInProgress,
                 videoContentScale = videoZoomAndContentScaleState.videoContentScale,
                 onDismiss = { overlayView = null },
                 onVideoDecoderModeSelected = {
@@ -215,6 +241,7 @@ internal fun MediaPlayerControls(
                 onAudioDecoderModeSelected = {
                     onAction(PlayerAction.SetAudioDecoderMode(mode = it))
                 },
+                onHdrEnabledChange = { onAction(PlayerAction.SetHdrEnabled(it)) },
                 onSelectSubtitleClick = { onAction(PlayerAction.SelectSubtitle) },
                 onSelectAudioClick = { onAction(PlayerAction.SelectAudio) },
                 onSubtitleOptionEvent = {

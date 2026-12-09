@@ -30,6 +30,7 @@ import dev.anilbeesetti.nextplayer.feature.player.ui.OverlayView
 import dev.anilbeesetti.nextplayer.feature.player.ui.controls.ControlsBottomView
 import dev.anilbeesetti.nextplayer.feature.player.ui.controls.ControlsMiddleView
 import dev.anilbeesetti.nextplayer.feature.player.ui.controls.ControlsTopView
+import dev.anilbeesetti.nextplayer.core.ui.R as CoreUiR
 
 @OptIn(UnstableApi::class)
 @Composable
@@ -38,6 +39,10 @@ fun PlayerControls(
     title: String,
     playerPreferences: PlayerPreferences,
     videoDecoderMode: DecoderMode?,
+    dynamicRangeLabelRes: Int?,
+    hdrEnabled: Boolean,
+    canToggleHdr: Boolean,
+    hdrSwitchInProgress: Boolean,
     controlsVisibilityState: ControlsVisibilityState,
     seekGestureState: SeekGestureState,
     videoZoomAndContentScaleState: VideoZoomAndContentScaleState,
@@ -49,6 +54,7 @@ fun PlayerControls(
     onPlayInBackgroundClick: () -> Unit,
     onToggleTimeDisplay: () -> Unit,
     onPictureInPictureClick: () -> Unit,
+    onHdrEnabledChange: (Boolean) -> Unit,
     modifier: Modifier = Modifier,
     middleControlsModifier: Modifier = Modifier,
     audioOnly: Boolean = false,
@@ -66,6 +72,7 @@ fun PlayerControls(
                 ControlsTopView(
                     title = title,
                     videoDecoderMode = videoDecoderMode,
+                    dynamicRangeLabelRes = dynamicRangeLabelRes,
                     audioOnly = audioOnly,
                     onDecoderClick = { onShowOverlay(OverlayView.DECODER_SELECTOR) },
                     onAudioClick = { onShowOverlay(OverlayView.AUDIO_SELECTOR) },

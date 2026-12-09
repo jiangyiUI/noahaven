@@ -16,6 +16,7 @@ import androidx.compose.material3.RadioButton
 import androidx.compose.material3.SegmentedButton
 import androidx.compose.material3.SegmentedButtonDefaults
 import androidx.compose.material3.SingleChoiceSegmentedButtonRow
+import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
@@ -41,8 +42,13 @@ fun BoxScope.DecoderSelectorView(
     show: Boolean,
     videoMode: DecoderMode?,
     audioMode: DecoderMode?,
+    dynamicRangeLabelRes: Int?,
+    hdrEnabled: Boolean,
+    canToggleHdr: Boolean,
+    hdrSwitchInProgress: Boolean,
     onVideoModeSelected: (DecoderMode) -> Unit,
     onAudioModeSelected: (DecoderMode) -> Unit,
+    onHdrEnabledChange: (Boolean) -> Unit,
 ) {
     var selectedTrackType by rememberSaveable { mutableStateOf(DecoderTrackType.VIDEO) }
 
@@ -73,6 +79,15 @@ fun BoxScope.DecoderSelectorView(
                     DecoderTrackType.AUDIO -> onAudioModeSelected
                 },
             )
+
+            if (selectedTrackType == DecoderTrackType.VIDEO && canToggleHdr) {
+                HdrToggleRow(
+                    hdrEnabled = hdrEnabled,
+                    switchInProgress = hdrSwitchInProgress,
+                    dynamicRangeLabelRes = dynamicRangeLabelRes,
+                    onHdrEnabledChange = onHdrEnabledChange,
+                )
+            }
         }
     }
 }
@@ -159,5 +174,38 @@ private fun DecoderModeRow(mode: DecoderMode, selected: Boolean, onClick: () -> 
                 color = MaterialTheme.colorScheme.onSurfaceVariant,
             )
         }
+    }
+}
+
+@Composable
+private fun HdrToggleRow(
+    hdrEnabled: Boolean,
+    switchInProgress: Boolean,
+    dynamicRangeLabelRes: Int?,
+    onHdrEnabledChange: (Boolean) -> Unit,
+) {
+    Row(
+        modifier = Modifier.fillMaxWidth(),
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.SpaceBetween,
+    ) {
+        Column {
+            Text(
+                text = stringResource(R.string.hdr_playback),
+                style = MaterialTheme.typography.titleMedium,
+            )
+            if (dynamicRangeLabelRes != null) {
+                Text(
+                    text = stringResource(dynamicRangeLabelRes),
+                    style = MaterialTheme.typography.bodyMedium,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                )
+            }
+        }
+        Switch(
+            checked = hdrEnabled,
+            onCheckedChange = onHdrEnabledChange,
+            enabled = !switchInProgress,
+        )
     }
 }

@@ -3,6 +3,7 @@ package dev.anilbeesetti.nextplayer.feature.player.ui.controls
 import androidx.annotation.OptIn
 import androidx.compose.foundation.focusGroup
 import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.WindowInsets
 import androidx.compose.foundation.layout.asPaddingValues
@@ -44,6 +45,7 @@ fun ControlsTopView(
     modifier: Modifier = Modifier,
     title: String,
     videoDecoderMode: DecoderMode?,
+    dynamicRangeLabelRes: Int? = null,
     audioOnly: Boolean = false,
     onBackClick: () -> Unit = {},
     onDecoderClick: () -> Unit = {},
@@ -79,11 +81,10 @@ fun ControlsTopView(
             text = title,
             style = MaterialTheme.typography.titleMedium.copy(lineBreak = LineBreak.Heading),
             color = Color.White,
-            maxLines = 2,
+            maxLines = if (dynamicRangeLabelRes != null) 1 else 2,
             overflow = TextOverflow.Ellipsis,
             modifier = Modifier.weight(weight = 1f),
         )
-
         Row(
             verticalAlignment = Alignment.CenterVertically,
             horizontalArrangement = Arrangement.spacedBy(8.dp),
@@ -123,7 +124,6 @@ fun ControlsTopView(
                     )
                 }
             }
-            // 字幕（含 LRC 歌词）在音频模式下也可用，不随 audioOnly 隐藏
             PlayerButton(onClick = onSubtitleClick) {
                 Icon(
                     painter = painterResource(R.drawable.ic_subtitle_track),
@@ -131,6 +131,14 @@ fun ControlsTopView(
                 )
             }
         }
+    }
+    if (dynamicRangeLabelRes != null) {
+        Text(
+            text = stringResource(dynamicRangeLabelRes),
+            style = MaterialTheme.typography.labelMedium,
+            color = Color.White.copy(alpha = 0.8f),
+            modifier = Modifier.padding(start = 16.dp, bottom = 8.dp),
+        )
     }
 }
 
