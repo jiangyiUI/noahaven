@@ -39,7 +39,7 @@ class AboutPreferencesViewModel(
         }
     }
 
-    /** 连点应用名计数：超过时间窗口则重置，凑够 5 下永久开启导入书架入口。 */
+    /** 连点应用名计数：超过时间窗口则重置，每凑够 5 下切换一次导入书架入口。 */
     private var appNameClickCount = 0
     private var lastAppNameClickAt = 0L
 
@@ -51,7 +51,6 @@ class AboutPreferencesViewModel(
     }
 
     private fun onAppNameClicked() {
-        if (stateInternal.value.showLegacyShelfImport) return
         val now = System.currentTimeMillis()
         appNameClickCount = if (now - lastAppNameClickAt > APP_NAME_CLICK_WINDOW_MS) {
             1
@@ -61,12 +60,20 @@ class AboutPreferencesViewModel(
         lastAppNameClickAt = now
         if (appNameClickCount >= APP_NAME_CLICK_THRESHOLD) {
             appNameClickCount = 0
+            val enabled = !stateInternal.value.showLegacyShelfImport
+            stateInternal.update { it.copy(showLegacyShelfImport = enabled) }
             viewModelScope.launch {
                 preferencesRepository.updateApplicationPreferences {
-                    it.copy(showLegacyShelfImport = true)
+                    it.copy(showLegacyShelfImport = enabled)
                 }
             }
-            output.showMessage(R.string.about_legacy_import_enabled)
+            output.showMessage(
+                if (enabled) {
+                    R.string.about_legacy_import_enabled
+                } else {
+                    R.string.about_legacy_import_disabled
+                },
+            )
         }
     }
 

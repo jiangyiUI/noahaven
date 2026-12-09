@@ -34,6 +34,7 @@ fun PreferenceItem(
     isFirstItem: Boolean = false,
     isLastItem: Boolean = false,
     trailingContent: @Composable () -> Unit = {},
+    leadingContent: (@Composable () -> Unit)? = null,
 ) {
     NextSegmentedListItem(
         modifier = modifier,
@@ -42,7 +43,7 @@ fun PreferenceItem(
         enabled = enabled,
         isFirstItem = isFirstItem,
         isLastItem = isLastItem,
-        leadingContent = icon?.let {
+        leadingContent = leadingContent ?: icon?.let {
             {
                 Icon(
                     imageVector = icon,

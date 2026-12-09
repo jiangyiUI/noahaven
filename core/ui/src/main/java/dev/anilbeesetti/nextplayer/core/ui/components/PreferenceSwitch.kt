@@ -17,12 +17,14 @@ fun PreferenceSwitch(
     onClick: (() -> Unit) = {},
     isFirstItem: Boolean = false,
     isLastItem: Boolean = false,
+    leadingContent: (@Composable () -> Unit)? = null,
 ) {
     PreferenceItem(
         modifier = modifier,
         title = title,
         description = description,
         icon = icon,
+        leadingContent = leadingContent,
         enabled = enabled,
         onClick = onClick,
         isFirstItem = isFirstItem,

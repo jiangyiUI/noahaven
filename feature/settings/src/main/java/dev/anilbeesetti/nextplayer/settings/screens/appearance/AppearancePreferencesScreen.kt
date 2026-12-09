@@ -1,10 +1,14 @@
 package dev.anilbeesetti.nextplayer.settings.screens.appearance
 
+import androidx.activity.compose.BackHandler
 import androidx.annotation.StringRes
 import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
@@ -17,8 +21,12 @@ import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Scaffold
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
+import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.ui.hapticfeedback.HapticFeedbackType
+import androidx.compose.ui.platform.LocalHapticFeedback
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.tooling.preview.PreviewLightDark
 import androidx.compose.ui.unit.dp
@@ -38,6 +46,7 @@ import dev.anilbeesetti.nextplayer.core.ui.theme.NextPlayerTheme
 import dev.anilbeesetti.nextplayer.core.ui.theme.supportsDynamicTheming
 import dev.anilbeesetti.nextplayer.settings.composables.OptionsDialog
 import dev.anilbeesetti.nextplayer.settings.extensions.name
+import sh.calvin.reorderable.ReorderableColumn
 
 @Composable
 fun AppearancePreferencesScreen(viewModel: AppearancePreferencesViewModel) {
@@ -59,6 +68,10 @@ private fun AppearancePreferencesScreenContent(
     onAction: (AppearancePreferencesEvent) -> Unit,
 ) {
     val listFocusRequester = rememberTvListFocusRequester()
+    val hapticFeedback = LocalHapticFeedback.current
+    BackHandler(enabled = state.showDialog == null) {
+        onAction(AppearancePreferencesEvent.NavigateUp)
+    }
     Scaffold(
         topBar = {
             NextTopAppBar(
@@ -132,21 +145,50 @@ private fun AppearancePreferencesScreenContent(
             // 跟随用户在底栏拖好的顺序：遍历已保存的 topLevelDestinationOrder，取出匹配的可切换
             // 按钮（跳过「更多」）；顺序里缺失的兜底补到末尾（sanitize 后理论上不会缺）。
             val navBarToggleByName = navBarToggles.associateBy { it.name }
+            val orderedNavBarNames = state.draftTopLevelDestinationOrder
+                ?: state.preferences.topLevelDestinationOrder
             val orderedNavBarToggles = buildList {
-                state.preferences.topLevelDestinationOrder.forEach { name ->
+                orderedNavBarNames.forEach { name ->
                     navBarToggleByName[name]?.let { add(it) }
                 }
                 navBarToggles.forEach { if (it !in this) add(it) }
             }
             ListSectionTitle(text = stringResource(id = R.string.nav_bar_buttons))
-            Column(
+            ReorderableColumn(
+                list = orderedNavBarToggles,
                 verticalArrangement = Arrangement.spacedBy(ListItemDefaults.SegmentedGap),
-            ) {
-                orderedNavBarToggles.forEachIndexed { index, toggle ->
-                    val isVisible = toggle.name !in state.preferences.hiddenTopLevelDestinations
-                    // 底栏至少保留一个内容按钮：当前可见且已是最后一个可见按钮时，禁止再关闭
-                    val isLastVisible = isVisible &&
-                        state.preferences.hiddenTopLevelDestinations.size >= orderedNavBarToggles.size - 1
+                onSettle = { fromIndex, toIndex ->
+                    val reordered = orderedNavBarToggles.toMutableList().apply {
+                        add(toIndex, removeAt(fromIndex))
+                    }
+                    onAction(
+                        AppearancePreferencesEvent.UpdateTopLevelDestinationOrder(
+                            order = reordered.map { it.name },
+                        ),
+                    )
+                },
+                onMove = {
+                    hapticFeedback.performHapticFeedback(HapticFeedbackType.SegmentFrequentTick)
+                },
+            ) { index, toggle, isDragging ->
+                val isVisible = toggle.name !in state.preferences.hiddenTopLevelDestinations
+                // 底栏至少保留一个内容按钮：当前可见且已是最后一个可见按钮时，禁止再关闭
+                val isLastVisible = isVisible &&
+                    state.preferences.hiddenTopLevelDestinations.size >= orderedNavBarToggles.size - 1
+                // ReorderableColumnScope 只有 .ReorderableItem {}，它的 lambda 接收者才是 ReorderableListItemScope（有 draggableHandle）。
+                this.ReorderableItem {
+                    val dragHandleModifier = Modifier.draggableHandle(
+                        onDragStarted = {
+                            hapticFeedback.performHapticFeedback(
+                                HapticFeedbackType.GestureThresholdActivate,
+                            )
+                        },
+                        onDragStopped = {
+                            hapticFeedback.performHapticFeedback(
+                                HapticFeedbackType.GestureEnd,
+                            )
+                        },
+                    )
                     PreferenceSwitch(
                         title = stringResource(id = toggle.labelRes),
                         icon = toggle.icon,
@@ -161,6 +203,33 @@ private fun AppearancePreferencesScreenContent(
                         },
                         isFirstItem = index == 0,
                         isLastItem = index == orderedNavBarToggles.lastIndex,
+                        modifier = Modifier.graphicsLayer {
+                            scaleX = if (isDragging) 1.02f else 1f
+                            scaleY = if (isDragging) 1.02f else 1f
+                        },
+                        leadingContent = {
+                            Row(verticalAlignment = Alignment.CenterVertically) {
+                                Box(
+                                    modifier = Modifier
+                                        .size(40.dp)
+                                        .then(dragHandleModifier),
+                                    contentAlignment = Alignment.Center,
+                                ) {
+                                    Icon(
+                                        imageVector = NextIcons.DragHandle,
+                                        contentDescription = stringResource(
+                                            R.string.reorder_nav_bar_item,
+                                        ),
+                                        tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                                    )
+                                }
+                                Icon(
+                                    imageVector = toggle.icon,
+                                    contentDescription = null,
+                                    modifier = Modifier.size(24.dp),
+                                )
+                            }
+                        },
                     )
                 }
             }

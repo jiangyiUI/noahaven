@@ -14,8 +14,9 @@ import kotlinx.coroutines.launch
 import org.koin.core.annotation.InjectedParam
 import org.koin.core.annotation.KoinViewModel
 
-/** 底栏可隐藏的按钮数量（视频/音乐/图片/书籍），「更多」固定不隐藏。 */
-private const val TOGGLABLE_DESTINATION_COUNT = 4
+/** 底栏可排序、可隐藏的按钮（视频/音乐/图片/书籍），「更多」固定在最后。 */
+private val DEFAULT_TOGLABLE_DESTINATION_ORDER = listOf("MEDIA", "MUSIC", "IMAGES", "BOOKS")
+private val TOGGLABLE_DESTINATION_NAMES = DEFAULT_TOGLABLE_DESTINATION_ORDER.toSet()
 
 @KoinViewModel
 class AppearancePreferencesViewModel(
@@ -40,9 +41,11 @@ class AppearancePreferencesViewModel(
         }
     }
 
+    private var navigateUpInProgress = false
+
     override fun onAction(action: AppearancePreferencesEvent) {
         when (action) {
-            is AppearancePreferencesEvent.NavigateUp -> output.navigateUp()
+            is AppearancePreferencesEvent.NavigateUp -> navigateUp()
 
             is AppearancePreferencesEvent.ShowDialog -> showDialog(action.value)
 
@@ -57,6 +60,9 @@ class AppearancePreferencesViewModel(
 
             is AppearancePreferencesEvent.ToggleTopLevelDestination ->
                 toggleTopLevelDestination(action.name)
+
+            is AppearancePreferencesEvent.UpdateTopLevelDestinationOrder ->
+                updateTopLevelDestinationOrder(action.order)
         }
     }
 
@@ -112,12 +118,45 @@ class AppearancePreferencesViewModel(
                         hiddenTopLevelDestinations = hidden - name,
                     )
                     // 底栏至少保留一个内容按钮：只剩最后一个可见时拒绝再隐藏
-                    hidden.size >= TOGGLABLE_DESTINATION_COUNT - 1 -> preferences
+                    hidden.size >= TOGGLABLE_DESTINATION_NAMES.size - 1 -> preferences
                     else -> preferences.copy(
                         hiddenTopLevelDestinations = hidden + name,
                     )
                 }
             }
+        }
+    }
+
+    private fun updateTopLevelDestinationOrder(order: List<String>) {
+        val sanitized = order.filter { it in TOGGLABLE_DESTINATION_NAMES }.distinct()
+            .let { requested ->
+                requested + DEFAULT_TOGLABLE_DESTINATION_ORDER.filterNot { it in requested }
+            }
+        // 只更新当前页面的草稿。连续拖动时不能写全局偏好，否则首页底栏会立刻重组，
+        // 甚至在设置页仍处于深层导航时改变起始 tab 和返回栈。
+        stateInternal.update { it.copy(draftTopLevelDestinationOrder = sanitized) }
+    }
+
+    private fun navigateUp() {
+        if (navigateUpInProgress) return
+        navigateUpInProgress = true
+        viewModelScope.launch {
+            val sanitized = stateInternal.value.draftTopLevelDestinationOrder
+            val currentContentOrder = preferencesRepository.applicationPreferences.value
+                .topLevelDestinationOrder
+                .filter { it in TOGGLABLE_DESTINATION_NAMES }
+            if (sanitized != null && sanitized != currentContentOrder) {
+                preferencesRepository.updateApplicationPreferences { preferences ->
+                    // 保留旧数据里可能存在的未知项，正常情况下只有四个内容按钮。
+                    val others = preferences.topLevelDestinationOrder.filterNot {
+                        it in TOGGLABLE_DESTINATION_NAMES
+                    }
+                    preferences.copy(
+                        topLevelDestinationOrder = sanitized + others,
+                    )
+                }
+            }
+            output.navigateUp()
         }
     }
 }
@@ -126,6 +165,7 @@ class AppearancePreferencesViewModel(
 data class AppearancePreferencesUiState(
     val showDialog: AppearancePreferenceDialog? = null,
     val preferences: ApplicationPreferences = ApplicationPreferences(),
+    val draftTopLevelDestinationOrder: List<String>? = null,
 )
 
 sealed interface AppearancePreferencesEvent {
@@ -137,6 +177,7 @@ sealed interface AppearancePreferencesEvent {
     data object ToggleUseDynamicColors : AppearancePreferencesEvent
     data object ToggleUseHighContrastDarkTheme : AppearancePreferencesEvent
     data class ToggleTopLevelDestination(val name: String) : AppearancePreferencesEvent
+    data class UpdateTopLevelDestinationOrder(val order: List<String>) : AppearancePreferencesEvent
 }
 
 sealed interface AppearancePreferenceDialog {

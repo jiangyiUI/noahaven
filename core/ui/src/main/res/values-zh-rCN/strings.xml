@@ -19,7 +19,8 @@
     <string name="settings_reading_progress_import_failed">无法识别备份文件，阅读进度同步失败</string>
     <string name="settings_reading_progress_import_empty">备份里没有可同步的阅读进度</string>
     <string name="about_name">关于</string>
-    <string name="about_legacy_import_enabled">已开启书架导入入口（常规设置）</string>
+    <string name="about_legacy_import_enabled">已开启彩蛋</string>
+    <string name="about_legacy_import_disabled">已关闭彩蛋</string>
     <string name="menu">菜单</string>
     <string name="player_name">播放器</string>
     <string name="settings">设置</string>
@@ -489,6 +490,7 @@
     <string name="network">网络</string>
     <string name="home">主页</string>
     <string name="nav_bar_buttons">底栏按钮</string>
+    <string name="reorder_nav_bar_item">按住拖动以调整底栏顺序</string>
     <string name="nav_videos">视频</string>
     <string name="authentication">身份验证</string>
     <string name="ssh_key">SSH 密钥</string>

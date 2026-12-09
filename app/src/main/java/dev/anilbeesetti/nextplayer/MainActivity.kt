@@ -171,27 +171,39 @@ class MainActivity : FragmentActivity() {
 
                     Box(modifier = Modifier.fillMaxSize()) {
                         val appPreferences = (state as? MainActivityUiState.Success)?.preferences
-                        // 底栏显隐「延迟应用」：在设置等深层页面操作开关时先冻结，回到某个 tab 的根页面
-                        // （即离开设置）时再同步最新值，避免操作开关时重组导航把用户踢出设置页。
+                        // 底栏顺序和显隐都「延迟应用」：在设置等深层页面操作时先冻结，回到某个
+                        // tab 的根页面（即离开设置）时再同步，避免重组导航把用户踢出设置页。
                         val frozenHiddenDestinations = remember {
                             mutableStateOf(
                                 value = appPreferences?.hiddenTopLevelDestinations.orEmpty(),
                             )
                         }
+                        val frozenDestinationOrder = remember {
+                            mutableStateOf(
+                                value = appPreferences?.topLevelDestinationOrder.orEmpty(),
+                            )
+                        }
                         val navState = rememberTopLevelNavState(
-                            destinationOrder = appPreferences?.topLevelDestinationOrder.orEmpty(),
+                            destinationOrder = frozenDestinationOrder.value,
                             hiddenDestinations = frozenHiddenDestinations.value,
                         )
-                        // 只有回到 tab 根页面（离开设置等深层页面）时，才把最新的底栏显隐应用到底栏。
+                        // 只有回到 tab 根页面（离开设置等深层页面）时，才应用最新的底栏配置。
                         LaunchedEffect(
                             navState.currentStack.size,
                             appPreferences?.hiddenTopLevelDestinations,
+                            appPreferences?.topLevelDestinationOrder,
                         ) {
-                            val latest = appPreferences?.hiddenTopLevelDestinations.orEmpty()
-                            if (navState.currentStack.size <= 1 &&
-                                frozenHiddenDestinations.value != latest
-                            ) {
-                                frozenHiddenDestinations.value = latest
+                            if (navState.currentStack.size <= 1) {
+                                val latestHidden = appPreferences
+                                    ?.hiddenTopLevelDestinations
+                                    .orEmpty()
+                                if (frozenHiddenDestinations.value != latestHidden) {
+                                    frozenHiddenDestinations.value = latestHidden
+                                }
+                                val latestOrder = appPreferences?.topLevelDestinationOrder.orEmpty()
+                                if (frozenDestinationOrder.value != latestOrder) {
+                                    frozenDestinationOrder.value = latestOrder
+                                }
                             }
                         }
 

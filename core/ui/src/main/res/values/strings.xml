@@ -18,7 +18,8 @@
     <string name="app_name" translatable="false">Noa Haven</string>
     <string name="about_description">Version, support, credits</string>
     <string name="about_name">About</string>
-    <string name="about_legacy_import_enabled">Shelf import entries are now visible in General settings</string>
+    <string name="about_legacy_import_enabled">Easter egg enabled</string>
+    <string name="about_legacy_import_disabled">Easter egg disabled</string>
     <string name="settings_reading_progress_import_success">Reading progress synced</string>
     <string name="settings_reading_progress_import_failed">Could not read the backup file; reading progress sync failed</string>
     <string name="settings_reading_progress_import_empty">No reading progress found in the backup</string>
@@ -506,6 +507,7 @@
     <!-- Network -->
     <string name="home">Home</string>
     <string name="nav_bar_buttons">Navigation bar buttons</string>
+    <string name="reorder_nav_bar_item">Drag to reorder navigation bar button</string>
     <string name="nav_videos">Video</string>
     <string name="network">Network</string>
     <string name="add_connection">Add connection</string>

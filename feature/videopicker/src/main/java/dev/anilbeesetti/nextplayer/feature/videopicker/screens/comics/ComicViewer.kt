@@ -118,6 +118,8 @@ fun ComicViewer(
     }
     // 最近一次翻页是不是「往回翻」：往回翻到达的宽图要先显示另一半
     var arrivedBackward by remember { mutableStateOf(false) }
+    // 单击图片内容区切换顶栏和底栏；双击缩放仍由 ComicPage 的手势检测器处理。
+    var controlsVisible by remember { mutableStateOf(true) }
     // 当前翻页动画：新手势开始前先取消，否则动画会跟手指抢
     var pagerJob by remember { mutableStateOf<Job?>(null) }
     val focusRequester = remember { FocusRequester() }
@@ -199,6 +201,7 @@ fun ComicViewer(
                 isCurrentPage = page == currentIndex,
                 arrivedBackward = arrivedBackward,
                 onSwipe = { next -> pageBy(next = next) },
+                onTap = { controlsVisible = !controlsVisible },
                 // 内容已经到边界：多余的位移直接带着 Pager 走，页面跟着手指动
                 onEdgeDrag = { overflow ->
                     // 翻页动画还没停就接着拖：先把逻辑页号对齐到 Pager 当前最近的页，
@@ -224,7 +227,7 @@ fun ComicViewer(
         // 顶部栏：与图片查看器一致的贴顶 + 半透明背景
         // 左 0dp + IconButton 内部 12dp 让关闭图标视觉上落在 16dp，和底部页码左边缘对齐；
         // 右 16dp 让标题省略号不会越过底部「右」字。
-        Column(
+        if (controlsVisible) Column(
             modifier = Modifier
                 .fillMaxWidth()
                 .align(Alignment.TopCenter)
@@ -252,7 +255,7 @@ fun ComicViewer(
         }
 
         // 底部栏：上方进度条，下方左页码、中间翻页方向开关、右侧回到开头
-        Column(
+        if (controlsVisible) Column(
             modifier = Modifier
                 .align(Alignment.BottomCenter)
                 .fillMaxWidth()
@@ -419,6 +422,7 @@ private fun ComicPage(
     // 是否是从「下一张」往回翻到达本页：往回翻时先显示默认半边的另一边
     arrivedBackward: Boolean,
     onSwipe: (next: Boolean) -> Unit,
+    onTap: () -> Unit,
     // 内容已到边界后多出来的横向位移（像素），交给 Pager 让页面跟着手指动
     onEdgeDrag: (overflow: Float) -> Unit,
     // 松手时没达到翻页阈值：弹回原页
@@ -502,6 +506,7 @@ private fun ComicPage(
         else -> defaultOffsetX
     }
     val latestArrivalOffsetX by rememberUpdatedState(arrivalOffsetX)
+    val latestOnTap by rememberUpdatedState(onTap)
 
     // 翻页 / 切方向后回到默认大小与默认位置（上一张无论放大缩小过多少都重置）
     LaunchedEffect(isCurrentPage, defaultScale, viewport) {
@@ -517,9 +522,10 @@ private fun ComicPage(
             // 放大/平移后的图片严格限制在本页范围内，绝不画到相邻页面上
             .clipToBounds()
             .onSizeChanged { viewport = it }
-            // 双击缩放：默认大小 -> 放大；已放大 -> 回到默认大小
+            // 单击切换栏；双击缩放。detectTapGestures 会等待双击判定，双击不会额外触发单击。
             .pointerInput(entryName, defaultScale, arrivalOffsetX) {
                 detectTapGestures(
+                    onTap = { latestOnTap() },
                     onDoubleTap = {
                         if (scale > defaultScale + 0.01f) {
                             scale = defaultScale

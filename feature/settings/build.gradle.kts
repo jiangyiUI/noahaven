@@ -61,6 +61,7 @@ dependencies {
     implementation(libs.androidx.lifecycle.runtimeCompose)
 
     implementation(libs.aboutlibraries.core)
+    implementation(libs.reorderable)
 
     // Coil
     implementation(libs.coil.compose)
