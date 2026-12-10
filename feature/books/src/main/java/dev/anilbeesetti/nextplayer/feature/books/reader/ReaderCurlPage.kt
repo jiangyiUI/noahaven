@@ -98,6 +98,9 @@ internal fun CurlPageReader(
     var cornerY by remember { mutableFloatStateOf(0f) }
     var freeY by remember { mutableFloatStateOf(0f) }
     var settleJob by remember { mutableStateOf<Job?>(null) }
+    // settle 动画开始时如果决定翻页，先把翻页回调存这里。动画被 cancel 时，
+    // 新的手势 onDragStart 会先调用它让 pager 真正翻页，否则下一次 peekFor 还是同一页。
+    var pendingTurn by remember { mutableStateOf<(() -> Unit)?>(null) }
 
     val density = LocalDensity.current
     // 容器（safeDrawing 区）尺寸：手势区域、点击中点判断、纸张排版都用它。
@@ -205,32 +208,53 @@ internal fun CurlPageReader(
             clearDrag()
             return
         }
+        val start = progress
+        val turn = if (willTurn) {
+            if (dir == CurlDirection.NEXT) onTurnNext else onTurnPrevious
+        } else {
+            null
+        }
         settleJob?.cancel()
+        // 同步登记，不能等 launch 的协程体执行，否则极快的第二次点击可能来不及结算。
+        pendingTurn = turn
         settleJob = scope.launch {
-            val start = progress
-            animate(
-                initialValue = 0f,
-                targetValue = 1f,
-                animationSpec = tween(durationMillis = if (willTurn) 280 else 210),
-            ) { fraction, _ ->
-                progress = start + (targetProgress - start) * fraction
-            }
-            clearDrag()
-            settleJob = null
-            if (willTurn) {
-                if (dir == CurlDirection.NEXT) onTurnNext() else onTurnPrevious()
+            val job = coroutineContext[Job]
+            try {
+                animate(
+                    initialValue = 0f,
+                    targetValue = 1f,
+                    animationSpec = tween(durationMillis = if (willTurn) 560 else 420),
+                ) { fraction, _ ->
+                    progress = start + (targetProgress - start) * fraction
+                }
+                // 只有动画正常跑完才清理拖拽状态；被 cancel 时跳过，
+                // 避免 finally 在下一个挂起点执行 clearDrag 覆盖新的手势状态。
+                clearDrag()
+                turn?.invoke()
+            } finally {
+                // 旧动画的延迟清理不能清掉新动画的 Job 和待翻页回调。
+                if (settleJob === job) {
+                    settleJob = null
+                    pendingTurn = null
+                }
             }
         }
     }
 
     fun playClickTurn(dir: CurlDirection, tapY: Float) {
-        if (settleJob?.isActive == true || width <= 0f) return
+        if (width <= 0f) return
+        // 与再次滑动一致：动画中再次点击时先结算上一次翻页，
+        // 再基于 pager 的新位置取相邻页，因此快速连点可以连续翻页。
+        pendingTurn?.invoke()
+        pendingTurn = null
+        settleJob?.cancel()
+        settleJob = null
+        clearDrag()
         val page = peekFor(dir)
         if (page == null) {
             if (dir == CurlDirection.NEXT) onTurnNext()
             return
         }
-        settleJob?.cancel()
         peeked = page
         direction = dir
         // 折角锚屏幕物理上 / 下沿（容器坐标）。
@@ -251,7 +275,6 @@ internal fun CurlPageReader(
             }
             .pointerInput(pager, oneHandMode, barsVisible, width, height, paperTop, paperBottom) {
                 detectTapGestures { tap ->
-                    if (settleJob?.isActive == true) return@detectTapGestures
                     if (barsVisible) {
                         onToggleBars()
                         return@detectTapGestures
@@ -279,6 +302,10 @@ internal fun CurlPageReader(
 
                 detectDragGestures(
                     onDragStart = { startOffset ->
+                        // 上一次 settle 动画若已决定翻页但尚未执行，先立即执行，
+                        // 这样新的 peekFor 才能基于 pager 新状态拿到正确的相邻页。
+                        pendingTurn?.invoke()
+                        pendingTurn = null
                         settleJob?.cancel()
                         settleJob = null
                         clearDrag()
@@ -292,6 +319,8 @@ internal fun CurlPageReader(
                         onCollapseBars()
                     },
                     onDragCancel = {
+                        pendingTurn?.invoke()
+                        pendingTurn = null
                         val dir = direction
                         if (dir != null && peeked != null) {
                             val restore = if (dir == CurlDirection.NEXT) 0f else 1f
