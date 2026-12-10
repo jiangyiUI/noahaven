@@ -190,6 +190,12 @@
     <string name="pip_settings">子母畫面模式</string>
     <string name="pip_settings_description">輕觸主畫面按鈕時自動切換至迷你播放器</string>
     <string name="open_subtitle">開啟本機字幕</string>
+    <string name="open_dual_subtitles">雙語字幕（選擇兩個檔案）</string>
+    <string name="open_dual_subtitles_description">選擇兩個字幕檔案：先選的顯示在上方，後選的顯示在下方。播放時可直接拖曳字幕調整位置。</string>
+    <string name="dual_subtitles_need_two_files">請選擇兩個字幕檔案</string>
+    <string name="dual_subtitles_added">雙語字幕已新增：%1$s</string>
+    <string name="dual_subtitles_failed">無法合併這兩個字幕檔案</string>
+    <string name="subtitle_scale_session_only">僅本次播放有效；切換影片或重新進入播放器後恢復 100%。</string>
     <string name="no_subtitle_tracks_found">該影片的字幕軌道不可用或不受支援。</string>
     <string name="no_audio_tracks_found">這部影片的音軌無法使用或不支援。</string>
     <string name="rename">重新命名</string>

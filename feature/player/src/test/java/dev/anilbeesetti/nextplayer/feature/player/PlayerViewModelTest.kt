@@ -52,10 +52,12 @@ class PlayerViewModelTest {
             output = PlayerViewModel.Output(
                 navigateUp = {},
                 selectSubtitle = {},
+                selectDualSubtitle = {},
                 selectAudio = {},
                 playInBackground = {},
                 setVideoDecoderMode = {},
                 setAudioDecoderMode = {},
+                setHdrEnabled = {},
                 tryDecoderFallback = {},
             ),
         )

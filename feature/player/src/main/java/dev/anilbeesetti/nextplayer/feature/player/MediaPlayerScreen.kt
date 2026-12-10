@@ -46,6 +46,7 @@ import dev.anilbeesetti.nextplayer.feature.player.ui.PlayerVerticalGestureIndica
 import dev.anilbeesetti.nextplayer.feature.player.ui.SubtitleConfiguration
 import dev.anilbeesetti.nextplayer.feature.player.ui.preview.rememberPreviewPlayer
 import dev.anilbeesetti.nextplayer.feature.player.utils.PlayerApi
+import kotlin.math.roundToInt
 import kotlin.time.Duration.Companion.seconds
 
 val LocalControlsVisibilityState = compositionLocalOf<ControlsVisibilityState?> { null }
@@ -186,7 +187,9 @@ internal fun MediaPlayerContent(
                 useSystemCaptionStyle = playerPreferences.useSystemCaptionStyle,
                 showBackground = playerPreferences.subtitleBackground,
                 font = playerPreferences.subtitleFont,
-                textSize = playerPreferences.subtitleTextSize,
+                textSize = playerPreferences.subtitleTextSize
+                    .times(state.subtitleScalePercent / 100f)
+                    .roundToInt(),
                 textBold = playerPreferences.subtitleTextBold,
                 applyEmbeddedStyles = playerPreferences.applyEmbeddedStyles,
                 useMaterialYouControls = playerPreferences.useMaterialYouControls,

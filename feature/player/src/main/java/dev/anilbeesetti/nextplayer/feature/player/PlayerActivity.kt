@@ -19,6 +19,7 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
 import androidx.compose.runtime.snapshotFlow
+import androidx.core.content.FileProvider
 import androidx.core.util.Consumer
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.lifecycle.lifecycleScope
@@ -39,6 +40,7 @@ import dev.anilbeesetti.nextplayer.core.data.repository.PreferencesRepository
 import dev.anilbeesetti.nextplayer.core.ui.R as coreUiR
 import dev.anilbeesetti.nextplayer.core.ui.theme.NextPlayerTheme
 import dev.anilbeesetti.nextplayer.feature.player.extensions.OpenDocumentAtInitialUri
+import dev.anilbeesetti.nextplayer.feature.player.extensions.OpenMultipleDocumentsAtInitialUri
 import dev.anilbeesetti.nextplayer.feature.player.extensions.uriToSubtitleConfiguration
 import dev.anilbeesetti.nextplayer.feature.player.model.DecoderMode
 import dev.anilbeesetti.nextplayer.feature.player.service.CustomCommands
@@ -54,9 +56,11 @@ import dev.anilbeesetti.nextplayer.feature.player.service.startBackgroundPlaybac
 import dev.anilbeesetti.nextplayer.feature.player.service.stopPlayerSession
 import dev.anilbeesetti.nextplayer.feature.player.service.tryDecoderFallback
 import dev.anilbeesetti.nextplayer.feature.player.state.rememberMediaController
+import dev.anilbeesetti.nextplayer.feature.player.subtitles.DualSubtitleFiles
 import dev.anilbeesetti.nextplayer.feature.player.utils.PlayerApi
 import dev.anilbeesetti.nextplayer.feature.player.utils.PlaylistPlaybackContract
 import dev.anilbeesetti.nextplayer.feature.player.utils.toMediaQueue
+import java.nio.charset.Charset
 import java.util.concurrent.CopyOnWriteArrayList
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
@@ -93,6 +97,7 @@ class PlayerActivity : ComponentActivity() {
         CopyOnWriteArrayList<Consumer<WindowManager.LayoutParams?>>()
 
     private var isPlaybackFinished = false
+    private var currentSubtitleScaleMediaId: String? = null
     private var hasPlaybackStarted = false
     private var playbackFailed = false
     private var lastDuration = C.TIME_UNSET
@@ -118,6 +123,16 @@ class PlayerActivity : ComponentActivity() {
             )
             isPlaybackFinished = false
             playbackFailed = false
+
+            // 同一视频因添加字幕而重建 MediaItem 时保留缩放；切换到其他视频才恢复默认。
+            val mediaId = mediaItem?.mediaId ?: return
+            if (mediaId == currentSubtitleScaleMediaId) return
+            currentSubtitleScaleMediaId = mediaId
+            viewModel.onAction(
+                PlayerAction.SetSubtitleScalePercent(
+                    DEFAULT_SESSION_SUBTITLE_SCALE_PERCENT,
+                ),
+            )
         }
 
         override fun onIsPlayingChanged(isPlaying: Boolean) {
@@ -178,6 +193,20 @@ class PlayerActivity : ComponentActivity() {
 
     private val subtitleFileSuspendLauncher =
         registerForSuspendActivityResult(contract = OpenDocumentAtInitialUri())
+
+    private val dualSubtitleFileSuspendLauncher =
+        registerForSuspendActivityResult(contract = OpenMultipleDocumentsAtInitialUri())
+
+    private val subtitleMimeTypes = arrayOf(
+        MimeTypes.APPLICATION_SUBRIP,
+        MimeTypes.APPLICATION_TTML,
+        MimeTypes.TEXT_VTT,
+        MimeTypes.TEXT_SSA,
+        MimeTypes.BASE_TYPE_APPLICATION + "/octet-stream",
+        MimeTypes.BASE_TYPE_TEXT + "/*",
+        // 保留 LRC 等无标准 MIME 字幕的选择能力。
+        "*/*",
+    )
 
     override fun onCreate(savedInstanceState: Bundle?) {
         val request = PlayerApi(intent)
@@ -294,6 +323,7 @@ class PlayerActivity : ComponentActivity() {
     private fun playerOutput() = PlayerViewModel.Output(
         navigateUp = ::finishAndStopPlayerSession,
         selectSubtitle = ::selectSubtitle,
+        selectDualSubtitle = ::selectDualSubtitles,
         selectAudio = ::selectAudio,
         playInBackground = {
             playInBackground = true
@@ -318,16 +348,7 @@ class PlayerActivity : ComponentActivity() {
         lifecycleScope.launch {
             val uri = subtitleFileSuspendLauncher.launch(
                 OpenDocumentAtInitialUri.Input(
-                    mimeTypes = arrayOf(
-                        MimeTypes.APPLICATION_SUBRIP,
-                        MimeTypes.APPLICATION_TTML,
-                        MimeTypes.TEXT_VTT,
-                        MimeTypes.TEXT_SSA,
-                        MimeTypes.BASE_TYPE_APPLICATION + "/octet-stream",
-                        MimeTypes.BASE_TYPE_TEXT + "/*",
-                        // 兜底：.lrc 等无标准 MIME 的字幕文件不会被上面的类型匹配到，允许显示全部文件
-                        "*/*",
-                    ),
+                    mimeTypes = subtitleMimeTypes,
                     initialUri = currentMediaDirectory(),
                 ),
             ) ?: return@launch
@@ -337,6 +358,82 @@ class PlayerActivity : ComponentActivity() {
             )
             snapshotFlow { mediaController }.filterNotNull().first().addSubtitleTrack(uri = uri)
         }
+    }
+
+    private fun selectDualSubtitles() {
+        lifecycleScope.launch {
+            try {
+                addDualSubtitles()
+            } catch (error: CancellationException) {
+                throw error
+            } catch (error: Throwable) {
+                Log.e("PlayerActivity", "Dual subtitle failed", error)
+                Toast.makeText(
+                    this@PlayerActivity,
+                    coreUiR.string.dual_subtitles_failed,
+                    Toast.LENGTH_LONG,
+                ).show()
+            }
+        }
+    }
+
+    private suspend fun addDualSubtitles() {
+        val uris = dualSubtitleFileSuspendLauncher.launch(
+            OpenMultipleDocumentsAtInitialUri.Input(
+                mimeTypes = subtitleMimeTypes,
+                initialUri = currentMediaDirectory(),
+            ),
+        ).distinct()
+        if (uris.isEmpty()) return
+        if (uris.size != 2) {
+            Toast.makeText(
+                this@PlayerActivity,
+                coreUiR.string.dual_subtitles_need_two_files,
+                Toast.LENGTH_LONG,
+            ).show()
+            return
+        }
+
+        val controller = snapshotFlow { mediaController }.filterNotNull().first()
+        val mediaId = controller.currentMediaItem?.mediaId ?: return
+        val charset = playerPreferences.subtitleTextEncoding
+            .takeIf(String::isNotBlank)
+            ?.let { encoding -> runCatching { Charset.forName(encoding) }.getOrNull() }
+        val mergedSubtitle = try {
+            DualSubtitleFiles.merge(
+                context = this@PlayerActivity,
+                mediaId = mediaId,
+                upperUri = uris[0],
+                lowerUri = uris[1],
+                charset = charset,
+            )
+        } catch (error: CancellationException) {
+            throw error
+        } catch (error: Exception) {
+            Log.e("PlayerActivity", "Unable to merge dual subtitles", error)
+            Toast.makeText(
+                this@PlayerActivity,
+                coreUiR.string.dual_subtitles_failed,
+                Toast.LENGTH_LONG,
+            ).show()
+            return
+        }
+
+        val subtitleUri = try {
+            FileProvider.getUriForFile(
+                this@PlayerActivity,
+                "$packageName.fileprovider",
+                mergedSubtitle,
+            )
+        } catch (error: Exception) {
+            Uri.fromFile(mergedSubtitle)
+        }
+        controller.addSubtitleTrack(uri = subtitleUri)
+        Toast.makeText(
+            this@PlayerActivity,
+            getString(coreUiR.string.dual_subtitles_added, mergedSubtitle.name),
+            Toast.LENGTH_LONG,
+        ).show()
     }
 
     private fun selectAudio() {
@@ -385,6 +482,7 @@ class PlayerActivity : ComponentActivity() {
             val shouldPlayInBackground =
                 playInBackground || (playerApi.sticky ?: playerPreferences.autoBackgroundPlay)
             if (subtitleFileSuspendLauncher.isAwaitingResult ||
+                dualSubtitleFileSuspendLauncher.isAwaitingResult ||
                 audioFileSuspendLauncher.isAwaitingResult ||
                 !shouldPlayInBackground
             ) {
@@ -410,6 +508,15 @@ class PlayerActivity : ComponentActivity() {
             return
         }
         val uri = intent.data ?: return
+
+        if (isIntentNew) {
+            currentSubtitleScaleMediaId = null
+            viewModel.onAction(
+                PlayerAction.SetSubtitleScalePercent(
+                    DEFAULT_SESSION_SUBTITLE_SCALE_PERCENT,
+                ),
+            )
+        }
 
         val returningFromBackground = !isIntentNew
         val currentUri = controller.currentMediaItem?.localConfiguration?.uri

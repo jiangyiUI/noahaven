@@ -34,6 +34,7 @@ class PlayerViewModel(
     data class Output(
         val navigateUp: () -> Unit,
         val selectSubtitle: () -> Unit,
+        val selectDualSubtitle: () -> Unit,
         val selectAudio: () -> Unit,
         val playInBackground: () -> Unit,
         val setVideoDecoderMode: (DecoderMode) -> Unit,
@@ -63,6 +64,8 @@ class PlayerViewModel(
 
             is PlayerAction.SelectSubtitle -> output.selectSubtitle()
 
+            is PlayerAction.SelectDualSubtitle -> output.selectDualSubtitle()
+
             is PlayerAction.SelectAudio -> output.selectAudio()
 
             is PlayerAction.PlayInBackground -> output.playInBackground()
@@ -86,6 +89,15 @@ class PlayerViewModel(
             is PlayerAction.UpdatePlayerBrightness -> updatePlayerBrightness(action.value)
 
             is PlayerAction.UpdateSubtitleOffset -> updateSubtitleOffset(action.y)
+
+            is PlayerAction.SetSubtitleScalePercent -> stateInternal.update { current ->
+                current.copy(
+                    subtitleScalePercent = action.percent.coerceIn(
+                        MIN_SESSION_SUBTITLE_SCALE_PERCENT,
+                        MAX_SESSION_SUBTITLE_SCALE_PERCENT,
+                    ),
+                )
+            }
 
             is PlayerAction.SetLoopMode -> setLoopMode(action.loopMode)
 
@@ -197,13 +209,20 @@ class PlayerViewModel(
 @Stable
 data class PlayerUiState(
     val playerPreferences: PlayerPreferences = PlayerPreferences(),
+    /** 仅当前 PlayerViewModel 生命周期有效；重新进入播放器恢复 100%，不写入偏好或备份。 */
+    val subtitleScalePercent: Int = DEFAULT_SESSION_SUBTITLE_SCALE_PERCENT,
     val playWhenReady: Boolean = true,
     val decoderServiceState: DecoderServiceState = DecoderServiceState(),
 )
 
+const val DEFAULT_SESSION_SUBTITLE_SCALE_PERCENT = 100
+const val MIN_SESSION_SUBTITLE_SCALE_PERCENT = 50
+const val MAX_SESSION_SUBTITLE_SCALE_PERCENT = 300
+
 sealed interface PlayerAction {
     data object NavigateUp : PlayerAction
     data object SelectSubtitle : PlayerAction
+    data object SelectDualSubtitle : PlayerAction
     data object SelectAudio : PlayerAction
     data object PlayInBackground : PlayerAction
     data class SetVideoDecoderMode(val mode: DecoderMode) : PlayerAction
@@ -214,6 +233,7 @@ sealed interface PlayerAction {
     data class UpdatePlayWhenReady(val playWhenReady: Boolean) : PlayerAction
     data class UpdatePlayerBrightness(val value: Float) : PlayerAction
     data class UpdateSubtitleOffset(val y: Float) : PlayerAction
+    data class SetSubtitleScalePercent(val percent: Int) : PlayerAction
     data class SetLoopMode(val loopMode: LoopMode) : PlayerAction
     data object ToggleTimeDisplay : PlayerAction
     data class OnVideoZoomEvent(val event: VideoZoomEvent) : PlayerAction

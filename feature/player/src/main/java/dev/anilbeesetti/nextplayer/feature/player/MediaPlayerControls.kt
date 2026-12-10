@@ -243,6 +243,11 @@ internal fun MediaPlayerControls(
                 },
                 onHdrEnabledChange = { onAction(PlayerAction.SetHdrEnabled(it)) },
                 onSelectSubtitleClick = { onAction(PlayerAction.SelectSubtitle) },
+                onSelectDualSubtitleClick = { onAction(PlayerAction.SelectDualSubtitle) },
+                subtitleScalePercent = state.subtitleScalePercent,
+                onSubtitleScaleChanged = {
+                    onAction(PlayerAction.SetSubtitleScalePercent(percent = it))
+                },
                 onSelectAudioClick = { onAction(PlayerAction.SelectAudio) },
                 onSubtitleOptionEvent = {
                     onAction(PlayerAction.OnSubtitleOptionEvent(event = it))

@@ -42,6 +42,9 @@ val Uri.isSchemaContent: Boolean
         ignoreCase = true,
     )
 
+/** 应用自己生成的 UTF-8 字幕（例如双字幕合并文件），加载时不再套用用户的字幕编码。 */
+const val UTF8_SUBTITLE_FILE_SUFFIX = ".utf8.srt"
+
 suspend fun Context.uriToSubtitleConfiguration(
     uri: Uri,
     subtitleEncoding: String = "",
@@ -50,10 +53,12 @@ suspend fun Context.uriToSubtitleConfiguration(
     filename: String? = null,
     useMediaSourceForNetwork: Boolean = false,
 ): MediaItem.SubtitleConfiguration {
-    val charset = if (subtitleEncoding.isNotEmpty() && Charset.isSupported(subtitleEncoding)) {
-        Charset.forName(subtitleEncoding)
-    } else {
-        null
+    val charset = when {
+        uri.path?.endsWith(UTF8_SUBTITLE_FILE_SUFFIX) == true -> StandardCharsets.UTF_8
+        subtitleEncoding.isNotEmpty() && Charset.isSupported(subtitleEncoding) -> {
+            Charset.forName(subtitleEncoding)
+        }
+        else -> null
     }
     val subtitleLabel = label ?: filename ?: getFilenameFromUri(uri)
     val isLrc = isLrcSubtitle(filename = filename, uri = uri)
@@ -142,7 +147,7 @@ private suspend fun Context.convertLrcToSrt(uri: Uri, charset: Charset?): Uri =
  * - 相同时间戳的多行（双语/翻译歌词）合并为一条提示、按文件顺序换行堆叠，
  *   避免首行被赋 0 时长而不显示；每组结束时间取下一组开始时间，末行给 10 秒窗口
  */
-private fun parseLrcToSrt(lrcText: String): String {
+internal fun parseLrcToSrt(lrcText: String): String {
     val entries = mutableListOf<Pair<Long, String>>() // startUs -> text
     var offsetMs = 0L
     for (rawLine in lrcText.lineSequence()) {
