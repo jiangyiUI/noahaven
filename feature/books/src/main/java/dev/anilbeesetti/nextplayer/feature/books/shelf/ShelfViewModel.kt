@@ -45,11 +45,11 @@ data class ShelfUiState(
     val navigatedGroupId: Long? = null,
     /** 当前状态栏选中项。 */
     val selectedStatus: ShelfStatus = ShelfStatus.ALL,
-    /** 当前展示的书籍：全部状态下是当前分组直接的书；其他状态下是全书架按状态过滤后的扁平列表。 */
+    /** 当前展示的书籍：全部状态下是当前分组直接的书；其他状态下是当前分组子树内按状态过滤的扁平列表。 */
     val books: List<ShelfBook> = emptyList(),
-    /** 全书架去重后的扁平书籍列表，用于状态栏计数和非全部状态过滤。 */
+    /** 全书架去重后的扁平书籍列表。 */
     val allBooks: List<ShelfBook> = emptyList(),
-    /** 每个状态的书籍数（含 ALL），全书架去重后统计。 */
+    /** 每个状态的书籍数（含 ALL）：首页按全书架统计，进入分组后按该分组及其子孙分组去重统计。 */
     val statusCounts: Map<ShelfStatus, Int> = emptyMap(),
     /** 每个分组递归的书籍数（自身 + 所有子孙分组，按路径去重），用于文件夹卡片数字。 */
     val groupCounts: Map<Long, Int> = emptyMap(),
@@ -139,18 +139,16 @@ class ShelfViewModel(
         navigatedGroupId.value = groupId
     }
 
-    /** 切换状态栏：非全部状态一律回到首页，不保留分组下钻。 */
+    /** 切换状态栏：筛选始终保留当前分组层级，不再退回书架首页。 */
     fun onStatusSelected(status: ShelfStatus) {
         selectedStatus.value = status
-        if (status != ShelfStatus.ALL) {
-            navigatedGroupId.value = null
-        }
     }
 
     /** 返回上一层：在分组内则回到父分组（或首页）；已在首页不消费。 */
     fun onBack(): Boolean {
         val current = navigatedGroupId.value ?: return false
         val parent = state.value.groups.firstOrNull { it.id == current }?.parentId
+        selectedStatus.value = ShelfStatus.ALL
         navigatedGroupId.value = parent
         return true
     }
@@ -363,17 +361,28 @@ class ShelfViewModel(
         }
         val displayedBooks = sortShelfBooks(displayedBooksRaw, visibleEntries, preferences)
 
+        // 状态栏范围：首页=全书架；分组内=自身及所有子孙分组。按路径去重，
+        // 与文件夹卡片上的递归书籍数保持一致（同一本书同时放在父子分组时只算一本）。
+        val scopedGroupIds = navigatedGroupId?.let { groupId ->
+            subtreeGroupIds(groups = groups, rootId = groupId, includeSelf = true)
+        }
+        val scopedPaths = entries.asSequence()
+            .filter { scopedGroupIds == null || it.groupId in scopedGroupIds }
+            .map { it.path }
+            .toSet()
+        val scopedBooks = allBooks.filter { it.book.path in scopedPaths }
+
         val books = if (selectedStatus == ShelfStatus.ALL) {
             displayedBooks
         } else {
-            allBooks.filter { statusOf(it.book) == selectedStatus }
+            scopedBooks.filter { statusOf(it.book) == selectedStatus }
         }
 
         val statusCounts = mapOf(
-            ShelfStatus.ALL to allBooks.size,
-            ShelfStatus.UNREAD to allBooks.count { statusOf(it.book) == ShelfStatus.UNREAD },
-            ShelfStatus.READING to allBooks.count { statusOf(it.book) == ShelfStatus.READING },
-            ShelfStatus.FINISHED to allBooks.count { statusOf(it.book) == ShelfStatus.FINISHED },
+            ShelfStatus.ALL to scopedBooks.size,
+            ShelfStatus.UNREAD to scopedBooks.count { statusOf(it.book) == ShelfStatus.UNREAD },
+            ShelfStatus.READING to scopedBooks.count { statusOf(it.book) == ShelfStatus.READING },
+            ShelfStatus.FINISHED to scopedBooks.count { statusOf(it.book) == ShelfStatus.FINISHED },
         )
 
         return ShelfUiState(

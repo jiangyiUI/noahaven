@@ -171,7 +171,7 @@ fun ShelfScreen(
         viewModel.onBack()
     }
 
-    // 是否进入了某个分组（非首页）：顶栏显示 ←+分组名、内容走图1样式、状态栏隐藏
+    // 是否进入了某个分组（非首页）：顶栏显示 ←+分组名、内容走文件夹样式
     val currentGroup = state.groups.firstOrNull { it.id == state.navigatedGroupId }
     val isInGroup = currentGroup != null
     val isHome = state.navigatedGroupId == null
@@ -392,23 +392,21 @@ fun ShelfScreen(
                 .background(MaterialTheme.colorScheme.background)
                 .then(contentModifier),
         ) {
-            // 状态栏只在书架首页显示；进入分组后整页走图1样式，状态栏隐藏
-            if (isHome) {
-                ShelfStatusBar(
-                    statusCounts = state.statusCounts,
-                    selected = state.selectedStatus,
-                    onSelect = { status ->
-                        selectionManager.exitSelectionMode()
-                        groupMenuTarget = null
-                        viewModel.onStatusSelected(status)
-                    },
-                    onCreateGroup = {
-                        selectionManager.exitSelectionMode()
-                        groupMenuTarget = null
-                        showNewGroupDialog = true
-                    },
-                )
-            }
+            // 首页和任意层级的分组内都显示状态栏；统计范围由 ViewModel 按当前分组计算。
+            ShelfStatusBar(
+                statusCounts = state.statusCounts,
+                selected = state.selectedStatus,
+                onSelect = { status ->
+                    selectionManager.exitSelectionMode()
+                    groupMenuTarget = null
+                    viewModel.onStatusSelected(status)
+                },
+                onCreateGroup = {
+                    selectionManager.exitSelectionMode()
+                    groupMenuTarget = null
+                    showNewGroupDialog = true
+                },
+            )
             val contentPadding = PaddingValues(bottom = navigationBottomPadding)
             // 可见分组文件夹：首页=顶级（排除未分组）；进入分组=该分组的子分组
             val visibleGroups = if (isHome) {
@@ -427,7 +425,7 @@ fun ShelfScreen(
             val displayBooks = state.books
             val bookFiles = displayBooks.map { it.book }
             val selectedIds = selectionManager.selectionItems.map { it.id }.toSet()
-            val isStatusFilter = isHome && state.selectedStatus != ShelfStatus.ALL
+            val isStatusFilter = state.selectedStatus != ShelfStatus.ALL
             if (state.isLoading) {
                 CenterCircularProgressBar()
             } else {
@@ -606,7 +604,7 @@ fun ShelfScreen(
             onDismiss = { showNewGroupDialog = false },
             onDone = { name ->
                 viewModel.createGroup(name)
-                // 非全部状态下新建分组后回到「全部」让新分组可见；取消则留在当前状态
+                // 新建后留在当前分组并切回「全部」，让刚创建的子分组可见；取消则保留当前筛选。
                 viewModel.onStatusSelected(ShelfStatus.ALL)
                 showNewGroupDialog = false
             },
@@ -750,7 +748,8 @@ private fun BookShelfGroup.toFolder(
 )
 
 /**
- * 状态栏：[全部 N][未读 N][阅读中 N][读完 N] + [＋添加分组]，仅在书架首页显示，固定不可编辑。
+ * 状态栏：[全部 N][未读 N][阅读中 N][读完 N] + [＋添加分组]，首页和分组内均显示。
+ * 分组内的计数与筛选范围为该分组及其所有子孙分组；加号创建当前分组的子分组。
  */
 @Composable
 private fun ShelfStatusBar(
