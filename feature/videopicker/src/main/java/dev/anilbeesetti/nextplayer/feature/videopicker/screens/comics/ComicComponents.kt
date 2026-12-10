@@ -278,6 +278,7 @@ private fun ComicThumbnail(
     modifier: Modifier = Modifier,
     contentScale: ContentScale = ContentScale.Crop,
     showProgress: Boolean = false,
+    showWatchedState: Boolean = true,
 ) {
     val cover = rememberComicCover(comic)
     Box(
@@ -303,7 +304,7 @@ private fun ComicThumbnail(
         // 阅读进度条：样式与视频库一致（贴底 4dp，底色 secondaryContainer，进度色 primary）
         // 只要打开过就显示轨道，停在第一页时进度为 0，与视频的 playedPercentage = 0 表现一致
         if (showProgress && comic.imageCount > 0 && comic.hasProgress) {
-            val fraction = if (comic.watched) {
+            val fraction = if (showWatchedState && comic.watched) {
                 1f
             } else {
                 (comic.lastPage.toFloat() / comic.imageCount.toFloat()).coerceIn(0f, 1f)
@@ -373,6 +374,7 @@ private fun ComicListItem(
                     comic = comic,
                     modifier = Modifier.size(52.dp),
                     showProgress = preferences.showPlayedProgress,
+                    showWatchedState = preferences.enableWatchedMarks,
                 )
             } else {
                 Icon(
@@ -390,7 +392,7 @@ private fun ComicListItem(
                 maxLines = 1,
                 overflow = TextOverflow.Ellipsis,
                 color = when {
-                    comic.watched -> MaterialTheme.colorScheme.onSurface.copy(alpha = 0.6f)
+                    preferences.enableWatchedMarks && comic.watched -> MaterialTheme.colorScheme.onSurface.copy(alpha = 0.6f)
                     highlight -> MaterialTheme.colorScheme.primary
                     else -> ListItemDefaults.segmentedColors().contentColor
                 },
@@ -452,6 +454,7 @@ private fun ComicGridItem(
                             comic = comic,
                             modifier = Modifier.fillMaxSize(),
                             showProgress = preferences.showPlayedProgress,
+                    showWatchedState = preferences.enableWatchedMarks,
                         )
                     } else {
                         Icon(
@@ -496,7 +499,7 @@ private fun ComicGridItem(
                                 .size(20.dp),
                             tint = MaterialTheme.colorScheme.primary,
                         )
-                    } else if (comic.watched) {
+                    } else if (preferences.enableWatchedMarks && comic.watched) {
                         // 圆形白底 Check：漫画看完后叠在封面右上角（选择时让位给 selected）
                         Surface(
                             modifier = Modifier
@@ -531,7 +534,7 @@ private fun ComicGridItem(
                     overflow = TextOverflow.Ellipsis,
                     textAlign = TextAlign.Center,
                     color = when {
-                        comic.watched -> MaterialTheme.colorScheme.onSurface.copy(alpha = 0.6f)
+                        preferences.enableWatchedMarks && comic.watched -> MaterialTheme.colorScheme.onSurface.copy(alpha = 0.6f)
                         isLastViewed && preferences.markLastPlayedMedia ->
                             MaterialTheme.colorScheme.primary
                         else -> ListItemDefaults.colors().contentColor

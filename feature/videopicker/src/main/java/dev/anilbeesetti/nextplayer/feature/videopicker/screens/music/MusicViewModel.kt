@@ -83,11 +83,21 @@ class MusicViewModel(
 
     // uri -> 播放位置，用于在封面底部画进度条（样式与视频库一致）
     private val playbackPositions = MutableStateFlow<Map<String, Long>>(value = emptyMap())
+    private val watchedUris = MutableStateFlow<Set<String>>(value = emptySet())
 
-    // 把播放位置贴到音频上：同一目录下每首歌各自带自己的进度
-    private val audiosWithProgress = combine(audiosInternal, playbackPositions) { result, positions ->
+    // 把播放位置和完成状态贴到音频上：同一目录下每首歌各自带自己的进度
+    private val audiosWithProgress = combine(
+        audiosInternal,
+        playbackPositions,
+        watchedUris,
+    ) { result, positions, watched ->
         result?.map { audios ->
-            audios.map { audio -> audio.copy(playbackPosition = positions[audio.uriString]) }
+            audios.map { audio ->
+                audio.copy(
+                    playbackPosition = positions[audio.uriString],
+                    watched = audio.uriString in watched,
+                )
+            }
         }
     }
 
@@ -162,6 +172,9 @@ class MusicViewModel(
             mediaRepository.observePlaybackPositions().collect { positions ->
                 playbackPositions.value = positions
             }
+        }
+        viewModelScope.launch(defaultDispatcher) {
+            mediaRepository.observeWatchedUris().collect { watchedUris.value = it }
         }
     }
 
@@ -259,6 +272,11 @@ class MusicViewModel(
             )
 
             is MusicAction.DeleteSelected -> deleteSelected(items = action.items)
+
+            is MusicAction.SetSelectedWatched -> setSelectedWatched(
+                items = action.items,
+                watched = action.watched,
+            )
 
             is MusicAction.ShowAddToPlaylist -> {
                 pendingSelection = action.items
@@ -474,6 +492,14 @@ class MusicViewModel(
             }
             pendingSelection = emptySet()
             addToPlaylistState.value = AddToPlaylistState()
+        }
+    }
+
+    private fun setSelectedWatched(items: Set<SelectionItem>, watched: Boolean) {
+        val uris = items.toAudioUris().map { it.toString() }
+        if (uris.isEmpty()) return
+        viewModelScope.launch {
+            mediaRepository.setMediumWatched(uris = uris, watched = watched)
         }
     }
 
@@ -737,6 +763,7 @@ sealed interface MusicAction {
     data class RenameSelected(val uri: Uri, val to: String) : MusicAction
     data class RenameFolder(val oldPath: String, val to: String) : MusicAction
     data class DeleteSelected(val items: Set<SelectionItem>) : MusicAction
+    data class SetSelectedWatched(val items: Set<SelectionItem>, val watched: Boolean) : MusicAction
     data class ShowAddToPlaylist(val items: Set<SelectionItem>) : MusicAction
     data object DismissAddToPlaylist : MusicAction
     data class AddSelectionToPlaylist(val playlistId: Long) : MusicAction

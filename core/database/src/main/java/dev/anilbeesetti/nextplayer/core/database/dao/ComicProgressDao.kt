@@ -32,6 +32,9 @@ interface ComicProgressDao {
     @Upsert
     suspend fun upsert(entity: ComicProgressEntity)
 
+    @Query("UPDATE comic_progress SET watched = :watched WHERE path = :path")
+    suspend fun setWatched(path: String, watched: Boolean)
+
     @Query("DELETE FROM comic_progress WHERE path = :path")
     suspend fun delete(path: String)
 

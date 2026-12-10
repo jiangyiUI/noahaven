@@ -339,8 +339,7 @@ class ReaderViewModel(
     private fun onPageChanged(action: ReaderAction.OnPageChanged) {
         val prefs = preferencesRepository.applicationPreferences.value
         val thresholdMet = action.percent >= prefs.bookWatchedThreshold / 100f
-        val finished = stateInternal.value.finished || action.reachedEnd ||
-            (prefs.enableWatchedMarks && thresholdMet)
+        val finished = stateInternal.value.finished || action.reachedEnd || thresholdMet
         stateInternal.update {
             it.copy(
                 positionChapter = action.chapterIndex,

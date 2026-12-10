@@ -534,7 +534,7 @@
     </plurals>
     <string name="watched_marks_section">觀看完成標記</string>
     <string name="watched_marks_enabled">顯示完成標記</string>
-    <string name="watched_marks_enabled_sub">影片、漫畫或書籍達到各自閾值後自動標記為已看完</string>
+    <string name="watched_marks_enabled_sub">顯示完成角標和標題效果；關閉後仍會記錄觀看完成狀態</string>
     <string name="watched_marks_video_threshold">影片完成閾值</string>
     <string name="watched_marks_comic_threshold">漫畫完成閾值</string>
     <string name="watched_marks_book_threshold">書籍完成閾值</string>
@@ -593,6 +593,8 @@
     <string name="book_shelf_group_layout">分組佈局</string>
     <string name="book_shelf_mark_read">標記為已讀</string>
     <string name="book_shelf_mark_unread">標記為未讀</string>
+    <string name="media_mark_watched">標記為已看</string>
+    <string name="media_mark_unwatched">標記為未看</string>
     <string name="book_shelf_empty_unread">沒有未讀的書</string>
     <string name="book_shelf_empty_reading">沒有正在閱讀的書</string>
     <string name="book_shelf_empty_finished">沒有已讀完的書</string>

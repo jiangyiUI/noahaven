@@ -169,7 +169,7 @@ fun VideoListItem(
                 style = MaterialTheme.typography.titleMedium.copy(lineBreak = LineBreak.Simple),
                 overflow = TextOverflow.Ellipsis,
                 color = when {
-                    video.watched -> MaterialTheme.colorScheme.onSurface.copy(alpha = 0.6f)
+                    preferences.enableWatchedMarks && video.watched -> MaterialTheme.colorScheme.onSurface.copy(alpha = 0.6f)
                     isRecentlyPlayedVideo && preferences.markLastPlayedMedia ->
                         MaterialTheme.colorScheme.primary
                     else -> ListItemDefaults.segmentedColors().contentColor
@@ -266,7 +266,7 @@ fun VideoGridItem(
                     overflow = TextOverflow.Ellipsis,
                     textAlign = TextAlign.Center,
                     color = when {
-                        video.watched -> MaterialTheme.colorScheme.onSurface.copy(alpha = 0.6f)
+                        preferences.enableWatchedMarks && video.watched -> MaterialTheme.colorScheme.onSurface.copy(alpha = 0.6f)
                         isRecentlyPlayedVideo && preferences.markLastPlayedMedia ->
                             MaterialTheme.colorScheme.primary
                         else -> ListItemDefaults.colors().contentColor
@@ -391,7 +391,7 @@ private fun ThumbnailView(
         }
 
         // 圆形白底 Check 角标：视频看完后叠在缩略图右上角
-        if (video.watched) {
+        if (preferences.enableWatchedMarks && video.watched) {
             Surface(
                 modifier = Modifier
                     .padding(6.dp)

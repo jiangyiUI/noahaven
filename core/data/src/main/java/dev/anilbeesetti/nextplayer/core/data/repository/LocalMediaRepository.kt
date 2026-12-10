@@ -100,6 +100,11 @@ class LocalMediaRepository(
             states.associate { it.uriString to it.playbackPosition }
         }
 
+    override fun observeWatchedUris(): Flow<Set<String>> =
+        mediumStateDao.getAll().map { states ->
+            states.filter { it.watched }.mapTo(mutableSetOf()) { it.uriString }
+        }
+
     override fun observePlaybackHistory(): Flow<List<Video>> = combine(
         mediaService.observeVideos(),
         mediumStateDao.getAll(),
@@ -228,25 +233,77 @@ class LocalMediaRepository(
                 )
         mediumStateDao.update(uri = uri) { state ->
             val newDuration = duration ?: state.duration
-            // 双向看完标记：开关开着且有有效时长，按百分比判定；低于阈值自动取消；开关关了也清除。
-            val watched = if (preferences.enableWatchedMarks &&
-                newDuration != null && newDuration > 0
-            ) {
-                val threshold = preferences.videoWatchedThreshold / 100f
-                state.playbackPosition.toFloat() / newDuration >= threshold
-            } else {
-                false
-            }
+            val reachesThreshold = reachesWatchedThreshold(
+                position = state.playbackPosition,
+                duration = newDuration,
+                threshold = preferences.videoWatchedThreshold,
+            )
             state.copy(
                 lastPlayedTime = if (recordHistory) lastPlayedTime else state.lastPlayedTime,
                 duration = newDuration,
-                watched = watched,
+                watched = state.watched || reachesThreshold,
             )
         }
     }
 
+    override suspend fun setMediumWatched(uris: Collection<String>, watched: Boolean) {
+        val distinctUris = uris.filter { it.isNotBlank() }.toSet()
+        if (distinctUris.isEmpty()) return
+        val states = mediumStateDao.getAll().first().associateBy { it.uriString }
+        val updatedStates = distinctUris.mapNotNull { uri ->
+            val current = states[uri]
+            when {
+                watched -> (current ?: MediumStateEntity(uriString = uri)).copy(watched = true)
+                current != null -> current.copy(
+                    watched = false,
+                    playbackPosition = 0,
+                    lastPlayedTime = null,
+                )
+                else -> null
+            }
+        }
+        if (updatedStates.isNotEmpty()) mediumStateDao.upsertAll(updatedStates)
+    }
+
     override suspend fun updateMediumPosition(uri: String, position: Long) {
-        mediumStateDao.update(uri = uri) { it.copy(playbackPosition = position) }
+        updateMediumPlaybackPosition(
+            uri = uri,
+            position = position,
+            duration = null,
+            markAsWatched = false,
+            updatePosition = true,
+        )
+    }
+
+    override suspend fun updateMediumPlaybackPosition(
+        uri: String,
+        position: Long,
+        duration: Long?,
+        markAsWatched: Boolean,
+        updatePosition: Boolean,
+    ) {
+        val preferences = appPreferencesDataSource.preferences.first()
+        mediumStateDao.update(uri = uri) { state ->
+            val effectiveDuration = duration?.takeIf { it > 0 } ?: state.duration
+            val reachesThreshold = reachesWatchedThreshold(
+                position = position,
+                duration = effectiveDuration,
+                threshold = preferences.videoWatchedThreshold,
+            )
+            state.copy(
+                playbackPosition = if (updatePosition) position else state.playbackPosition,
+                watched = state.watched || markAsWatched || reachesThreshold,
+            )
+        }
+    }
+
+    private fun reachesWatchedThreshold(
+        position: Long,
+        duration: Long?,
+        threshold: Int,
+    ): Boolean {
+        if (duration == null || duration <= 0 || position < 0) return false
+        return position.toFloat() / duration >= threshold / 100f
     }
 
     override suspend fun updateMediumAudioTrack(uri: String, audioTrackIndex: Int) {

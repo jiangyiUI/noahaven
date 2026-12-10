@@ -668,7 +668,7 @@
     <!-- Watched marks -->
     <string name="watched_marks_section">Playback completion</string>
     <string name="watched_marks_enabled">Show completion badges</string>
-    <string name="watched_marks_enabled_sub">Mark videos, comics and books as watched when reaching their thresholds</string>
+    <string name="watched_marks_enabled_sub">Show completion badges and title effects. Completion is still recorded when hidden.</string>
     <string name="watched_marks_video_threshold">Video completion threshold</string>
     <string name="watched_marks_comic_threshold">Comic completion threshold</string>
     <string name="watched_marks_book_threshold">Book completion threshold</string>
@@ -720,6 +720,8 @@
     <string name="book_shelf_clear">Clear</string>
     <string name="book_shelf_mark_read">Mark as read</string>
     <string name="book_shelf_mark_unread">Mark as unread</string>
+    <string name="media_mark_watched">Mark as watched</string>
+    <string name="media_mark_unwatched">Mark as unwatched</string>
     <string name="book_shelf_empty_unread">No unread books</string>
     <string name="book_shelf_empty_reading">No books in progress</string>
     <string name="book_shelf_empty_finished">No finished books</string>

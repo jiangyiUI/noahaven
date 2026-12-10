@@ -129,6 +129,34 @@ class RoomComicFileIndex(
         }
     }
 
+    override suspend fun setWatched(path: String, watched: Boolean) {
+        withContext(Dispatchers.IO) {
+            val current = progressDao.get(path)
+            when {
+                current == null && watched -> progressDao.upsert(
+                    ComicProgressEntity(
+                        path = path,
+                        lastPage = 0,
+                        readingDirection = ComicReadingDirection.RIGHT_TO_LEFT.name,
+                        watched = true,
+                    ),
+                )
+
+                current != null && current.watched != watched ->
+                    progressDao.setWatched(path = path, watched = watched)
+            }
+            stateMutex.withLock {
+                val existing = index[path] ?: return@withLock
+                if (existing.watched == watched) return@withLock
+                index[path] = existing.copy(
+                    watched = watched,
+                    hasProgress = existing.hasProgress || watched,
+                )
+                publishLocked()
+            }
+        }
+    }
+
     override fun observeProgress(): Flow<List<ComicProgress>> =
         progressDao.observeAll()
             // 应用外部删除文件后，清掉失效进度，避免历史记录里留下看不到内容的残行
@@ -146,7 +174,21 @@ class RoomComicFileIndex(
     }
 
     override suspend fun deleteProgress(path: String) {
-        withContext(Dispatchers.IO) { progressDao.delete(path) }
+        withContext(Dispatchers.IO) {
+            progressDao.delete(path)
+            stateMutex.withLock {
+                val existing = index[path] ?: return@withLock
+                if (!existing.hasProgress && existing.lastPage == 0 && !existing.watched) {
+                    return@withLock
+                }
+                index[path] = existing.copy(
+                    lastPage = 0,
+                    watched = false,
+                    hasProgress = false,
+                )
+                publishLocked()
+            }
+        }
     }
 
     override suspend fun moveProgress(fromPath: String, toPath: String) {

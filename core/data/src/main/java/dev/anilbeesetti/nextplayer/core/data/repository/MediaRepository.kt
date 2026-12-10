@@ -44,6 +44,9 @@ interface MediaRepository {
      */
     fun observePlaybackPositions(): Flow<Map<String, Long>> = emptyFlow()
 
+    /** 观察所有已手动/自动标记为已看的视频和音频 uri。 */
+    fun observeWatchedUris(): Flow<Set<String>> = emptyFlow()
+
     /**
      * Fetches all unique folders containing videos under the given path (one-shot).
      *
@@ -76,6 +79,21 @@ interface MediaRepository {
         duration: Long? = null,
     )
     suspend fun updateMediumPosition(uri: String, position: Long)
+
+    /** 手动批量设置视频/音频完成状态；标为未看时同时清零进度并移除播放历史。 */
+    suspend fun setMediumWatched(uris: Collection<String>, watched: Boolean) = Unit
+
+    /** 更新播放位置，并在达到阈值或自然播完时保留“已看完”标记。 */
+    suspend fun updateMediumPlaybackPosition(
+        uri: String,
+        position: Long,
+        duration: Long? = null,
+        markAsWatched: Boolean = false,
+        updatePosition: Boolean = true,
+    ) {
+        if (updatePosition) updateMediumPosition(uri = uri, position = position)
+    }
+
     suspend fun updateMediumAudioTrack(uri: String, audioTrackIndex: Int)
     suspend fun updateMediumSubtitleTrack(uri: String, subtitleTrackIndex: Int)
     suspend fun updateMediumZoom(uri: String, zoom: Float)

@@ -222,6 +222,13 @@ internal fun ComicsScreenContent(
         ?.let { it as? SelectionItem.Video }
         ?.let { item -> state.allComics.firstOrNull { it.path == item.path } }
     val hasSelectedComic = selectionManager.selectionItems.any { it is SelectionItem.Video }
+    val allSelectedWatched = selectionManager.selectionItems.isNotEmpty() &&
+        selectionManager.selectionItems.all { it is SelectionItem.Video && it.watched }
+    val toggleWatchedLabelRes = if (allSelectedWatched) {
+        R.string.media_mark_unwatched
+    } else {
+        R.string.media_mark_watched
+    }
 
     Scaffold(
         topBar = {
@@ -341,6 +348,17 @@ internal fun ComicsScreenContent(
                 showShareAction = hasSelectedComic,
                 showCopyAction = true,
                 showMoveAction = true,
+                showToggleFinishedAction = selectionManager.selectionItems.isNotEmpty(),
+                toggleFinishedLabelRes = toggleWatchedLabelRes,
+                onToggleFinishedAction = {
+                    viewModel.onAction(
+                        ComicsAction.SetSelectedWatched(
+                            items = selectionManager.selectionItems,
+                            watched = !allSelectedWatched,
+                        ),
+                    )
+                    selectionManager.exitSelectionMode()
+                },
                 onPlayAction = {},
                 onAddToPlaylistAction = {},
                 onRenameAction = {
@@ -620,4 +638,5 @@ private fun ComicFile.toSelectionItem() = SelectionItem.Video(
     name = displayName,
     uriString = Uri.fromFile(File(path)).toString(),
     path = path,
+    watched = watched,
 )

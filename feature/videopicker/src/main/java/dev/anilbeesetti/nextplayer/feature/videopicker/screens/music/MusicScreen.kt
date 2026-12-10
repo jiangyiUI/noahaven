@@ -168,6 +168,13 @@ internal fun MusicScreenContent(
         .singleOrNull()
         ?.takeIf { it is SelectionItem.Video }
         ?.let { item -> state.audios.firstOrNull { it.uriString == item.id } }
+    val allSelectedWatched = selectionManager.selectionItems.isNotEmpty() &&
+        selectionManager.selectionItems.all { it is SelectionItem.Video && it.watched }
+    val toggleWatchedLabelRes = if (allSelectedWatched) {
+        R.string.media_mark_unwatched
+    } else {
+        R.string.media_mark_watched
+    }
 
     Scaffold(
         topBar = {
@@ -238,6 +245,7 @@ internal fun MusicScreenContent(
                                                     name = it.displayName,
                                                     uriString = it.uriString,
                                                     path = it.path,
+                                                    watched = it.watched,
                                                 ),
                                             )
                                         }
@@ -295,6 +303,17 @@ internal fun MusicScreenContent(
                 showHideAction = false,
                 showMoveAction = true,
                 showDeleteAction = true,
+                showToggleFinishedAction = selectionManager.selectionItems.isNotEmpty(),
+                toggleFinishedLabelRes = toggleWatchedLabelRes,
+                onToggleFinishedAction = {
+                    onAction(
+                        MusicAction.SetSelectedWatched(
+                            items = selectionManager.selectionItems,
+                            watched = !allSelectedWatched,
+                        ),
+                    )
+                    selectionManager.exitSelectionMode()
+                },
                 onPlayAction = {
                     onAction(MusicAction.PlaySelected(selectionManager.selectionItems))
                     selectionManager.exitSelectionMode()
@@ -511,4 +530,5 @@ private fun AudioFile.toSelectionItem() = SelectionItem.Video(
     name = displayName,
     uriString = uriString,
     path = path,
+    watched = watched,
 )

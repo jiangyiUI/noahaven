@@ -645,7 +645,7 @@
     <string name="reset_subtitle_position_desc">播放时上下拖动字幕可移动它们</string>
     <string name="watched_marks_section">观看完成标记</string>
     <string name="watched_marks_enabled">显示完成标记</string>
-    <string name="watched_marks_enabled_sub">视频、漫画或书籍达到各自阈值后自动标记为已看完</string>
+    <string name="watched_marks_enabled_sub">显示完成角标和标题效果；关闭后仍会记录观看完成状态</string>
     <string name="watched_marks_video_threshold">视频完成阈值</string>
     <string name="watched_marks_comic_threshold">漫画完成阈值</string>
     <string name="watched_marks_book_threshold">书籍完成阈值</string>
@@ -697,6 +697,8 @@
     <string name="book_shelf_clear">清除</string>
     <string name="book_shelf_mark_read">标记为已读</string>
     <string name="book_shelf_mark_unread">标记为未读</string>
+    <string name="media_mark_watched">标记为已看</string>
+    <string name="media_mark_unwatched">标记为未看</string>
     <string name="book_shelf_empty_unread">没有未读的书</string>
     <string name="book_shelf_empty_reading">没有正在阅读的书</string>
     <string name="book_shelf_empty_finished">没有已读完的书</string>

@@ -254,6 +254,13 @@ internal fun MediaPickerScreenContent(
     val selectedItemsSize = selectionManager.selectionItems.size
     val totalItemsSize =
         (state.mediaDataState as? DataState.Success)?.value?.run { folders.size + videos.size } ?: 0
+    val allSelectedWatched = selectionManager.selectionItems.isNotEmpty() &&
+        selectionManager.selectionItems.all { it is SelectionItem.Video && it.watched }
+    val toggleWatchedLabelRes = if (allSelectedWatched) {
+        R.string.media_mark_unwatched
+    } else {
+        R.string.media_mark_watched
+    }
 
     Scaffold(
         topBar = {
@@ -380,6 +387,17 @@ internal fun MediaPickerScreenContent(
                     selectionManager.isSingleFolderSelected,
                 showInfoAction = selectionManager.isSingleVideoSelected,
                 showHideAction = selectionManager.selectionItems.isNotEmpty(),
+                showToggleFinishedAction = selectionManager.selectionItems.isNotEmpty(),
+                toggleFinishedLabelRes = toggleWatchedLabelRes,
+                onToggleFinishedAction = {
+                    onAction(
+                        MediaPickerAction.SetSelectedItemsWatched(
+                            selectionItems = selectionManager.selectionItems,
+                            watched = !allSelectedWatched,
+                        ),
+                    )
+                    selectionManager.exitSelectionMode()
+                },
                 onPlayAction = {
                     onAction(MediaPickerAction.PlaySelectedItems(selectionManager.selectionItems))
                     selectionManager.exitSelectionMode()

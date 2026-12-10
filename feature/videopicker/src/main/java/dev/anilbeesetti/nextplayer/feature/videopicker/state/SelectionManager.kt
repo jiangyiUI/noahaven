@@ -150,8 +150,12 @@ sealed interface SelectionItem : Serializable {
     }
 
     @Stable
-    data class Video(override val name: String, val uriString: String, val path: String) :
-        SelectionItem {
+    data class Video(
+        override val name: String,
+        val uriString: String,
+        val path: String,
+        val watched: Boolean = false,
+    ) : SelectionItem {
         override val id: String = uriString
     }
 
@@ -172,4 +176,5 @@ fun Video.toSelectedVideo() = SelectionItem.Video(
     name = displayName,
     uriString = uriString,
     path = path,
+    watched = watched,
 )

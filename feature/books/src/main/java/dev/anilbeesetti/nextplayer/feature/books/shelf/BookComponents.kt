@@ -443,6 +443,7 @@ private fun BookThumbnail(
     modifier: Modifier = Modifier,
     contentScale: ContentScale = ContentScale.Crop,
     showProgress: Boolean = false,
+    showWatchedState: Boolean = true,
     layoutMode: ImageLayoutMode = ImageLayoutMode.LIST,
 ) {
     val cover = rememberBookCover(book)
@@ -506,7 +507,11 @@ private fun BookThumbnail(
             )
         }
         if (showProgress && book.hasProgress) {
-            val fraction = if (book.finished) 1f else book.percent.coerceIn(0f, 1f)
+            val fraction = if (showWatchedState && book.finished) {
+                1f
+            } else {
+                book.percent.coerceIn(0f, 1f)
+            }
             Box(
                 modifier = Modifier
                     .height(4.dp)
@@ -574,6 +579,7 @@ private fun BookListItem(
                     book = book,
                     modifier = Modifier.size(52.dp),
                     showProgress = preferences.showPlayedProgress,
+                    showWatchedState = preferences.enableWatchedMarks,
                     layoutMode = ImageLayoutMode.LIST,
                 )
             }
@@ -586,7 +592,7 @@ private fun BookListItem(
                 maxLines = 2,
                 overflow = TextOverflow.Ellipsis,
                 color = when {
-                    book.finished -> MaterialTheme.colorScheme.onSurface.copy(alpha = 0.6f)
+                    preferences.enableWatchedMarks && book.finished -> MaterialTheme.colorScheme.onSurface.copy(alpha = 0.6f)
                     highlight -> MaterialTheme.colorScheme.primary
                     else -> MaterialTheme.colorScheme.onSurface
                 },
@@ -685,6 +691,7 @@ private fun BookGridItem(
                         book = book,
                         modifier = Modifier.fillMaxSize(),
                         showProgress = preferences.showPlayedProgress,
+                    showWatchedState = preferences.enableWatchedMarks,
                         layoutMode = layoutMode,
                     )
                     if (showFields && preferences.showExtensionField) {
@@ -719,7 +726,7 @@ private fun BookGridItem(
                                 .size(20.dp),
                             tint = MaterialTheme.colorScheme.primary,
                         )
-                    } else if (book.finished) {
+                    } else if (preferences.enableWatchedMarks && book.finished) {
                         Surface(
                             modifier = Modifier
                                 .padding(6.dp)
@@ -749,7 +756,7 @@ private fun BookGridItem(
                     overflow = TextOverflow.Ellipsis,
                     textAlign = TextAlign.Center,
                     color = when {
-                        book.finished -> MaterialTheme.colorScheme.onSurface.copy(alpha = 0.6f)
+                        preferences.enableWatchedMarks && book.finished -> MaterialTheme.colorScheme.onSurface.copy(alpha = 0.6f)
                         isLastViewed && preferences.markLastPlayedMedia ->
                             MaterialTheme.colorScheme.primary
                         else -> MaterialTheme.colorScheme.onSurface

@@ -25,6 +25,7 @@ data class AudioFile(
     val album: String = "",
     val title: String = "",
     val playbackPosition: Long? = null,
+    val watched: Boolean = false,
 ) : Serializable {
 
     val displayName: String = nameWithExtension.substringBeforeLast(delimiter = ".")

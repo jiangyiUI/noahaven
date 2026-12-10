@@ -26,6 +26,9 @@ interface ComicFileIndex {
     /** 保存单本漫画的阅读进度（页码 + 翻页方向）。 */
     suspend fun saveProgress(progress: ComicProgress)
 
+    /** 手动标记已看；标为未看请调用 [deleteProgress]，同时清零页码并移除历史。 */
+    suspend fun setWatched(path: String, watched: Boolean) = Unit
+
     /** 所有漫画的阅读进度，按最近阅读时间倒序。 */
     fun observeProgress(): Flow<List<ComicProgress>>
 

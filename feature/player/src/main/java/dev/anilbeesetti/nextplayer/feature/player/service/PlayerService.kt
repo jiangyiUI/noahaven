@@ -317,6 +317,25 @@ class PlayerService : MediaSessionService() {
                 DISCONTINUITY_REASON_AUTO_TRANSITION,
                 -> {
                     if (newPosition.mediaItem == null || oldMediaItem == newPosition.mediaItem) {
+                        if (reason == DISCONTINUITY_REASON_SEEK ||
+                            reason == DISCONTINUITY_REASON_AUTO_TRANSITION
+                        ) {
+                            // 循环回到开头时，oldPosition 仍在末尾；取新旧位置的较大值判定，避免漏掉完成标记。
+                            val watchedPosition =
+                                maxOf(oldPosition.positionMs, newPosition.positionMs)
+                            val duration = oldMediaItem.mediaMetadata.durationMs
+                            val isAutoTransition =
+                                reason == DISCONTINUITY_REASON_AUTO_TRANSITION
+                            serviceScope.launch {
+                                mediaRepository.updateMediumPlaybackPosition(
+                                    uri = oldMediaItem.mediaId,
+                                    position = watchedPosition,
+                                    duration = duration,
+                                    markAsWatched = isAutoTransition,
+                                    updatePosition = false,
+                                )
+                            }
+                        }
                         return
                     }
 
@@ -328,21 +347,26 @@ class PlayerService : MediaSessionService() {
                         oldMediaItem.copy(positionMs = updatedPosition),
                     )
                     serviceScope.launch {
-                        mediaRepository.updateMediumPosition(
+                        mediaRepository.updateMediumPlaybackPosition(
                             uri = oldMediaItem.mediaId,
                             position = updatedPosition,
+                            duration = oldMediaItem.mediaMetadata.durationMs,
+                            markAsWatched = reason == DISCONTINUITY_REASON_AUTO_TRANSITION,
                         )
                     }
                 }
 
                 DISCONTINUITY_REASON_REMOVE -> {
+                    val durationMs = oldMediaItem.mediaMetadata.durationMs
+                    val isAtEnd =
+                        durationMs != null && oldPosition.positionMs >= durationMs - 1000
+                    val position = if (isAtEnd) C.TIME_UNSET else oldPosition.positionMs
                     serviceScope.launch {
-                        val durationMs = oldMediaItem.mediaMetadata.durationMs
-                        val isAtEnd =
-                            durationMs != null && oldPosition.positionMs >= durationMs - 1000
-                        mediaRepository.updateMediumPosition(
+                        mediaRepository.updateMediumPlaybackPosition(
                             uri = oldMediaItem.mediaId,
-                            position = if (isAtEnd) C.TIME_UNSET else oldPosition.positionMs,
+                            position = position,
+                            duration = durationMs,
+                            markAsWatched = isAtEnd,
                         )
                     }
                 }
@@ -440,6 +464,22 @@ class PlayerService : MediaSessionService() {
                     )
             if (playbackState == Player.STATE_READY) {
                 decoderRecoveryManager.onDecoderInitialized(DecoderTrackType.VIDEO)
+            }
+            if (playbackState == Player.STATE_ENDED) {
+                val item = player?.currentMediaItem
+                val position = player?.currentPosition ?: C.TIME_UNSET
+                val duration = player?.duration?.takeIf { it > 0 }
+                if (item != null) {
+                    serviceScope.launch {
+                        mediaRepository.updateMediumPlaybackPosition(
+                            uri = item.mediaId,
+                            position = position,
+                            duration = duration,
+                            markAsWatched = true,
+                            updatePosition = false,
+                        )
+                    }
+                }
             }
             if (shouldResetTrackSelectionParameters) {
                 pendingHdrSwitch = false

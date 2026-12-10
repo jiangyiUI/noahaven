@@ -151,6 +151,11 @@ class MediaPickerViewModel(
 
             is MediaPickerAction.DeleteSelectedItems -> deleteSelectedItems(action.selectionItems)
 
+            is MediaPickerAction.SetSelectedItemsWatched -> setSelectedItemsWatched(
+                action.selectionItems,
+                action.watched,
+            )
+
             is MediaPickerAction.ShareSelectedItems -> shareSelectedItems(action.selectionItems)
 
             is MediaPickerAction.ShowMediaInfo -> showMediaInfo(action.video)
@@ -628,6 +633,14 @@ class MediaPickerViewModel(
         stateInternal.update { it.copy(hideFlow = HideFlowState.Idle) }
     }
 
+    private fun setSelectedItemsWatched(items: Set<SelectionItem>, watched: Boolean) {
+        if (items.isEmpty()) return
+        viewModelScope.launch {
+            val uris = items.toVideos().map { it.uriString }
+            mediaRepository.setMediumWatched(uris = uris, watched = watched)
+        }
+    }
+
     private suspend fun Set<SelectionItem>.toVideos(): List<Video> {
         val preferences = stateInternal.value.preferences
         return flatMap { selectionItem ->
@@ -712,6 +725,10 @@ sealed interface MediaPickerAction {
     data class PlaySelectedItems(val selectionItems: Set<SelectionItem>) : MediaPickerAction
     data class DeleteSelectedItems(
         val selectionItems: Set<SelectionItem>,
+    ) : MediaPickerAction
+    data class SetSelectedItemsWatched(
+        val selectionItems: Set<SelectionItem>,
+        val watched: Boolean,
     ) : MediaPickerAction
     data class ShareSelectedItems(val selectionItems: Set<SelectionItem>) : MediaPickerAction
     data class CopySelectedItems(val selectionItems: Set<SelectionItem>) : MediaPickerAction

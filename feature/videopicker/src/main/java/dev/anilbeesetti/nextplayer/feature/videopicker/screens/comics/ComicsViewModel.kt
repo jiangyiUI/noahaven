@@ -175,6 +175,10 @@ class ComicsViewModel(
     fun onAction(action: ComicsAction) {
         when (action) {
             is ComicsAction.DeleteSelected -> deleteSelected(items = action.items)
+            is ComicsAction.SetSelectedWatched -> setSelectedWatched(
+                items = action.items,
+                watched = action.watched,
+            )
             is ComicsAction.RenameSelected -> renameComic(item = action.item, to = action.to)
             is ComicsAction.RenameFolder -> renameFolder(oldPath = action.oldPath, to = action.to)
             is ComicsAction.ShareSelected -> shareSelected(items = action.items)
@@ -339,6 +343,22 @@ class ComicsViewModel(
         }.distinct()
     }
 
+    private fun setSelectedWatched(items: Set<SelectionItem>, watched: Boolean) {
+        val paths = items.toComicPaths()
+        if (paths.isEmpty()) return
+        if (!watched) progressSaveJob?.cancel()
+        viewModelScope.launch {
+            paths.forEach { path ->
+                if (watched) {
+                    comicFileIndex.setWatched(path = path, watched = true)
+                } else {
+                    // 未看 = 页码、阅读进度和「更多」页历史一起重置
+                    comicFileIndex.deleteProgress(path)
+                }
+            }
+        }
+    }
+
     private fun refreshIndex() {
         comicFileIndex.requestRefresh(
             whitelistRoots = preferencesRepository.applicationPreferences.value.comicFolders,
@@ -408,8 +428,10 @@ class ComicsViewModel(
             delay(PROGRESS_SAVE_DELAY_MS)
             val prefs = preferencesRepository.applicationPreferences.value
             val total = comicsInternal.value?.find { it.path == path }?.imageCount ?: 0
-            val watched = prefs.enableWatchedMarks && total > 0 &&
+            val reachesThreshold = total > 0 &&
                 page.toFloat() / total >= prefs.comicWatchedThreshold / 100f
+            val wasWatched = comicFileIndex.getProgress(path)?.watched == true
+            val watched = wasWatched || reachesThreshold
             comicFileIndex.saveProgress(
                 ComicProgress(
                     path = path,
@@ -582,6 +604,10 @@ data class ComicsUiState(
 /** 漫画库选择模式下的操作，与音乐库的 MusicAction 对应。 */
 sealed interface ComicsAction {
     data class DeleteSelected(val items: Set<SelectionItem>) : ComicsAction
+    data class SetSelectedWatched(
+        val items: Set<SelectionItem>,
+        val watched: Boolean,
+    ) : ComicsAction
     data class RenameSelected(val item: SelectionItem.Video, val to: String) : ComicsAction
     data class RenameFolder(val oldPath: String, val to: String) : ComicsAction
     data class ShareSelected(val items: Set<SelectionItem>) : ComicsAction

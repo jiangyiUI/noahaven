@@ -172,7 +172,6 @@ private fun MediaLibraryPreferencesScreenContent(
                     value = preferences.videoWatchedThreshold.toFloat(),
                     valueRange = 50f..100f,
                     steps = 49,
-                    enabled = preferences.enableWatchedMarks,
                     onValueChange = {
                         onAction(
                             MediaLibraryPreferencesUiEvent.UpdateVideoWatchedThreshold(
@@ -194,7 +193,6 @@ private fun MediaLibraryPreferencesScreenContent(
                     value = preferences.comicWatchedThreshold.toFloat(),
                     valueRange = 50f..100f,
                     steps = 49,
-                    enabled = preferences.enableWatchedMarks,
                     onValueChange = {
                         onAction(
                             MediaLibraryPreferencesUiEvent.UpdateComicWatchedThreshold(
@@ -216,7 +214,6 @@ private fun MediaLibraryPreferencesScreenContent(
                     value = preferences.bookWatchedThreshold.toFloat(),
                     valueRange = 50f..100f,
                     steps = 49,
-                    enabled = preferences.enableWatchedMarks,
                     onValueChange = {
                         onAction(
                             MediaLibraryPreferencesUiEvent.UpdateBookWatchedThreshold(
