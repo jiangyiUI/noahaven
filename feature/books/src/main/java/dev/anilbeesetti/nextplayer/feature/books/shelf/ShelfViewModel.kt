@@ -60,6 +60,8 @@ data class ShelfUiState(
     val directCounts: Map<Long, Int> = emptyMap(),
     /** 书架全部书籍数（跨分组按路径去重），用于空状态判断。 */
     val allCount: Int = 0,
+    /** 当前分组范围内文件不存在的条目数（用户删了文件，进度/书签/章节覆盖全保留）。 */
+    val removedCount: Int = 0,
     val preferences: ApplicationPreferences = ApplicationPreferences(),
     val lastViewedBookPath: String? = null,
     val isLoading: Boolean = true,
@@ -382,10 +384,12 @@ class ShelfViewModel(
             .toSet()
         val scopedBooks = allBooks.filter { it.book.path in scopedPaths }
 
+        // 展示给 UI 的列表：默认隐藏文件不存在的条目（用户删了文件，进度/书签/章节覆盖还留着）。
+        // 状态栏计数仍包含全部条目，让用户知道总共有多少、有多少已移除。
         val books = if (selectedStatus == ShelfStatus.ALL) {
-            displayedBooks
+            displayedBooks.filter { it.book.exists }
         } else {
-            scopedBooks.filter { statusOf(it.book) == selectedStatus }
+            scopedBooks.filter { it.book.exists && statusOf(it.book) == selectedStatus }
         }
 
         val statusCounts = mapOf(
@@ -394,6 +398,7 @@ class ShelfViewModel(
             ShelfStatus.READING to scopedBooks.count { statusOf(it.book) == ShelfStatus.READING },
             ShelfStatus.FINISHED to scopedBooks.count { statusOf(it.book) == ShelfStatus.FINISHED },
         )
+        val removedCount = scopedBooks.count { !it.book.exists }
 
         return ShelfUiState(
             groups = groups,
@@ -403,6 +408,7 @@ class ShelfViewModel(
             books = books,
             allBooks = allBooks,
             statusCounts = statusCounts,
+            removedCount = removedCount,
             groupCounts = recursiveGroupCounts(groups = groups, entries = entries),
             groupSizes = recursiveGroupSizes(groups = groups, entries = entries, sizeByPath = sizeByPath),
             directCounts = directCounts,
@@ -434,6 +440,8 @@ class ShelfViewModel(
             dateModified = 0L,
             coverCachePath = null,
             formattedFileSize = Utils.formatFileSize(0L),
+            // 文件不存在：进度 / 书签 / 章节覆盖全保留；默认隐藏，加 REMOVED tab 可以看到。
+            exists = false,
         )
     }
 }

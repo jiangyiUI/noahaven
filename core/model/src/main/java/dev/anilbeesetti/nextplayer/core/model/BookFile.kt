@@ -44,6 +44,13 @@ data class BookFile(
     val lastOpenedAt: Long = 0L,
     /** 是否看完（阅读进度达到看过阈值）。双向标记。 */
     val finished: Boolean = false,
+    /**
+     * 文件是否在磁盘上还能找到。BookFileIndex 扫描时存在 = true；
+     * 书架条目引用但 BookFileIndex 里没有 = false（通常是用户在第三
+     * 方/浏览 tab 删了文件）。存在 false 的书架条目 **不自动删除**，
+     * 进度、书签、章节覆盖都保留，等文件恢复（同名同路径）时自动回来。
+     */
+    val exists: Boolean = true,
 ) {
     val format: BookFormat get() = BookFormat.fromPath(path)
 

@@ -393,14 +393,16 @@ class RoomBookFileIndex(
             }
 
             stateMutex.withLock {
-                // 全量刷新以本次扫描结果为准（白名单里已删除/被移除根目录的书都清掉）；
-                // 单目录刷新只清理该目录下已删除的书，否则会误删同根目录其他子目录的书。
+                // stale 条目（本次扫描没看到的）：
+                // 1) 从内存 index 里移除 → 书架 fallbackBook 造出 exists=false 的条目，UI 自动隐藏；
+                // 2) 但 **不删 Room 的 BookEntity**——保留进度/已完标记/章节覆盖，
+                //    等同名同路径文件恢复时，下次扫描 upsert 会用 Room 里的旧进度覆盖回 index。
                 val stale = index.values.filter {
                     it.path !in seen && (folderPath == null || it.path.isWithin(folderPath))
                 }
                 if (stale.isNotEmpty()) {
                     stale.forEach { index.remove(it.path) }
-                    runCatching { dao.deleteByPaths(stale.map { it.path }) }
+                    // 注意：不再调 dao.deleteByPaths(stale.paths)，BookEntity 持久保留。
                 }
                 if (upsertBatch.isNotEmpty()) {
                     upsertBatch.chunked(UPSERT_CHUNK_SIZE).forEach { runCatching { dao.upsertAll(it) } }

@@ -43,6 +43,9 @@ dependencies {
     implementation(project(":core:model"))
     implementation(project(":core:common"))
     implementation(project(":core:media"))
+    // 备份 ZIP 需要直接访问 Room DAO（MediumStateDao / ComicProgressDao / BookDao / BookPasswordDao）
+    // 及实体，不能只靠 feature:books 间接传递
+    implementation(project(":core:database"))
     // 复用阅读设置（BooksPreferences / ReaderSettings），与阅读页面板共享同一份参数
     implementation(project(":feature:books"))
 
