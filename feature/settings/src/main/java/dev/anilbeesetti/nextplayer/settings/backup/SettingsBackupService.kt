@@ -266,7 +266,9 @@ class SettingsBackupService(
         preferencesRepository.updatePlayerPreferences { imported.playerPreferences }
         imported.customThemes.forEach { booksPreferences.saveCustomTheme(it) }
         imported.readerSettings?.let { backup ->
-            booksPreferences.updateSettings { backup.toReaderSettings(booksPreferences.customThemes.first(), booksPreferences.settings.value.customFontPath) }
+            val currentThemes = booksPreferences.customThemes.first()
+            val currentFontPath = booksPreferences.settings.value.customFontPath
+            booksPreferences.updateSettings { backup.toReaderSettings(currentThemes, currentFontPath) }
         }
         bookShelfBackupDataSource.importBookShelf(imported.bookShelf)
         check(
