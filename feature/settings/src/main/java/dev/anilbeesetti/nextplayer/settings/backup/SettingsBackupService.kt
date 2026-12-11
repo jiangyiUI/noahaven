@@ -10,6 +10,7 @@ import dev.anilbeesetti.nextplayer.core.database.dao.MediumStateDao
 import dev.anilbeesetti.nextplayer.core.data.repository.NetworkConnectionRepository
 import dev.anilbeesetti.nextplayer.core.data.repository.PreferencesRepository
 import dev.anilbeesetti.nextplayer.core.media.network.keys.SshKeyStore
+import dev.anilbeesetti.nextplayer.core.media.network.keys.isValidSshPrivateKey
 import dev.anilbeesetti.nextplayer.core.model.NetworkAuthentication
 import dev.anilbeesetti.nextplayer.core.model.NetworkConnection
 import dev.anilbeesetti.nextplayer.core.ui.R
@@ -175,7 +176,7 @@ class SettingsBackupService(
         // 旧版 settings.json（存在则走完整设置导入）
         val settingsJson = metaEntries["settings.json"]
         if (settingsJson != null) {
-            importLegacyJson(settingsJson)
+            importLegacyJson(settingsJson.decodeToString())
         }
 
         // 新版进度表：逐个 upsert 到 Room
@@ -193,18 +194,16 @@ class SettingsBackupService(
         }
     }
 
-    private inline fun <reified T> importTableIfPresent(
+    private suspend inline fun <reified T> importTableIfPresent(
         entries: Map<String, ByteArray>,
         filename: String,
-        crossinline block: suspend (List<T>) -> Unit,
+        noinline block: suspend (List<T>) -> Unit,
     ) {
         val bytes = entries[filename] ?: return
-        runCatching { rowJson.decodeFromString<List<T>>(bytes.decodeToString()) }
-            .onSuccess { rows ->
-                if (rows.isNotEmpty()) {
-                    runCatching { block(rows) }
-                }
-            }
+        val rows = runCatching { rowJson.decodeFromString<List<T>>(bytes.decodeToString()) }.getOrNull()
+        if (!rows.isNullOrEmpty()) {
+            runCatching { block(rows) }
+        }
     }
 
     private fun tryCollectZipEntries(content: ByteArray): Map<String, ByteArray>? = runCatching {
@@ -344,6 +343,13 @@ class SettingsBackupService(
             require(bytes.size <= MAX_BACKUP_BYTES)
             checkNotNull(context.contentResolver.openOutputStream(uri, "wt")).use { it.write(bytes) }
         }
+
+    // ---------- 给 ViewModel 用的别名（内部统一走 ZIP） ----------
+
+    suspend fun exportSettings(uri: Uri, includeNetworkConnections: Boolean) =
+        exportZipBackup(uri, includeNetworkConnections)
+
+    suspend fun importSettings(content: ByteArray) = importZipBackup(content)
 
     // ---------- 连接导入（完全照搬旧实现） ----------
 
