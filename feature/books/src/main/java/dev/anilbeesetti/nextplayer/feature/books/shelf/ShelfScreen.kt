@@ -6,18 +6,27 @@ import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.combinedClickable
+import androidx.compose.foundation.gestures.awaitEachGesture
+import androidx.compose.foundation.gestures.awaitFirstDown
+import androidx.compose.foundation.gestures.awaitPointerEvent
+import androidx.compose.foundation.gestures.consume
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.heightIn
+import androidx.compose.foundation.layout.matchParentSize
+import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyRow
+import androidx.compose.foundation.lazy.grid.LazyGridState
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.selection.selectable
@@ -39,14 +48,19 @@ import androidx.compose.material3.pulltorefresh.PullToRefreshBox
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.focus.FocusRequester
+import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.ui.layout.onSizeChanged
+import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.text.font.FontWeight
@@ -56,6 +70,7 @@ import androidx.compose.ui.unit.dp
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import dev.anilbeesetti.nextplayer.core.ui.R
+import kotlinx.coroutines.launch
 import dev.anilbeesetti.nextplayer.core.ui.components.BindTopLevelBottomBarVisible
 import dev.anilbeesetti.nextplayer.core.ui.components.BindTopLevelFab
 import dev.anilbeesetti.nextplayer.core.ui.components.CancelButton
@@ -443,30 +458,36 @@ fun ShelfScreen(
                                     contentPadding = contentPadding,
                                 )
                             } else {
-                                BookShelfGrid(
-                                    books = bookFiles,
-                                    preferences = state.preferences,
-                                    lastViewedPath = state.lastViewedBookPath,
-                                    contentPadding = contentPadding,
-                                    state = shelfGridState,
-                                    selectedIds = selectedIds,
-                                    onBookClick = { book ->
-                                        val shelfBook = displayBooks.firstOrNull { it.book.path == book.path }
-                                        if (selectMode) {
-                                            shelfBook?.let {
-                                                selectionManager.toggleSelection(it.book.toSelectionItem())
+                                Box {
+                                    BookShelfGrid(
+                                        books = bookFiles,
+                                        preferences = state.preferences,
+                                        lastViewedPath = state.lastViewedBookPath,
+                                        contentPadding = contentPadding,
+                                        state = shelfGridState,
+                                        selectedIds = selectedIds,
+                                        onBookClick = { book ->
+                                            val shelfBook = displayBooks.firstOrNull { it.book.path == book.path }
+                                            if (selectMode) {
+                                                shelfBook?.let {
+                                                    selectionManager.toggleSelection(it.book.toSelectionItem())
+                                                }
+                                            } else {
+                                                viewModel.output.openBook(book.path)
                                             }
-                                        } else {
-                                            viewModel.output.openBook(book.path)
-                                        }
-                                    },
-                                    onBookLongClick = { book ->
-                                        val shelfBook = displayBooks.firstOrNull { it.book.path == book.path }
-                                        if (shelfBook != null) {
-                                            selectionManager.toggleSelection(shelfBook.book.toSelectionItem())
-                                        }
-                                    },
-                                )
+                                        },
+                                        onBookLongClick = { book ->
+                                            val shelfBook = displayBooks.firstOrNull { it.book.path == book.path }
+                                            if (shelfBook != null) {
+                                                selectionManager.toggleSelection(shelfBook.book.toSelectionItem())
+                                            }
+                                        },
+                                    )
+                                    ShelfScrollBar(
+                                        listState = shelfGridState,
+                                        modifier = Modifier.matchParentSize(),
+                                    )
+                                }
                             }
                         }
                         // 态A 首页 / 态B 进入分组：分组文件夹 + 书籍（图1样式）
@@ -481,44 +502,50 @@ fun ShelfScreen(
                                     contentPadding = contentPadding,
                                 )
                             } else {
-                                BookLibraryView(
-                                    folders = folderList,
-                                    books = bookFiles,
-                                    preferences = state.preferences,
-                                    lastViewedPath = state.lastViewedBookPath,
-                                    contentPadding = contentPadding,
-                                    lazyGridState = shelfGridState,
-                                    selectedIds = selectedIds,
-                                    showFolderSectionHeader = false,
-                                    showBookSectionHeader = true,
-                                    onFolderClick = { path ->
-                                        selectionManager.exitSelectionMode()
-                                        groupMenuTarget = null
-                                        folderPathToId[path]?.let(viewModel::onGroupClick)
-                                    },
-                                    onFolderLongClick = { folder ->
-                                        folderPathToId[folder.path]?.let { id ->
-                                            state.groups.firstOrNull { it.id == id }
-                                                ?.let { groupMenuTarget = it }
-                                        }
-                                    },
-                                    onBookClick = { book ->
-                                        val shelfBook = displayBooks.firstOrNull { it.book.path == book.path }
-                                        if (selectMode) {
-                                            shelfBook?.let {
-                                                selectionManager.toggleSelection(it.book.toSelectionItem())
+                                Box {
+                                    BookLibraryView(
+                                        folders = folderList,
+                                        books = bookFiles,
+                                        preferences = state.preferences,
+                                        lastViewedPath = state.lastViewedBookPath,
+                                        contentPadding = contentPadding,
+                                        lazyGridState = shelfGridState,
+                                        selectedIds = selectedIds,
+                                        showFolderSectionHeader = false,
+                                        showBookSectionHeader = true,
+                                        onFolderClick = { path ->
+                                            selectionManager.exitSelectionMode()
+                                            groupMenuTarget = null
+                                            folderPathToId[path]?.let(viewModel::onGroupClick)
+                                        },
+                                        onFolderLongClick = { folder ->
+                                            folderPathToId[folder.path]?.let { id ->
+                                                state.groups.firstOrNull { it.id == id }
+                                                    ?.let { groupMenuTarget = it }
                                             }
-                                        } else {
-                                            viewModel.output.openBook(book.path)
-                                        }
-                                    },
-                                    onBookLongClick = { book ->
-                                        val shelfBook = displayBooks.firstOrNull { it.book.path == book.path }
-                                        if (shelfBook != null) {
-                                            selectionManager.toggleSelection(shelfBook.book.toSelectionItem())
-                                        }
-                                    },
-                                )
+                                        },
+                                        onBookClick = { book ->
+                                            val shelfBook = displayBooks.firstOrNull { it.book.path == book.path }
+                                            if (selectMode) {
+                                                shelfBook?.let {
+                                                    selectionManager.toggleSelection(it.book.toSelectionItem())
+                                                }
+                                            } else {
+                                                viewModel.output.openBook(book.path)
+                                            }
+                                        },
+                                        onBookLongClick = { book ->
+                                            val shelfBook = displayBooks.firstOrNull { it.book.path == book.path }
+                                            if (shelfBook != null) {
+                                                selectionManager.toggleSelection(shelfBook.book.toSelectionItem())
+                                            }
+                                        },
+                                    )
+                                    ShelfScrollBar(
+                                        listState = shelfGridState,
+                                        modifier = Modifier.matchParentSize(),
+                                    )
+                                }
                             }
                         }
                     }
@@ -1057,4 +1084,83 @@ internal fun groupsInDisplayOrder(
     }
     walk(null, 0)
     return result
+}
+
+/**
+ * 书架网格右侧的拖动条：内容不足一屏时不显示；
+ * 在轨道上按下/拖动会按比例跳到对应位置。
+ * 样式参考阅读器目录页滚动条，颜色按书架首页 Material3 主题。
+ */
+@Composable
+private fun ShelfScrollBar(
+    listState: LazyGridState,
+    modifier: Modifier = Modifier,
+) {
+    val info = listState.layoutInfo
+    val total = info.totalItemsCount
+    val visible = info.visibleItemsInfo
+    if (total <= 0 || visible.isEmpty() || total <= visible.size) return
+
+    val density = LocalDensity.current
+    val scope = rememberCoroutineScope()
+    var trackHeightPx by remember { mutableFloatStateOf(0f) }
+
+    val visibleFraction = (visible.size.toFloat() / total).coerceIn(0.02f, 1f)
+    val maxFirst = (total - visible.size).coerceAtLeast(1)
+    val progress = (visible.first().index.toFloat() / maxFirst).coerceIn(0f, 1f)
+    val thumbHeightPx = (trackHeightPx * visibleFraction)
+        .coerceAtLeast(with(density) { 24.dp.toPx() })
+    val thumbOffsetPx = (trackHeightPx - thumbHeightPx).coerceAtLeast(0f) * progress
+
+    fun scrollToFraction(y: Float) {
+        if (trackHeightPx <= 0f) return
+        val target = ((y / trackHeightPx) * total).toInt().coerceIn(0, total - 1)
+        scope.launch { listState.scrollToItem(target) }
+    }
+
+    val trackColor = MaterialTheme.colorScheme.onSurface.copy(alpha = 0.08f)
+    val thumbColor = MaterialTheme.colorScheme.onSurface.copy(alpha = 0.38f)
+
+    Box(modifier = modifier) {
+        Box(
+            modifier = Modifier
+                .align(Alignment.CenterEnd)
+                .width(24.dp)
+                .fillMaxHeight()
+                .onSizeChanged { trackHeightPx = it.height.toFloat() }
+                .pointerInput(total, trackHeightPx) {
+                    awaitEachGesture {
+                        val down = awaitFirstDown(requireUnconsumed = false)
+                        down.consume()
+                        scrollToFraction(down.position.y)
+                        var change = down
+                        while (change.pressed) {
+                            change = awaitPointerEvent().changes.firstOrNull { it.id == down.id } ?: break
+                            change.consume()
+                            scrollToFraction(change.position.y)
+                        }
+                    }
+                },
+        ) {
+            Box(
+                modifier = Modifier
+                    .align(Alignment.TopEnd)
+                    .padding(end = 2.dp, top = 2.dp, bottom = 2.dp)
+                    .width(3.dp)
+                    .fillMaxHeight()
+                    .clip(CircleShape)
+                    .background(trackColor),
+            )
+            Box(
+                modifier = Modifier
+                    .align(Alignment.TopEnd)
+                    .padding(end = 1.dp)
+                    .width(5.dp)
+                    .height(with(density) { thumbHeightPx.toDp() })
+                    .offset(y = with(density) { thumbOffsetPx.toDp() })
+                    .clip(CircleShape)
+                    .background(thumbColor),
+            )
+        }
+    }
 }
