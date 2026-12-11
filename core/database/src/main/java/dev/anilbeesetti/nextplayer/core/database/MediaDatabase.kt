@@ -6,6 +6,7 @@ import androidx.room.migration.Migration
 import androidx.sqlite.db.SupportSQLiteDatabase
 import dev.anilbeesetti.nextplayer.core.database.dao.AudioFileIndexDao
 import dev.anilbeesetti.nextplayer.core.database.dao.BookDao
+import dev.anilbeesetti.nextplayer.core.database.dao.BookPasswordDao
 import dev.anilbeesetti.nextplayer.core.database.dao.BookShelfDao
 import dev.anilbeesetti.nextplayer.core.database.dao.ComicFileIndexDao
 import dev.anilbeesetti.nextplayer.core.database.dao.ComicPasswordDao
@@ -18,6 +19,7 @@ import dev.anilbeesetti.nextplayer.core.database.dao.NetworkConnectionDao
 import dev.anilbeesetti.nextplayer.core.database.dao.PlaylistDao
 import dev.anilbeesetti.nextplayer.core.database.entities.AudioFileIndexEntity
 import dev.anilbeesetti.nextplayer.core.database.entities.BookEntity
+import dev.anilbeesetti.nextplayer.core.database.entities.BookPasswordEntity
 import dev.anilbeesetti.nextplayer.core.database.entities.BookShelfGroupEntity
 import dev.anilbeesetti.nextplayer.core.database.entities.BookShelfItemEntity
 import dev.anilbeesetti.nextplayer.core.database.entities.ComicFileIndexEntity
@@ -45,10 +47,11 @@ import dev.anilbeesetti.nextplayer.core.database.entities.PlaylistItemEntity
         ComicProgressEntity::class,
         ComicPasswordEntity::class,
         BookEntity::class,
+        BookPasswordEntity::class,
         BookShelfGroupEntity::class,
         BookShelfItemEntity::class,
     ],
-    version = 27,
+    version = 28,
     exportSchema = true,
 )
 abstract class MediaDatabase : RoomDatabase() {
@@ -74,6 +77,8 @@ abstract class MediaDatabase : RoomDatabase() {
     abstract fun playlistDao(): PlaylistDao
 
     abstract fun bookDao(): BookDao
+
+    abstract fun bookPasswordDao(): BookPasswordDao
 
     abstract fun bookShelfDao(): BookShelfDao
 
@@ -805,6 +810,25 @@ abstract class MediaDatabase : RoomDatabase() {
                 db.execSQL(
                     sql = "ALTER TABLE `book_shelf_group` " +
                         "ADD COLUMN `is_ungrouped` INTEGER NOT NULL DEFAULT 0",
+                )
+            }
+        }
+
+        /** 加密书籍（PDF）密码表，结构与 comic_password 对齐，纯新增表。 */
+        val MIGRATION_27_28 = object : Migration(
+            27,
+            28,
+        ) {
+            override fun migrate(db: SupportSQLiteDatabase) {
+                db.execSQL(
+                    sql = """
+                    CREATE TABLE IF NOT EXISTS `book_password` (
+                        `path` TEXT NOT NULL,
+                        `password` TEXT NOT NULL,
+                        `fingerprint` TEXT,
+                        PRIMARY KEY(`path`)
+                    )
+                    """,
                 )
             }
         }

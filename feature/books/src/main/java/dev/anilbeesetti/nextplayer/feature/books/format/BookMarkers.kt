@@ -1,7 +1,7 @@
 package dev.anilbeesetti.nextplayer.feature.books.format
 
 /**
- * 正文里的图片占位行。TXT 不会产生图片；EPUB 抽正文时把 `<img>` 换成独立一行，
+ * 正文里的图片占位行。TXT 不会产生图片；EPUB/PDF 抽正文时把图片换成独立一行，
  * 排版阶段按「块」处理，图片永远不会被分页从中间截断。
  */
 object BookMarkers {

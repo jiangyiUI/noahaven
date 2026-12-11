@@ -39,5 +39,8 @@ class DaoModule {
     fun provideBookDao(db: MediaDatabase) = db.bookDao()
 
     @Factory
+    fun provideBookPasswordDao(db: MediaDatabase) = db.bookPasswordDao()
+
+    @Factory
     fun provideBookShelfDao(db: MediaDatabase) = db.bookShelfDao()
 }

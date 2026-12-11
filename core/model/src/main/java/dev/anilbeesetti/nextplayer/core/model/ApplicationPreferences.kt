@@ -65,7 +65,7 @@ data class ApplicationPreferences(
     val comicSortOrder: Sort.Order = Sort.Order.ASCENDING,
 
     // Books tab
-    /** 书籍库白名单目录（只扫描这些文件夹下的 txt/epub）。 */
+    /** 书籍库白名单目录（只扫描这些文件夹下的 txt/epub/pdf）。 */
     val bookFolders: List<String> = emptyList(),
     /** 浏览 tab 的显示模式/布局/排序（与书架 tab 分开记忆）。 */
     val bookViewMode: MediaViewMode = MediaViewMode.FOLDERS,

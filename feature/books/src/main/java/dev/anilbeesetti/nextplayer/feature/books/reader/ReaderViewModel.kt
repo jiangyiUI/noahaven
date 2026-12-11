@@ -53,8 +53,10 @@ class ReaderViewModel(
     val defaultRuleId: StateFlow<String> = chapterRuleRepository.defaultRuleId
         .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), ChapterRuleDefaults.DEFAULT_RULE_ID)
 
-    /** 当前书是否为 TXT（仅 TXT 支持删除目录条目，EPUB 删了会丢正文）。 */
-    val isTxtBook: Boolean = BookFormat.fromPath(bookPath) == BookFormat.TXT
+    /** 当前书是否支持删除目录条目 / 重新分章（TXT / EPUB / PDF 三种格式统一支持）。 */
+    val supportsChapterOverride: Boolean = when (BookFormat.fromPath(bookPath)) {
+        BookFormat.TXT, BookFormat.EPUB, BookFormat.PDF -> true
+    }
 
     /** 每条规则对当前书试分章得到的章数（打开「重新分章」时计算）。空 map 表示尚未计算。 */
     private val _chapterCounts = MutableStateFlow<Map<String, Int>>(emptyMap())
@@ -151,7 +153,24 @@ class ReaderViewModel(
                     bookLastViewedAt = prefs.bookLastViewedAt + (bookPath to System.currentTimeMillis()),
                 )
             }
-            val content = contentLoader.load(bookPath)
+            val content = try {
+                contentLoader.load(bookPath)
+            } catch (e: Exception) {
+                if (isPasswordError(e)) {
+                    stateInternal.update {
+                        it.copy(
+                            loading = false,
+                            error = ReaderError.PASSWORD_REQUIRED,
+                            passwordRequired = true,
+                        )
+                    }
+                } else {
+                    stateInternal.update {
+                        it.copy(loading = false, error = ReaderError.CONTENT_MISSING)
+                    }
+                }
+                return@launch
+            }
             // 外部备份同步的进度：忽略旧 app 的章节坐标，按全书百分比换算落点，定位后移除标记。
             val pendingPercent = preferencesRepository.applicationPreferences.value
                 .bookPendingPercent[bookPath]
@@ -261,7 +280,94 @@ class ReaderViewModel(
 
             is ReaderAction.MarkChapterRead -> markChapterRead(index = action.chapterIndex)
 
+            is ReaderAction.SubmitPassword -> submitPassword(action.password)
+
             ReaderAction.SaveNow -> saveNow()
+        }
+    }
+
+    /**
+     * 用户在密码框提交密码：重新调 load 并传入密码。
+     * - 密码对 → BookContentLoader 内部 savePassword + 正常加载；
+     * - 密码错 → BookContentLoader 内部 deletePassword 清掉旧密码，这里捕获 BadPassword 让 UI 重试。
+     */
+    private fun submitPassword(input: String) {
+        val password = input.trim()
+        if (password.isEmpty()) {
+            stateInternal.update { it.copy(error = ReaderError.PASSWORD_WRONG) }
+            return
+        }
+        viewModelScope.launch {
+            stateInternal.update { it.copy(loading = true, error = null) }
+            val content = try {
+                contentLoader.load(
+                    path = bookPath,
+                    forceReload = true,
+                    passwordOverride = password,
+                )
+            } catch (e: Exception) {
+                if (isPasswordError(e)) {
+                    stateInternal.update {
+                        it.copy(
+                            loading = false,
+                            error = ReaderError.PASSWORD_WRONG,
+                            passwordRequired = true,
+                        )
+                    }
+                } else {
+                    stateInternal.update {
+                        it.copy(loading = false, error = ReaderError.CONTENT_MISSING)
+                    }
+                }
+                return@launch
+            }
+            if (content == null) {
+                stateInternal.update {
+                    it.copy(
+                        loading = false,
+                        error = ReaderError.CONTENT_MISSING,
+                        passwordRequired = false,
+                    )
+                }
+                return@launch
+            }
+            // 密码对了，正常走初始化后半段（定位章节、设置进度、落标记）
+            val book = stateInternal.value.book ?: bookFileIndex.find(bookPath)
+            val pendingPercent = preferencesRepository.applicationPreferences.value
+                .bookPendingPercent[bookPath]
+            val chapterIndex: Int
+            val charOffset: Int
+            if (pendingPercent != null && content.totalChars > 0) {
+                val targetChar = (pendingPercent.coerceIn(0f, 1f) * content.totalChars)
+                    .toInt()
+                    .coerceIn(0, content.totalChars)
+                val targetChapter = content.chapterIndexAt(targetChar)
+                val chapter = content.chapters[targetChapter]
+                chapterIndex = targetChapter
+                charOffset = (targetChar - chapter.startChar).coerceIn(0, chapter.text.length)
+                preferencesRepository.updateApplicationPreferences { prefs ->
+                    prefs.copy(bookPendingPercent = prefs.bookPendingPercent - bookPath)
+                }
+            } else {
+                chapterIndex = book?.chapterIndex?.coerceIn(0, content.chapters.lastIndex) ?: 0
+                charOffset = content.chapters.getOrNull(chapterIndex)
+                    ?.let { (book?.charOffset ?: 0).coerceIn(0, it.text.length) } ?: 0
+            }
+            stateInternal.update {
+                it.copy(
+                    loading = false,
+                    error = null,
+                    passwordRequired = false,
+                    content = content,
+                    initialChapter = chapterIndex,
+                    initialOffset = charOffset,
+                    positionChapter = chapterIndex,
+                    positionOffset = charOffset,
+                    percent = book?.percent ?: 0f,
+                    finished = book?.finished == true,
+                )
+            }
+            markChapterRead(index = chapterIndex)
         }
     }
 
@@ -458,6 +564,14 @@ class ReaderViewModel(
 
     private companion object {
         const val SAVE_DEBOUNCE_MS = 350L
+
+        /**
+         * pdfbox-android 加密异常在 tom_roush 重打包后类名不固定：
+         * 用 "assword" 宽松匹配，兼容 InvalidPassword / BadPassword / IncorrectPassword 等。
+         */
+        fun isPasswordError(e: Throwable): Boolean =
+            e.javaClass.name.contains("assword") ||
+                e.message?.contains("password", ignoreCase = true) == true
     }
 
     data class Output(
@@ -468,11 +582,17 @@ class ReaderViewModel(
 enum class ReaderError {
     BOOK_NOT_FOUND,
     CONTENT_MISSING,
+    /** 加密 PDF 需要用户输入密码。 */
+    PASSWORD_REQUIRED,
+    /** 加密 PDF 已存密码不对，需要用户重新输入。 */
+    PASSWORD_WRONG,
 }
 
 data class ReaderUiState(
     val loading: Boolean = true,
     val error: ReaderError? = null,
+    /** 加密 PDF 需要弹密码输入框。 */
+    val passwordRequired: Boolean = false,
     val book: BookFile? = null,
     val content: BookContent? = null,
     val settings: ReaderSettings = ReaderSettings(),
@@ -552,6 +672,9 @@ sealed interface ReaderAction {
 
     /** 把某一章记为已读（目录里点开该章时调用）。 */
     data class MarkChapterRead(val chapterIndex: Int) : ReaderAction
+
+    /** 用户在加密 PDF 密码框里提交了密码（可能是第一次输，也可能是密码错了重试）。 */
+    data class SubmitPassword(val password: String) : ReaderAction
 
     data object SaveNow : ReaderAction
 }

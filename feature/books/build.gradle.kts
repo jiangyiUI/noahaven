@@ -52,6 +52,13 @@ dependencies {
     implementation(libs.kotlinx.coroutines.android)
     implementation(libs.kotlinx.serialization.json)
     implementation(libs.coil.compose)
+    // PDF 文本层、页面图和内容流图片解析；排除其旧版 BC，复用 app 已打包的 jdk18on。
+    implementation(libs.pdfbox.android) {
+        exclude(group = "org.bouncycastle", module = "bcprov-jdk15to18")
+        exclude(group = "org.bouncycastle", module = "bcpkix-jdk15to18")
+        exclude(group = "org.bouncycastle", module = "bcutil-jdk15to18")
+    }
+    implementation(libs.bouncycastle.pkix)
 
     // Compose
     implementation(platform(libs.androidx.compose.bom))

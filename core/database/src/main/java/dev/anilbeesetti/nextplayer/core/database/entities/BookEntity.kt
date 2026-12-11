@@ -5,7 +5,7 @@ import androidx.room.Entity
 import androidx.room.PrimaryKey
 
 /**
- * 书籍白名单扫描结果 + 阅读进度。每个 txt/epub 文件一行，按绝对路径作为主键，
+ * 书籍白名单扫描结果 + 阅读进度。每个 txt/epub/pdf 文件一行，按绝对路径作为主键，
  * 与图片/漫画库一致：不复制文件，重命名/移动后由书架重新扫描并迁移进度。
  */
 @Entity(tableName = "book")
@@ -20,12 +20,12 @@ data class BookEntity(
     /** 带后缀的文件名。 */
     @ColumnInfo(name = "display_name")
     val displayName: String,
-    /** 书架展示标题（EPUB 元数据标题或去掉后缀的文件名）。 */
+    /** 书架展示标题：去掉后缀的文件名。 */
     @ColumnInfo(name = "title")
     val title: String,
     @ColumnInfo(name = "author")
     val author: String,
-    /** TXT / EPUB。 */
+    /** TXT / EPUB / PDF。 */
     @ColumnInfo(name = "format")
     val format: String,
     /** 封面缓存绝对路径，没有封面时为 null。 */

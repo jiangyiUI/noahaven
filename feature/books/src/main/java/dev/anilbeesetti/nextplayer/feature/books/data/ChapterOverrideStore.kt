@@ -5,6 +5,8 @@ import dev.anilbeesetti.nextplayer.feature.books.format.ChapterSplitter
 import java.io.File
 import kotlinx.serialization.Serializable
 import kotlinx.serialization.json.Json
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.withContext
 import org.koin.core.annotation.Single
 
 /**
@@ -68,5 +70,18 @@ class ChapterOverrideStore(private val context: Context) {
 
     fun clear(path: String) {
         runCatching { fileFor(path).delete() }
+    }
+
+    /** 文件改名或移动后迁移目录覆盖，避免自定义章节丢失。 */
+    suspend fun move(oldPath: String, newPath: String) = withContext(Dispatchers.IO) {
+        if (oldPath == newPath) return@withContext
+        val oldFile = fileFor(oldPath)
+        if (!oldFile.exists()) return@withContext
+        val newFile = fileFor(newPath)
+        runCatching {
+            newFile.parentFile?.mkdirs()
+            oldFile.copyTo(newFile, overwrite = true)
+            oldFile.delete()
+        }
     }
 }

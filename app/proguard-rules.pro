@@ -49,3 +49,7 @@
 -dontwarn org.ietf.jgss.**
 -dontwarn org.openjsse.**
 -dontwarn java.rmi.UnmarshalException
+
+# pdfbox-android 可选的 JPEG2000 编解码器；绝大多数 PDF 未使用，剥离以避免 R8 报错。
+-dontwarn com.gemalto.jp2.JP2Decoder
+-dontwarn com.gemalto.jp2.JP2Encoder

@@ -56,9 +56,12 @@ import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.foundation.layout.WindowInsets
 import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
+import androidx.compose.material3.OutlinedTextField
+import androidx.compose.material3.OutlinedTextFieldDefaults
 import androidx.compose.material3.Slider
 import androidx.compose.material3.SliderDefaults
 import androidx.compose.material3.Text
@@ -108,6 +111,10 @@ import androidx.compose.ui.text.PlatformTextStyle
 import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.input.ImeAction
+import androidx.compose.ui.text.input.KeyboardType
+import androidx.compose.ui.text.input.PasswordVisualTransformation
+import androidx.compose.ui.text.input.VisualTransformation
 import androidx.compose.ui.text.rememberTextMeasurer
 import androidx.compose.ui.text.style.LineHeightStyle
 import androidx.compose.ui.text.style.TextAlign
@@ -154,6 +161,17 @@ fun ReaderScreen(viewModel: ReaderViewModel) {
             actionLabel = stringResource(R.string.reader_back),
             onAction = { viewModel.output.onNavigateUp() },
             loading = true,
+        )
+
+        state.passwordRequired -> PasswordEntryScreen(
+            theme = theme,
+            fileName = state.book?.displayName.orEmpty(),
+            wrongPassword = state.error == ReaderError.PASSWORD_WRONG,
+            loading = state.loading,
+            onBack = { viewModel.output.onNavigateUp() },
+            onSubmit = { input ->
+                viewModel.onAction(ReaderAction.SubmitPassword(input))
+            },
         )
 
         state.error != null || content == null -> ReaderPlaceholder(
@@ -863,7 +881,7 @@ private fun ReaderContent(
                 onRemoveChapter = { index ->
                     viewModel.onAction(ReaderAction.RemoveChapter(index))
                 },
-                removable = viewModel.isTxtBook,
+                removable = viewModel.supportsChapterOverride,
                 onDismiss = { showToc = false },
             )
         }
@@ -1123,6 +1141,93 @@ private fun ReaderPlaceholder(
             )
             TextButton(onClick = onAction) {
                 Text(text = actionLabel, color = theme.accent)
+            }
+        }
+    }
+}
+
+/**
+ * 加密 PDF 打开时的密码输入界面。全屏背景与阅读器一致，居中布局避免弹 Dialog 时
+ * 先闪一下 ReaderPlaceholder 空白页的割裂感。输入框状态独立于 viewModel，避免错误重试时丢失输入。
+ */
+@Composable
+private fun PasswordEntryScreen(
+    theme: ReaderTheme,
+    fileName: String,
+    wrongPassword: Boolean,
+    loading: Boolean,
+    onBack: () -> Unit,
+    onSubmit: (String) -> Unit,
+) {
+    BackHandler { onBack() }
+    Box(
+        modifier = Modifier
+            .fillMaxSize()
+            .background(theme.background),
+        contentAlignment = Alignment.Center,
+    ) {
+        var input by remember { mutableStateOf("") }
+        Column(
+            horizontalAlignment = Alignment.CenterHorizontally,
+            verticalArrangement = Arrangement.spacedBy(16.dp),
+            modifier = Modifier
+                .padding(32.dp)
+                .width(320.dp),
+        ) {
+            Text(
+                text = "加密 PDF",
+                style = TextStyle(color = theme.text, fontSize = 18.sp, fontWeight = FontWeight.Bold),
+            )
+            Text(
+                text = fileName.ifBlank { "需要密码才能打开" },
+                style = TextStyle(color = theme.text, fontSize = 14.sp),
+                textAlign = TextAlign.Center,
+            )
+            OutlinedTextField(
+                value = input,
+                onValueChange = { input = it },
+                modifier = Modifier.fillMaxWidth(),
+                singleLine = true,
+                isError = wrongPassword,
+                visualTransformation = PasswordVisualTransformation(),
+                keyboardOptions = KeyboardOptions(
+                    keyboardType = KeyboardType.Password,
+                    imeAction = ImeAction.Done,
+                ),
+                label = { Text(text = "请输入密码") },
+                supportingText = if (wrongPassword) {
+                    { Text(text = "密码不对，再试一次") }
+                } else {
+                    null
+                },
+                colors = OutlinedTextFieldDefaults.colors(
+                    focusedBorderColor = theme.accent,
+                    focusedLabelColor = theme.accent,
+                    cursorColor = theme.accent,
+                ),
+            )
+            Row(
+                horizontalArrangement = Arrangement.spacedBy(12.dp),
+                modifier = Modifier.fillMaxWidth(),
+            ) {
+                TextButton(onClick = onBack, modifier = Modifier.weight(1f)) {
+                    Text(text = "返回", color = theme.text)
+                }
+                TextButton(
+                    onClick = { onSubmit(input) },
+                    enabled = !loading && input.isNotBlank(),
+                    modifier = Modifier.weight(1f),
+                ) {
+                    if (loading) {
+                        CircularProgressIndicator(
+                            modifier = Modifier.size(16.dp),
+                            color = theme.accent,
+                            strokeWidth = 2.dp,
+                        )
+                    } else {
+                        Text(text = "打开", color = theme.accent)
+                    }
+                }
             }
         }
     }

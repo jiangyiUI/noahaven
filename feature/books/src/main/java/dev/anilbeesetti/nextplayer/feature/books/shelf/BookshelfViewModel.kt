@@ -18,6 +18,7 @@ import dev.anilbeesetti.nextplayer.core.model.Folder
 import dev.anilbeesetti.nextplayer.core.model.MediaViewMode
 import dev.anilbeesetti.nextplayer.core.model.Sort
 import dev.anilbeesetti.nextplayer.feature.books.data.BookShelfRepository
+import dev.anilbeesetti.nextplayer.feature.books.data.ChapterOverrideStore
 import dev.anilbeesetti.nextplayer.feature.videopicker.screens.mediapicker.TransferFlowState
 import dev.anilbeesetti.nextplayer.feature.videopicker.state.SelectionItem
 import java.io.File
@@ -43,6 +44,7 @@ class BookshelfViewModel(
     private val mediaOperationsService: MediaOperationsService,
     private val systemService: SystemService,
     private val bookShelfRepository: BookShelfRepository,
+    private val chapterOverrideStore: ChapterOverrideStore,
 ) : ViewModel() {
 
     data class Output(
@@ -64,7 +66,6 @@ class BookshelfViewModel(
     /** 最近阅读过的书（按阅读时间倒序取第一条），用于「继续阅读」被删掉时顺延。 */
     private val recentBookPath = MutableStateFlow<String?>(null)
 
-    /** 复制/移动的进度状态，与音乐/漫画库共用同一套 TransferFlowState。 */
     private val transferFlowState = MutableStateFlow<TransferFlowState>(TransferFlowState.Idle)
     private var transferJob: Job? = null
 
@@ -221,7 +222,7 @@ class BookshelfViewModel(
         }
     }
 
-    /** 删除选中的书籍文件；文件夹只删其中的书（txt/epub），目录本身和其他文件不动。 */
+    /** 删除选中的书籍文件；文件夹只删其中的书（txt/epub/pdf），目录本身和其他文件不动。 */
     private fun deleteSelected(items: Set<SelectionItem>) {
         if (items.isEmpty()) return
         viewModelScope.launch {
@@ -231,7 +232,10 @@ class BookshelfViewModel(
                     uris = paths.map { Uri.fromFile(File(it)) },
                     permanently = true,
                 )
-                paths.forEach { path -> bookFileIndex.deleteProgress(path) }
+                paths.forEach { path ->
+                    bookFileIndex.deleteProgress(path)
+                    bookFileIndex.deletePassword(path)
+                }
             }
             refreshIndex()
         }
@@ -249,6 +253,8 @@ class BookshelfViewModel(
             if (renamed) {
                 val newPath = File(File(item.path).parentFile, newName).path
                 bookFileIndex.moveProgress(fromPath = item.path, toPath = newPath)
+                bookFileIndex.movePassword(fromPath = item.path, toPath = newPath)
+                chapterOverrideStore.move(oldPath = item.path, newPath = newPath)
                 // 书架记录只存路径，改名后同步过去，各分组显示的书名保持一致
                 bookShelfRepository.renamePath(oldPath = item.path, newPath = newPath)
                 if (preferencesRepository.applicationPreferences.value.lastViewedBookPath == item.path) {
@@ -277,6 +283,8 @@ class BookshelfViewModel(
                 for (book in booksToMove) {
                     val newPath = newPrefix + book.path.removePrefix(oldPrefix)
                     bookFileIndex.moveProgress(fromPath = book.path, toPath = newPath)
+                    bookFileIndex.movePassword(fromPath = book.path, toPath = newPath)
+                    chapterOverrideStore.move(oldPath = book.path, newPath = newPath)
                     bookShelfRepository.renamePath(oldPath = book.path, newPath = newPath)
                     if (preferencesRepository.applicationPreferences.value.lastViewedBookPath == book.path) {
                         preferencesRepository.updateApplicationPreferences {
@@ -296,6 +304,7 @@ class BookshelfViewModel(
         val mimeType = when {
             paths.all { it.endsWith(".txt", ignoreCase = true) } -> TEXT_MIME_TYPE
             paths.all { it.endsWith(".epub", ignoreCase = true) } -> EPUB_MIME_TYPE
+            paths.all { it.endsWith(".pdf", ignoreCase = true) } -> PDF_MIME_TYPE
             else -> "*/*"
         }
         viewModelScope.launch {
@@ -335,6 +344,10 @@ class BookshelfViewModel(
                                 event.movedFiles.forEach { moved ->
                                     val fromPath = moved.sourceUri.path ?: return@forEach
                                     bookFileIndex.moveProgress(
+                                        fromPath = fromPath,
+                                        toPath = moved.destinationPath,
+                                    )
+                                    bookFileIndex.movePassword(
                                         fromPath = fromPath,
                                         toPath = moved.destinationPath,
                                     )
@@ -507,6 +520,7 @@ class BookshelfViewModel(
         const val PATH_SEPARATOR = "/"
         const val TEXT_MIME_TYPE = "text/plain"
         const val EPUB_MIME_TYPE = "application/epub+zip"
+        const val PDF_MIME_TYPE = "application/pdf"
     }
 }
 

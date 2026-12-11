@@ -41,7 +41,12 @@ class DatabaseModule {
             MediaDatabase.MIGRATION_24_25,
             MediaDatabase.MIGRATION_25_26,
             MediaDatabase.MIGRATION_26_27,
+            MediaDatabase.MIGRATION_27_28,
         )
-        fallbackToDestructiveMigration(dropAllTables = false)
+        // 关键防御：
+        // - 升级（旧 schema → 新 schema）时缺 migration 就硬崩阻止启动，
+        //   绝对不能悄悄清空数据让用户身败名裂。
+        // - 降级（新装回旧版本）才允许 destructive。
+        fallbackToDestructiveMigrationOnDowngrade()
     }.build()
 }

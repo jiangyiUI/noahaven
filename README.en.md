@@ -29,12 +29,12 @@
 
 ### 📚 Bookshelf & Reading
 
-- Local bookshelf: scans **TXT / EPUB** under whitelisted folders, with group management (create, move, rename, delete groups)
+- Local bookshelf: scans **TXT / EPUB / PDF** under whitelisted folders, with group management (create, move, rename, delete groups)
 - Reading status: **Unread / Reading / Finished**, filterable from the status bar
 - Long-press multi-select on books: **Mark as read / unread**, rename, move to another group, or clear records (removes the bookshelf entry only, never the file on disk)
 - In-shelf search and global book search; search results support the same long-press multi-select actions
 - Reader: custom themes, reading settings (font size / line height / margins / background), automatic progress & last-read memory, and bookmark management
-- Automatic chapter detection for TXT (built-in rules); EPUB cover and table-of-contents parsing
+- Automatic chapter detection and rule-based re-chaptering for TXT / PDF; EPUB covers and TOC; PDF body images and scanned-page fallback
 
 ### 🎬 Video & Playback
 

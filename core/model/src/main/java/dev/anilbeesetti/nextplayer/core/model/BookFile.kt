@@ -4,18 +4,20 @@ package dev.anilbeesetti.nextplayer.core.model
 enum class BookFormat {
     TXT,
     EPUB,
+    PDF,
     ;
 
     companion object {
         fun fromPath(path: String): BookFormat =
             when (path.substringAfterLast('.', "").lowercase()) {
                 "epub" -> EPUB
+                "pdf" -> PDF
                 else -> TXT
             }
     }
 }
 
-/** 书籍白名单索引项。一个 txt/epub 文件 = 一个 BookFile。 */
+/** 书籍白名单索引项。一个 txt/epub/pdf 文件 = 一个 BookFile。 */
 data class BookFile(
     val path: String,
     val parentPath: String,

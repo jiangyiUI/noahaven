@@ -16,6 +16,7 @@ import dev.anilbeesetti.nextplayer.core.model.Sort
 import dev.anilbeesetti.nextplayer.feature.books.data.BookShelfEntry
 import dev.anilbeesetti.nextplayer.feature.books.data.BookShelfGroup
 import dev.anilbeesetti.nextplayer.feature.books.data.BookShelfRepository
+import dev.anilbeesetti.nextplayer.feature.books.data.ChapterOverrideStore
 import java.io.File
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableSharedFlow
@@ -78,6 +79,7 @@ class ShelfViewModel(
     private val bookFileIndex: BookFileIndex,
     private val preferencesRepository: PreferencesRepository,
     private val mediaOperationsService: MediaOperationsService,
+    private val chapterOverrideStore: ChapterOverrideStore,
 ) : ViewModel() {
 
     data class Output(
@@ -241,6 +243,8 @@ class ShelfViewModel(
             if (renamed) {
                 val newPath = File(File(path).parentFile, name).path
                 bookFileIndex.moveProgress(fromPath = path, toPath = newPath)
+                bookFileIndex.movePassword(fromPath = path, toPath = newPath)
+                chapterOverrideStore.move(oldPath = path, newPath = newPath)
                 repository.renamePath(oldPath = path, newPath = newPath)
                 if (preferencesRepository.applicationPreferences.value.lastViewedBookPath == path) {
                     preferencesRepository.updateApplicationPreferences {
@@ -491,10 +495,10 @@ internal fun sortShelfBooks(
 
         Sort.By.LAST_VIEWED -> {
             // 下方胶囊决定时间口径：
-            // ASCENDING → 最近操作：阅读、书架操作、加入书架和文件修改时间取最新值；
+            // ASCENDING → 最近操作：取「阅读时间」和「加入书架时间」中较新的值；
+            //   书架操作时间/文件修改时间/lastOpenedAt 虽然仍在记录，但不参与排序。
             // DESCENDING → 最近阅读：只按最后一次阅读时间，未读过的书再按加入时间排序。
             val lastViewed = preferences.bookLastViewedAt
-            val lastOperation = preferences.bookLastOperationAt
             val entryAddedAt = entries.groupBy { it.path }
                 .mapValues { (_, es) -> es.minOf { it.addedAt } }
             val titleBookComparator = Sort(
@@ -508,13 +512,9 @@ internal fun sortShelfBooks(
                 books.sortedWith(
                     compareByDescending<ShelfBook> { book ->
                         val path = book.book.path
-                        val lastRead = maxOf(
-                            lastViewed[path] ?: 0L,
-                            book.book.lastOpenedAt,
-                        )
                         maxOf(
-                            maxOf(lastRead, lastOperation[path] ?: 0L),
-                            maxOf(entryAddedAt[path] ?: 0L, book.book.dateModified),
+                            lastViewed[path] ?: 0L,
+                            entryAddedAt[path] ?: 0L,
                         )
                     }.thenByDescending { entryAddedAt[it.book.path] ?: 0L }
                         .thenByDescending { lastViewed[it.book.path] ?: 0L }

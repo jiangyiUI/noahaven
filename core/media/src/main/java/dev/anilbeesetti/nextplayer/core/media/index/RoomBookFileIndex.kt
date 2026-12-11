@@ -4,7 +4,9 @@ import android.content.Context
 import dev.anilbeesetti.nextplayer.core.common.Utils
 import dev.anilbeesetti.nextplayer.core.common.di.DiQualifiers
 import dev.anilbeesetti.nextplayer.core.database.dao.BookDao
+import dev.anilbeesetti.nextplayer.core.database.dao.BookPasswordDao
 import dev.anilbeesetti.nextplayer.core.database.entities.BookEntity
+import dev.anilbeesetti.nextplayer.core.database.entities.BookPasswordEntity
 import dev.anilbeesetti.nextplayer.core.model.BookFile
 import dev.anilbeesetti.nextplayer.core.model.BookFormat
 import java.io.File
@@ -30,6 +32,7 @@ import org.koin.core.annotation.Single
 @Single(binds = [BookFileIndex::class])
 class RoomBookFileIndex(
     private val dao: BookDao,
+    private val passwordDao: BookPasswordDao,
     private val context: Context,
     @Named(DiQualifiers.APPLICATION_SCOPE) private val applicationScope: CoroutineScope,
 ) : BookFileIndex {
@@ -203,6 +206,100 @@ class RoomBookFileIndex(
         }
     }
 
+    override suspend fun resolvePassword(path: String): String? {
+        withContext(Dispatchers.IO) {
+            // 1. 直接按路径查（最常见，命中率最高）
+            runCatching { passwordDao.get(path) }.getOrNull()?.let { return@withContext it }
+
+            // 2. App 外被移动/改名后，路径变了但内容没变，用指纹认出同一文件
+            val fp = fingerprint(path) ?: return@withContext null
+            val saved = runCatching { passwordDao.getAll() }.getOrNull().orEmpty()
+            val fpMatch = saved.firstOrNull { it.fingerprint != null && it.fingerprint == fp }
+            if (fpMatch != null) {
+                // 原路径还在就是复制：新旧两份密码都保留；原路径消失才按移动处理
+                if (!File(fpMatch.path).exists()) {
+                    runCatching {
+                        passwordDao.move(
+                            fromPath = fpMatch.path,
+                            toPath = path,
+                        )
+                    }
+                } else {
+                    runCatching {
+                        passwordDao.upsert(
+                            BookPasswordEntity(
+                                path = path,
+                                password = fpMatch.password,
+                                fingerprint = fp,
+                            ),
+                        )
+                    }
+                }
+                return@withContext fpMatch.password
+            }
+
+            // 3. 复用其他加密书的密码：很多 PDF 用同一个密码（比如来源相同的整批书）
+            // 这里不自己验证——把候选密码都返回，由上层（BookContentLoader + PdfParser）
+            // 用 PDDocument.load(file, password) 逐条试，第一条能打开的就收下。
+            return@withContext saved.firstOrNull()?.password
+        }
+        return null
+    }
+
+    override suspend fun savePassword(path: String, password: String) {
+        withContext(Dispatchers.IO) {
+            runCatching {
+                passwordDao.upsert(
+                    BookPasswordEntity(
+                        path = path,
+                        password = password,
+                        fingerprint = fingerprint(path),
+                    ),
+                )
+            }
+        }
+    }
+
+    override suspend fun deletePassword(path: String) {
+        withContext(Dispatchers.IO) {
+            runCatching { passwordDao.delete(path) }
+        }
+    }
+
+    override suspend fun movePassword(fromPath: String, toPath: String) {
+        if (fromPath == toPath) return
+        withContext(Dispatchers.IO) {
+            runCatching { passwordDao.move(fromPath, toPath) }
+        }
+    }
+
+    /**
+     * 文件指纹：大小 + 首尾各 4KB 内容哈希。
+     * 不做全量哈希——加密 PDF 常有几十 MB，全量读太慢；
+     * 移动/改名不改内容，指纹稳定，足以认出同一个文件。
+     */
+    private fun fingerprint(path: String): String? = runCatching {
+        val file = File(path)
+        if (!file.isFile) return@runCatching null
+        val size = file.length()
+        val hasher = MessageDigest.getInstance("SHA-1")
+        file.inputStream().use { input ->
+            val head = ByteArray(minOf(FINGERPRINT_READ_BYTES, size.toInt()))
+            input.read(head)
+            hasher.update(head)
+            // 跳过中间，读尾部
+            val tailStart = (size - FINGERPRINT_READ_BYTES).coerceAtLeast(head.size.toLong())
+            input.skip(tailStart - head.size)
+            val tail = ByteArray(minOf(FINGERPRINT_READ_BYTES, (size - tailStart).toInt()))
+            if (tail.isNotEmpty()) input.read(tail)
+            hasher.update(tail)
+        }
+        "%d:%s".format(
+            size,
+            hasher.digest().joinToString("") { "%02x".format(it) },
+        )
+    }.getOrNull()
+
     private suspend fun refresh(
         whitelistRoots: Collection<String>,
         folderPath: String?,
@@ -261,7 +358,7 @@ class RoomBookFileIndex(
                     var author = current?.author.orEmpty()
                     var coverPath = current?.coverCachePath
 
-                    if (changed || needsCover) {
+                    if ((changed || needsCover) && scanned.format == BookFormat.EPUB) {
                         val metadata = readMetadata(scanned)
                         if (changed || title.isBlank()) title = metadata.title
                         if (changed || author.isBlank()) author = metadata.author
@@ -369,6 +466,8 @@ class RoomBookFileIndex(
         const val FOLDER_REFRESH_INTERVAL_MS = 15_000L
         const val FULL_REFRESH_INTERVAL_MS = 60_000L
         const val UPSERT_CHUNK_SIZE = 90
+        /** 文件指纹首尾各读这么多字节（4KB 足够稳定认出同一个文件）。 */
+        const val FINGERPRINT_READ_BYTES = 4096
     }
 }
 
@@ -421,7 +520,7 @@ private fun walkBooksRecursive(
 
 private fun isBookFile(name: String): Boolean {
     val ext = name.substringAfterLast('.', "").lowercase()
-    return ext == "txt" || ext == "epub"
+    return ext == "txt" || ext == "epub" || ext == "pdf"
 }
 
 private fun normalizeRoot(path: String): String =

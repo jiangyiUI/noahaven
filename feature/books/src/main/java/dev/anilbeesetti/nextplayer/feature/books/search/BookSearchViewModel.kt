@@ -22,6 +22,7 @@ import dev.anilbeesetti.nextplayer.core.ui.base.MviViewModel
 import dev.anilbeesetti.nextplayer.feature.books.data.BookShelfEntry
 import dev.anilbeesetti.nextplayer.feature.books.data.BookShelfGroup
 import dev.anilbeesetti.nextplayer.feature.books.data.BookShelfRepository
+import dev.anilbeesetti.nextplayer.feature.books.data.ChapterOverrideStore
 import dev.anilbeesetti.nextplayer.feature.videopicker.screens.mediapicker.TransferFlowState
 import java.io.File
 import kotlinx.coroutines.CoroutineDispatcher
@@ -68,6 +69,7 @@ class BookSearchViewModel(
     @InjectedParam internal var output: Output,
     @InjectedParam private val shelfOnly: Boolean = false,
     @InjectedParam private val shelfRepository: BookShelfRepository? = null,
+    private val chapterOverrideStore: ChapterOverrideStore,
 ) : MviViewModel<BookSearchUiState, BookSearchUiEvent>() {
 
     data class Output(
@@ -324,6 +326,8 @@ class BookSearchViewModel(
             if (renamed) {
                 val newPath = File(File(path).parentFile, name).path
                 bookFileIndex.moveProgress(fromPath = path, toPath = newPath)
+                bookFileIndex.movePassword(fromPath = path, toPath = newPath)
+                chapterOverrideStore.move(oldPath = path, newPath = newPath)
                 shelfRepository?.renamePath(oldPath = path, newPath = newPath)
                 if (preferencesRepository.applicationPreferences.value.lastViewedBookPath == path) {
                     preferencesRepository.updateApplicationPreferences {
@@ -347,18 +351,22 @@ class BookSearchViewModel(
                 uris = paths.map { Uri.fromFile(File(it)) },
                 permanently = true,
             )
-            paths.forEach { path -> bookFileIndex.deleteProgress(path) }
+            paths.forEach { path ->
+                bookFileIndex.deleteProgress(path)
+                bookFileIndex.deletePassword(path)
+            }
             refreshIndex()
         }
     }
 
-    /** 分享选中书籍：全 txt 用 text/plain，全 epub 用对应类型，否则用通配。 */
+    /** 分享选中书籍：按统一扩展名设置 MIME，混合类型用通配。 */
     fun shareMedia(paths: List<String>) {
         if (paths.isEmpty()) return
         val uris = paths.map { Uri.fromFile(File(it)) }
         val mimeType = when {
             paths.all { it.endsWith(".txt", ignoreCase = true) } -> TEXT_MIME_TYPE
             paths.all { it.endsWith(".epub", ignoreCase = true) } -> EPUB_MIME_TYPE
+            paths.all { it.endsWith(".pdf", ignoreCase = true) } -> PDF_MIME_TYPE
             else -> "*/*"
         }
         viewModelScope.launch {
@@ -399,6 +407,14 @@ class BookSearchViewModel(
                                     bookFileIndex.moveProgress(
                                         fromPath = fromPath,
                                         toPath = moved.destinationPath,
+                                    )
+                                    bookFileIndex.movePassword(
+                                        fromPath = fromPath,
+                                        toPath = moved.destinationPath,
+                                    )
+                                    chapterOverrideStore.move(
+                                        oldPath = fromPath,
+                                        newPath = moved.destinationPath,
                                     )
                                     shelfRepository?.renamePath(
                                         oldPath = fromPath,
@@ -487,6 +503,7 @@ class BookSearchViewModel(
         const val POPULAR_FOLDERS_LIMIT = 5
         const val TEXT_MIME_TYPE = "text/plain"
         const val EPUB_MIME_TYPE = "application/epub+zip"
+        const val PDF_MIME_TYPE = "application/pdf"
     }
 }
 

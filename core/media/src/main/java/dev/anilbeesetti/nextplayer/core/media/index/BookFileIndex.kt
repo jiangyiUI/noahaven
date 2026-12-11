@@ -3,7 +3,7 @@ package dev.anilbeesetti.nextplayer.core.media.index
 import dev.anilbeesetti.nextplayer.core.model.BookFile
 import kotlinx.coroutines.flow.StateFlow
 
-/** 书籍白名单索引。与漫画库一致：扫描白名单目录下的 txt/epub，索引入库。 */
+/** 书籍白名单索引。与漫画库一致：扫描白名单目录下的 txt/epub/pdf，索引入库。 */
 interface BookFileIndex {
     val entries: StateFlow<List<BookFile>?>
 
@@ -37,4 +37,21 @@ interface BookFileIndex {
 
     /** 删除单本书的阅读进度。 */
     suspend fun deleteProgress(path: String)
+
+    /**
+     * 打开加密 PDF 时解析可用密码：
+     * 1. 直接查 path；
+     * 2. App 外改名/移动后，按文件指纹认出同一文件；
+     * 3. 复用其他加密书的密码逐个试（很多 PDF 用的是同一个密码）。
+     */
+    suspend fun resolvePassword(path: String): String?
+
+    /** 保存密码（打开成功后调用）。 */
+    suspend fun savePassword(path: String, password: String)
+
+    /** 删除密码记录（已存密码失效时清掉让用户重新输）。 */
+    suspend fun deletePassword(path: String)
+
+    /** 重命名/移动后，把密码记录挪到新路径。 */
+    suspend fun movePassword(fromPath: String, toPath: String)
 }
