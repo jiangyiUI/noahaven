@@ -288,7 +288,7 @@ fun ShelfScreen(
                         showMoveAction = true,
                         showToggleFinishedAction = selectedShelfBooks.isNotEmpty(),
                         toggleFinishedLabelRes = toggleFinishedLabelRes,
-                        deleteLabelRes = R.string.book_shelf_clear,
+                        deleteLabelRes = R.string.book_shelf_remove,
                         showCopyAction = false,
                         showShareAction = false,
                         showAddToShelfAction = false,
