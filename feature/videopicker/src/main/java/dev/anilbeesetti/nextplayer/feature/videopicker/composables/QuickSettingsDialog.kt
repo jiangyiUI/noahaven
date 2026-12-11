@@ -209,7 +209,7 @@ fun QuickSettingsDialog(
                     onLayoutModeChange = { preferences = preferences.copy(mediaLayoutMode = it) },
                     showLayout = !imageMode,
                     dateLabel = if (shelfMode) R.string.date_modified else R.string.date,
-                    // 书架「默认（最近阅读）」排序：下方胶囊换成两个长文本次级选项（无图标）。
+                    // 书架「默认」排序：下方胶囊切换最近操作 / 最近阅读。
                     shelfLastViewedMode = shelfMode,
                     onSortChange = {
                         preferences = preferences.copy(

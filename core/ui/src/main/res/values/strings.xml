@@ -332,8 +332,8 @@
     <string name="date_added">Date added</string>
     <string name="last_read">Last read</string>
     <string name="default_sort">Default</string>
-    <string name="shelf_sort_recent_then_modified">Recent + modified</string>
-    <string name="shelf_sort_recent_then_added">Recent + added</string>
+    <string name="shelf_sort_recent_operation">Recent activity</string>
+    <string name="shelf_sort_recent_read">Recently read</string>
     <string name="date_modified">Date modified</string>
     <string name="reading_progress">Reading progress</string>
     <string name="media_view_mode">Media view mode</string>

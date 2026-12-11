@@ -1,6 +1,7 @@
 package dev.anilbeesetti.nextplayer.feature.books.data
 
 import dev.anilbeesetti.nextplayer.core.common.di.DiQualifiers
+import dev.anilbeesetti.nextplayer.core.data.repository.PreferencesRepository
 import dev.anilbeesetti.nextplayer.core.database.dao.BookShelfDao
 import dev.anilbeesetti.nextplayer.core.database.entities.BookShelfGroupEntity
 import dev.anilbeesetti.nextplayer.core.database.entities.BookShelfItemEntity
@@ -41,6 +42,7 @@ data class AddPathsResult(
 @Single(binds = [BookShelfBackupDataSource::class])
 class BookShelfRepository(
     private val bookShelfDao: BookShelfDao,
+    private val preferencesRepository: PreferencesRepository,
     @Named(DiQualifiers.APPLICATION_SCOPE) private val applicationScope: CoroutineScope,
 ) : BookShelfBackupDataSource {
 
@@ -150,6 +152,7 @@ class BookShelfRepository(
                 BookShelfItemEntity(groupId = groupId, path = path, addedAt = now)
             },
         )
+        markOperations(newPaths, now)
         return AddPathsResult(
             added = inserted.count { it != -1L },
             alreadyExists = alreadyExists,
@@ -242,9 +245,23 @@ class BookShelfRepository(
      */
     suspend fun renamePath(oldPath: String, newPath: String) {
         if (oldPath == newPath) return
+        val now = System.currentTimeMillis()
         bookShelfDao.updateItemPath(oldPath = oldPath, newPath = newPath)
         // 目标分组已存在同路径时 UPDATE OR IGNORE 会跳过，清掉旧路径残留记录
         bookShelfDao.deleteItemsByPath(path = oldPath)
+        preferencesRepository.updateApplicationPreferences { prefs ->
+            val viewedAt = prefs.bookLastViewedAt
+            val viewed = viewedAt[oldPath]?.let { timestamp ->
+                viewedAt - oldPath + (newPath to timestamp)
+            } ?: viewedAt
+            val operationAt = prefs.bookLastOperationAt
+            val operations = operationAt - oldPath +
+                (newPath to maxOf(now, operationAt[oldPath] ?: 0L))
+            prefs.copy(
+                bookLastViewedAt = viewed,
+                bookLastOperationAt = operations,
+            )
+        }
     }
 
     /** 移动条目到其他分组：已在目标分组里的记录保持不动，只搬其余的。 */
@@ -255,10 +272,26 @@ class BookShelfRepository(
         val now = System.currentTimeMillis()
         bookShelfDao.insertItems(
             items.map { item ->
-                BookShelfItemEntity(groupId = targetGroupId, path = item.path, addedAt = now)
+                BookShelfItemEntity(
+                    groupId = targetGroupId,
+                    path = item.path,
+                    addedAt = item.addedAt,
+                )
             },
         )
         bookShelfDao.deleteItems(ids = items.map { it.id })
+        markOperations(items.map { it.path }.distinct(), now)
+    }
+
+    /** 记录书架内手动操作的时间；不影响独立的最近阅读时间。 */
+    private suspend fun markOperations(paths: Collection<String>, now: Long) {
+        if (paths.isEmpty()) return
+        preferencesRepository.updateApplicationPreferences { prefs ->
+            val updated = prefs.bookLastOperationAt + paths.associateWith { path ->
+                maxOf(now, prefs.bookLastOperationAt[path] ?: 0L)
+            }
+            prefs.copy(bookLastOperationAt = updated)
+        }
     }
 
     override suspend fun exportBookShelf(): BookShelfBackupData {

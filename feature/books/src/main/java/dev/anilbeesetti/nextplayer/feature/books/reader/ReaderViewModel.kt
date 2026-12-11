@@ -208,7 +208,11 @@ class ReaderViewModel(
                 if (index in read) {
                     prefs
                 } else {
-                    prefs.copy(bookReadChapters = prefs.bookReadChapters + (bookPath to (read + index)))
+                    prefs.copy(
+                        bookReadChapters = prefs.bookReadChapters + (bookPath to (read + index)),
+                        bookLastOperationAt = prefs.bookLastOperationAt +
+                            (bookPath to System.currentTimeMillis()),
+                    )
                 }
             }
         }
@@ -386,7 +390,11 @@ class ReaderViewModel(
                         createdAt = now,
                     )
                 }
-                prefs.copy(bookBookmarks = prefs.bookBookmarks + (bookPath to updated))
+                prefs.copy(
+                    bookBookmarks = prefs.bookBookmarks + (bookPath to updated),
+                    bookLastOperationAt = prefs.bookLastOperationAt +
+                        (bookPath to System.currentTimeMillis()),
+                )
             }
         }
     }
@@ -396,7 +404,11 @@ class ReaderViewModel(
             preferencesRepository.updateApplicationPreferences { prefs ->
                 val current = prefs.bookBookmarks[bookPath].orEmpty()
                 val updated = current.filterNot { it.id == id }
-                prefs.copy(bookBookmarks = prefs.bookBookmarks + (bookPath to updated))
+                prefs.copy(
+                    bookBookmarks = prefs.bookBookmarks + (bookPath to updated),
+                    bookLastOperationAt = prefs.bookLastOperationAt +
+                        (bookPath to System.currentTimeMillis()),
+                )
             }
         }
     }

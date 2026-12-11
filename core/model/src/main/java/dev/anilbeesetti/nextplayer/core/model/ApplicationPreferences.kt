@@ -94,6 +94,8 @@ data class ApplicationPreferences(
     val lastViewedBookPath: String? = null,
     /** 每本书的最近阅读时间戳（System.currentTimeMillis），用于书架按最近阅读排序。 */
     val bookLastViewedAt: Map<String, Long> = emptyMap(),
+    /** 阅读之外的书架操作时间（如标记已读、重命名），用于「最近操作」排序。 */
+    val bookLastOperationAt: Map<String, Long> = emptyMap(),
     /** 每本书的书签列表，key = 书籍绝对路径。 */
     val bookBookmarks: Map<String, List<Bookmark>> = emptyMap(),
     /** 每本书已读过的章节索引，key = 书籍绝对路径；点开该章或翻页到达即记入。 */

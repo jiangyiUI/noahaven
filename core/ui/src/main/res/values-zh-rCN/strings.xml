@@ -297,8 +297,8 @@
     <string name="date_added">加入日期</string>
     <string name="last_read">最近阅读</string>
     <string name="default_sort">默认</string>
-    <string name="shelf_sort_recent_then_modified">最近阅读+修改时间</string>
-    <string name="shelf_sort_recent_then_added">最近阅读+加入时间</string>
+    <string name="shelf_sort_recent_operation">最近操作</string>
+    <string name="shelf_sort_recent_read">最近阅读</string>
     <string name="date_modified">修改日期</string>
     <string name="reading_progress">阅读进度</string>
     <string name="media_view_mode">媒体浏览模式</string>

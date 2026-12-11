@@ -14,7 +14,7 @@ data class Sort(val by: By, val order: Order) {
         DATE,
         /** 书架专属：按加入书架的时间（BookShelfEntry.addedAt）。 */
         SHELF_ADDED,
-        /** 书架专属：按最近阅读时间（preferences.lastViewedAt 时间戳）。 */
+        /** 书架专属：默认排序，具体口径由 Order 决定（最近操作 / 最近阅读）。 */
         LAST_VIEWED,
     }
 

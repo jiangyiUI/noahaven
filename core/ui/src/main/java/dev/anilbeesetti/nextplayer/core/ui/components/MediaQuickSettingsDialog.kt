@@ -147,10 +147,10 @@ fun MediaLayoutAndSortSettings(
     }
     Spacer(modifier = Modifier.height(8.dp))
     if (shelfLastViewedMode && sort.by == Sort.By.LAST_VIEWED) {
-        // 「默认」排序主排序固定为最近阅读从新到旧；下方胶囊切换次级键，去掉图标并强制单行显示。
+        // 「默认」排序：下方胶囊切换时间口径，去掉图标并强制单行显示。
         val secondaryOptions = listOf(
-            Sort.Order.ASCENDING to R.string.shelf_sort_recent_then_modified,
-            Sort.Order.DESCENDING to R.string.shelf_sort_recent_then_added,
+            Sort.Order.ASCENDING to R.string.shelf_sort_recent_operation,
+            Sort.Order.DESCENDING to R.string.shelf_sort_recent_read,
         )
         SingleChoiceSegmentedButtonRow(modifier = Modifier.fillMaxWidth()) {
             secondaryOptions.forEachIndexed { index, (order, labelRes) ->

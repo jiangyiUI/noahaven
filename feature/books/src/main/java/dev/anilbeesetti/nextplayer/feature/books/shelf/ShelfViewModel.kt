@@ -274,6 +274,12 @@ class ShelfViewModel(
         if (paths.isEmpty()) return
         viewModelScope.launch {
             paths.forEach { bookFileIndex.setFinished(path = it, finished = finished) }
+            val now = System.currentTimeMillis()
+            preferencesRepository.updateApplicationPreferences { prefs ->
+                prefs.copy(
+                    bookLastOperationAt = prefs.bookLastOperationAt + paths.associateWith { now },
+                )
+            }
         }
     }
 
@@ -484,20 +490,47 @@ internal fun sortShelfBooks(
         }
 
         Sort.By.LAST_VIEWED -> {
-            // 「默认」排序：先按最近阅读从新到旧（从未阅读的统一排最后），次级键由下方胶囊选择——
-            // ASCENDING → 文件修改时间，DESCENDING → 加入书架时间，两者都从新到旧。
+            // 下方胶囊决定时间口径：
+            // ASCENDING → 最近操作：阅读、书架操作、加入书架和文件修改时间取最新值；
+            // DESCENDING → 最近阅读：只按最后一次阅读时间，未读过的书再按加入时间排序。
             val lastViewed = preferences.bookLastViewedAt
+            val lastOperation = preferences.bookLastOperationAt
             val entryAddedAt = entries.groupBy { it.path }
                 .mapValues { (_, es) -> es.minOf { it.addedAt } }
-            val secondary: (ShelfBook) -> Long = if (sort.order == Sort.Order.DESCENDING) {
-                { entryAddedAt[it.book.path] ?: 0L }
-            } else {
-                { it.book.dateModified }
+            val titleBookComparator = Sort(
+                by = Sort.By.TITLE,
+                order = Sort.Order.ASCENDING,
+            ).bookComparator()
+            val titleComparator = Comparator<ShelfBook> { a, b ->
+                titleBookComparator.compare(a.book, b.book)
             }
-            books.sortedWith(
-                compareByDescending<ShelfBook> { lastViewed[it.book.path] ?: 0L }
-                    .thenByDescending(secondary),
-            )
+            if (sort.order == Sort.Order.ASCENDING) {
+                books.sortedWith(
+                    compareByDescending<ShelfBook> { book ->
+                        val path = book.book.path
+                        val lastRead = maxOf(
+                            lastViewed[path] ?: 0L,
+                            book.book.lastOpenedAt,
+                        )
+                        maxOf(
+                            maxOf(lastRead, lastOperation[path] ?: 0L),
+                            maxOf(entryAddedAt[path] ?: 0L, book.book.dateModified),
+                        )
+                    }.thenByDescending { entryAddedAt[it.book.path] ?: 0L }
+                        .thenByDescending { lastViewed[it.book.path] ?: 0L }
+                        .then(titleComparator),
+                )
+            } else {
+                books.sortedWith(
+                    compareByDescending<ShelfBook> { book ->
+                        maxOf(
+                            lastViewed[book.book.path] ?: 0L,
+                            book.book.lastOpenedAt,
+                        )
+                    }.thenByDescending { entryAddedAt[it.book.path] ?: 0L }
+                        .then(titleComparator),
+                )
+            }
         }
 
         else -> books.sortedWith(baseComparator)

@@ -237,11 +237,9 @@ private fun ReaderContent(
         TextStyle(
             color = theme.text,
             fontSize = (settings.fontSizeSp * 1.32f).sp,
-            // 标题行高同样按度量高度算：1.32 倍字号的行 × 行距，再加 0.16 的底空
-            lineHeight = (
-                settings.fontSizeSp * fontMetricsRatio *
-                    (1.32f * settings.lineSpacing + 0.16f)
-                ).sp,
+            // 多行标题保持紧凑的固定行距，不跟随正文的大行距倍数，
+            // 否则标题折成两行时，两行之间会出现过大的空白。
+            lineHeight = (settings.fontSizeSp * 1.32f * fontMetricsRatio * 1.05f).sp,
             fontWeight = FontWeight.Bold,
             fontFamily = customTypeface?.let { FontFamily(it) } ?: FontFamily.SansSerif,
             platformStyle = PlatformTextStyle(includeFontPadding = false),
@@ -261,10 +259,8 @@ private fun ReaderContent(
         }
         (settings.fontSizeSp * fontMetricsRatio * gapFactor).sp.toPx()
     }
-    // 参考实现的标题与正文之间固定留 0.6 倍字体度量高度
-    val headingSpacingPx = with(density) {
-        (settings.fontSizeSp * fontMetricsRatio * 0.6f).sp.toPx()
-    }
+    // 章节标题与正文之间复用正文段间距，随段距和行距设置一起变化。
+    val headingSpacingPx = paragraphSpacingPx
     val pageHorizontalPadding = settings.horizontalPaddingDp.dp
 
     // 阅读亮度直接改宿主窗口，0 表示跟随系统；离开阅读页时还原原亮度。
