@@ -37,7 +37,7 @@ class GeneralPreferencesViewModel(
 
     private val stateInternal = MutableStateFlow(value = GeneralPreferencesUiState())
     override val state: StateFlow<GeneralPreferencesUiState> = stateInternal.asStateFlow()
-    private var pendingImport: String? = null
+    private var pendingImport: SettingsBackupService.BackupPreview? = null
 
     init {
         viewModelScope.launch {
@@ -118,10 +118,10 @@ class GeneralPreferencesViewModel(
     }
 
     private fun importSettings() {
-        val content = pendingImport ?: return
+        val preview = pendingImport ?: return
         showDialog(null)
         backupOperation(R.string.settings_import_failed) {
-            settingsBackupService.importSettings(content)
+            settingsBackupService.importSettings(preview.rawBytes)
             output.showMessage(R.string.settings_import_success)
         }
     }

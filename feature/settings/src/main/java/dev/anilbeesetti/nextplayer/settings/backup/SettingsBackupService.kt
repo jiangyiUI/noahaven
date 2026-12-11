@@ -38,7 +38,6 @@ class SettingsBackupService(
     private val sshKeyStore: SshKeyStore,
     private val booksPreferences: BooksPreferences,
     private val bookShelfBackupDataSource: BookShelfBackupDataSource,
-    // 进度表 DAO（ZIP 格式才会写入，JSON 格式不碰）：
     private val mediumStateDao: MediumStateDao,
     private val comicProgressDao: ComicProgressDao,
     private val bookDao: BookDao,
@@ -46,11 +45,8 @@ class SettingsBackupService(
 ) {
     private val codec = SettingsBackupCodec(
         subtitleEncodings = context.resources.getStringArray(R.array.charsets_list).map {
-            it.substringAfterLast(
-                delimiter = "(",
-                missingDelimiterValue = "",
-            )
-                .substringBeforeLast(delimiter = ")")
+            it.substringAfterLast("(", "")
+                .substringBeforeLast(")")
         }.toSet(),
     )
 
@@ -59,137 +55,125 @@ class SettingsBackupService(
         ignoreUnknownKeys = true
     }
 
-    // ---------- 新版 ZIP 导出/导入 ----------
+    // 扩展方法改名 putZipEntry，避开 ZipOutputStream 自带的 writeEntry(ZipEntry) 撞名
 
-    suspend fun exportZipBackup(uri: Uri, includeNetworkConnections: Boolean): Unit =
-        withContext(Dispatchers.IO) {
-            val prefs = preferencesRepository.applicationPreferences.value
-            val playerPrefs = preferencesRepository.playerPreferences.value
-            val connections = if (includeNetworkConnections) {
-                networkConnectionRepository.getConnections().first()
-            } else {
-                null
-            }
-            val keys = connections.orEmpty().filter {
-                it.authentication == NetworkAuthentication.SSH_KEY &&
-                    it.privateKeyFileName.isNotBlank()
-            }.map { it.privateKeyFileName }.distinct().associateWith { fileName ->
-                val file = sshKeyStore.resolve(fileName)
-                require(file.length() in 1..MAX_KEY_BYTES.toLong())
-                Base64.encodeToString(
-                    file.readBytes(),
-                    Base64.NO_WRAP,
-                )
-            }
-
-            // 1. settings.json：沿用旧 JSON 格式（Codec.encode 的产物直接塞进 ZIP）
-            val settingsJson = codec.encode(
-                applicationPreferences = prefs,
-                playerPreferences = playerPrefs,
-                networkConnections = connections,
-                sshKeys = keys,
-                customThemes = booksPreferences.customThemes.first(),
-                readerSettings = booksPreferences.settings.first().toBackup(),
-                bookShelf = bookShelfBackupDataSource.exportBookShelf(),
-            )
-
-            // 2. metadata.zip：把 settings.json + 各进度表 json 打包
-            val metaBytes = ByteArrayOutputStream().use { metaOut ->
-                ZipOutputStream(metaOut).use { metaZip ->
-                    writeEntry(metaZip, "settings.json", settingsJson)
-
-                    // Room 进度表（空的也写 []，导入时按 upsert 合并）
-                    val mediaRows = mediumStateDao.getAllSync().map { it.toBackupRow() }
-                    writeEntry(metaZip, "media_state.json", rowJson.encodeToString(mediaRows))
-
-                    val comicRows = comicProgressDao.getAll().map { it.toBackupRow() }
-                    writeEntry(metaZip, "comic_progress.json", rowJson.encodeToString(comicRows))
-
-                    // BookEntity 只拷进度字段 + path（重扫会重建 title/author/size）
-                    val bookRows = bookDao.getAll().map { it.toBackupRow() }
-                    writeEntry(metaZip, "book_progress.json", rowJson.encodeToString(bookRows))
-
-                    val pwdRows = bookPasswordDao.getAll().map { it.toBackupRow() }
-                    writeEntry(metaZip, "book_password.json", rowJson.encodeToString(pwdRows))
-                }
-                metaOut.toByteArray()
-            }
-
-            // 3. 外层 ZIP：manifest.json + metadata.zip
-            val createdAt = java.time.Instant.now().toString()
-            val manifest = BackupManifest(
-                format = "nextplayer_full_backup",
-                version = 1,
-                createdAt = createdAt,
-                dataTypes = listOf("metadata"),
-                fileCounts = mapOf("metadata" to 1),
-            )
-            val manifestJson = rowJson.encodeToString(manifest)
-
-            val outerBytes = ByteArrayOutputStream().use { outerOut ->
-                ZipOutputStream(outerOut).use { outerZip ->
-                    writeEntry(outerZip, BackupFilenames.MANIFEST, manifestJson)
-                    writeEntry(outerZip, BackupFilenames.METADATA, metaBytes)
-                }
-                outerOut.toByteArray()
-            }
-
-            require(outerBytes.size <= MAX_BACKUP_BYTES) {
-                "备份大小 ${outerBytes.size} 超过上限 ${MAX_BACKUP_BYTES}"
-            }
-            checkNotNull(
-                context.contentResolver.openOutputStream(uri, "wt"),
-            ).use { it.write(outerBytes) }
-        }
-
-    private fun ZipOutputStream.writeEntry(name: String, content: String) {
-        writeEntry(name, content.toByteArray(Charsets.UTF_8))
+    private fun ZipOutputStream.putZipEntry(name: String, content: String) {
+        putZipEntry(name, content.toByteArray(Charsets.UTF_8))
     }
 
-    private fun ZipOutputStream.writeEntry(name: String, content: ByteArray) {
+    private fun ZipOutputStream.putZipEntry(name: String, content: ByteArray) {
         putNextEntry(ZipEntry(name))
         write(content)
         closeEntry()
     }
 
-    suspend fun importZipBackup(content: ByteArray): Unit = withContext(Dispatchers.IO) {
-        // 外层 ZIP：先判断是不是 ZIP（0x50 0x4B magic）
+    // ---------- 新版 ZIP 导出 ----------
+
+    suspend fun exportZipBackup(uri: Uri, includeNetworkConnections: Boolean) = withContext(Dispatchers.IO) {
+        val prefs = preferencesRepository.applicationPreferences.value
+        val playerPrefs = preferencesRepository.playerPreferences.value
+        val connections = if (includeNetworkConnections) {
+            networkConnectionRepository.getConnections().first()
+        } else {
+            null
+        }
+        val keys = connections.orEmpty().filter {
+            it.authentication == NetworkAuthentication.SSH_KEY &&
+                it.privateKeyFileName.isNotBlank()
+        }.map { it.privateKeyFileName }.distinct().associateWith { fileName ->
+            val file = sshKeyStore.resolve(fileName)
+            require(file.length() in 1..MAX_KEY_BYTES.toLong())
+            Base64.encodeToString(file.readBytes(), Base64.NO_WRAP)
+        }
+
+        val settingsJson = codec.encode(
+            applicationPreferences = prefs,
+            playerPreferences = playerPrefs,
+            networkConnections = connections,
+            sshKeys = keys,
+            customThemes = booksPreferences.customThemes.first(),
+            readerSettings = booksPreferences.settings.first().toBackup(),
+            bookShelf = bookShelfBackupDataSource.exportBookShelf(),
+        )
+
+        val metaBytes = ByteArrayOutputStream().use { metaOut ->
+            ZipOutputStream(metaOut).use { metaZip ->
+                metaZip.putZipEntry("settings.json", settingsJson)
+                metaZip.putZipEntry(
+                    "media_state.json",
+                    rowJson.encodeToString(mediumStateDao.getAllSync().map { it.toBackupRow() }),
+                )
+                metaZip.putZipEntry(
+                    "comic_progress.json",
+                    rowJson.encodeToString(comicProgressDao.getAll().map { it.toBackupRow() }),
+                )
+                metaZip.putZipEntry(
+                    "book_progress.json",
+                    rowJson.encodeToString(bookDao.getAll().map { it.toBackupRow() }),
+                )
+                metaZip.putZipEntry(
+                    "book_password.json",
+                    rowJson.encodeToString(bookPasswordDao.getAll().map { it.toBackupRow() }),
+                )
+            }
+            metaOut.toByteArray()
+        }
+
+        val manifestJson = rowJson.encodeToString(
+            BackupManifest(
+                createdAt = java.time.Instant.now().toString(),
+                dataTypes = listOf("metadata"),
+                fileCounts = mapOf("metadata" to 1),
+            ),
+        )
+
+        val outerBytes = ByteArrayOutputStream().use { outerOut ->
+            ZipOutputStream(outerOut).use { outerZip ->
+                outerZip.putZipEntry(BackupFilenames.MANIFEST, manifestJson)
+                outerZip.putZipEntry(BackupFilenames.METADATA, metaBytes)
+            }
+            outerOut.toByteArray()
+        }
+
+        require(outerBytes.size <= MAX_BACKUP_BYTES)
+        checkNotNull(context.contentResolver.openOutputStream(uri, "wt")).use { it.write(outerBytes) }
+    }
+
+    // ---------- 新版 ZIP 导入 ----------
+
+    suspend fun importZipBackup(content: ByteArray) = withContext(Dispatchers.IO) {
         val outerEntries = tryCollectZipEntries(content)
         if (outerEntries == null) {
-            // 不是 ZIP：回退成旧版 JSON 导入（用户选了 legacy .json）
+            // 不是 ZIP：回退旧版 JSON 导入
             importLegacyJson(content.decodeToString())
             return@withContext
         }
 
-        val manifestText = outerEntries[BackupFilenames.MANIFEST]
-        if (manifestText == null) {
-            throw IllegalArgumentException("备份缺少 manifest.json，不是有效的 NextPlayer ZIP 备份")
-        }
-        val manifest = runCatching { rowJson.decodeFromString<BackupManifest>(manifestText) }
-            .getOrElse { throw IllegalArgumentException("manifest.json 解析失败: ${it.message}") }
+        val manifestBytes = outerEntries[BackupFilenames.MANIFEST]
+            ?: throw IllegalArgumentException("备份缺少 manifest.json")
+        val manifest = runCatching {
+            rowJson.decodeFromString<BackupManifest>(manifestBytes.decodeToString())
+        }.getOrElse { throw IllegalArgumentException("manifest.json 解析失败: ${it.message}") }
 
         val metaBytes = outerEntries[BackupFilenames.METADATA]
             ?: throw IllegalArgumentException("备份缺少 metadata.zip")
         val metaEntries = tryCollectZipEntries(metaBytes)
             ?: throw IllegalArgumentException("metadata.zip 解析失败")
 
-        // 旧版 settings.json（存在则走完整设置导入）
-        val settingsJson = metaEntries["settings.json"]
-        if (settingsJson != null) {
-            importLegacyJson(settingsJson.decodeToString())
-        }
+        // settings.json 存在则走旧版设置导入
+        metaEntries["settings.json"]?.let { importLegacyJson(it.decodeToString()) }
 
-        // 新版进度表：逐个 upsert 到 Room
-        importTableIfPresent(metaEntries, "media_state.json") { rows: List<MediumStateRow> ->
+        // 进度表逐个 upsert
+        importTableIfPresent<MediumStateRow>(metaEntries, "media_state.json") { rows ->
             mediumStateDao.upsertAll(rows.map { it.toEntity() })
         }
-        importTableIfPresent(metaEntries, "comic_progress.json") { rows: List<ComicProgressRow> ->
+        importTableIfPresent<ComicProgressRow>(metaEntries, "comic_progress.json") { rows ->
             rows.forEach { comicProgressDao.upsert(it.toEntity()) }
         }
-        importTableIfPresent(metaEntries, "book_progress.json") { rows: List<BookProgressRow> ->
+        importTableIfPresent<BookProgressRow>(metaEntries, "book_progress.json") { rows ->
             bookDao.upsertAll(rows.map { it.toEntity() })
         }
-        importTableIfPresent(metaEntries, "book_password.json") { rows: List<BookPasswordRow> ->
+        importTableIfPresent<BookPasswordRow>(metaEntries, "book_password.json") { rows ->
             bookPasswordDao.upsertAll(rows.map { it.toEntity() })
         }
     }
@@ -201,9 +185,7 @@ class SettingsBackupService(
     ) {
         val bytes = entries[filename] ?: return
         val rows = runCatching { rowJson.decodeFromString<List<T>>(bytes.decodeToString()) }.getOrNull()
-        if (!rows.isNullOrEmpty()) {
-            runCatching { block(rows) }
-        }
+        if (!rows.isNullOrEmpty()) runCatching { block(rows) }
     }
 
     private fun tryCollectZipEntries(content: ByteArray): Map<String, ByteArray>? = runCatching {
@@ -226,7 +208,7 @@ class SettingsBackupService(
         result
     }.getOrNull()
 
-    suspend fun readSettings(uri: Uri): String = withContext(Dispatchers.IO) {
+    suspend fun readSettings(uri: Uri): BackupPreview = withContext(Dispatchers.IO) {
         val content = checkNotNull(context.contentResolver.openInputStream(uri)).use { input ->
             val output = ByteArrayOutputStream()
             val buffer = ByteArray(DEFAULT_BUFFER_SIZE)
@@ -238,17 +220,19 @@ class SettingsBackupService(
             }
             output.toByteArray()
         }
-        // 这里按用户选择的 .json / .zip 后缀 + magic number 判断：
-        // 让调用方（UI）决定展示"ZIP 备份"还是"旧版 JSON"的预览。
-        // 旧版 SettingsBackupCodec.parse 走 JSON 文本；ZIP 这里只返回 "ZIP_BACKUP" 标记。
-        val magic = if (content.size >= 4) content[0].toInt() or (content[1].toInt() shl 8) else 0
-        if (magic == 0x4b50 /* "PK" ZIP magic */) {
+        val isZip = content.size >= 4 && content[0].toInt() == 0x50.toByte().toInt() &&
+            content[1].toInt() == 0x4B.toByte().toInt()
+        val text = if (isZip) {
             zipPreview(content)
         } else {
-            content.decodeToString().removePrefix("\uFEFF").also {
-                codec.parse(it) // 会先 validate JSON 结构
-            }
+            content.decodeToString().removePrefix("\uFEFF").also { codec.parse(it) }
         }
+        BackupPreview(text = text, rawBytes = content)
+    }
+
+    data class BackupPreview(val text: String, val rawBytes: ByteArray) {
+        override fun equals(other: Any?): Boolean = other is BackupPreview && text == other.text && rawBytes.contentEquals(other.rawBytes)
+        override fun hashCode(): Int = text.hashCode() * 31 + rawBytes.contentHashCode()
     }
 
     private fun zipPreview(content: ByteArray): String {
@@ -256,25 +240,17 @@ class SettingsBackupService(
         val manifest = entries[BackupFilenames.MANIFEST]?.let {
             runCatching { rowJson.decodeFromString<BackupManifest>(it.decodeToString()) }.getOrNull()
         }
-        val version = manifest?.version ?: "?"
-        val createdAt = manifest?.createdAt ?: "unknown"
         val metaEntries = entries[BackupFilenames.METADATA]?.let { tryCollectZipEntries(it) }
         val parts = mutableListOf<String>()
-        metaEntries?.forEach { (name, bytes) ->
-            parts += "• $name (${bytes.size} bytes)"
-        }
+        metaEntries?.forEach { (name, bytes) -> parts += "• $name (${bytes.size} bytes)" }
         return buildString {
-            append("NextPlayer ZIP 备份 v$version\n")
-            append("创建时间: $createdAt\n")
+            append("NextPlayer ZIP 备份 v").append(manifest?.version ?: "?").append('\n')
+            append("创建时间: ").append(manifest?.createdAt ?: "unknown").append('\n')
             append("包含数据:\n")
             parts.forEach { appendLine(it) }
         }
     }
 
-    /**
-     * 旧版 JSON 导入（向后兼容）：
-     * 只导入 settings.json 里的设置 + 书架 + 网络连接，不碰 Room 进度表。
-     */
     private suspend fun importLegacyJson(content: String) = withContext(Dispatchers.IO) {
         val existingConnections = networkConnectionRepository.getConnections().first()
         val imported = codec.decode(
@@ -290,18 +266,12 @@ class SettingsBackupService(
         preferencesRepository.updatePlayerPreferences { imported.playerPreferences }
         imported.customThemes.forEach { booksPreferences.saveCustomTheme(it) }
         imported.readerSettings?.let { backup ->
-            val customThemes = booksPreferences.customThemes.first()
-            val currentFontPath = booksPreferences.settings.value.customFontPath
-            booksPreferences.updateSettings { _ ->
-                backup.toReaderSettings(customThemes, currentFontPath)
-            }
+            booksPreferences.updateSettings { backup.toReaderSettings(booksPreferences.customThemes.first(), booksPreferences.settings.value.customFontPath) }
         }
         bookShelfBackupDataSource.importBookShelf(imported.bookShelf)
         check(
             withTimeoutOrNull(5_000) {
-                preferencesRepository.applicationPreferences.first {
-                    it == imported.applicationPreferences
-                }
+                preferencesRepository.applicationPreferences.first { it == imported.applicationPreferences }
                 preferencesRepository.playerPreferences.first { it == imported.playerPreferences }
                 imported.readerSettings?.let { backup ->
                     booksPreferences.settings.first {
@@ -314,44 +284,39 @@ class SettingsBackupService(
         )
     }
 
-    // ---------- 旧版导出（保留用于向后兼容，新包一律导 ZIP） ----------
+    // ---------- 旧版 JSON 导出（保留向后兼容） ----------
 
-    suspend fun exportLegacyJson(uri: Uri, includeNetworkConnections: Boolean): Unit =
-        withContext(Dispatchers.IO) {
-            val connections = if (includeNetworkConnections) {
-                networkConnectionRepository.getConnections().first()
-            } else {
-                null
-            }
-            val keys = connections.orEmpty().filter {
-                it.authentication == NetworkAuthentication.SSH_KEY &&
-                    it.privateKeyFileName.isNotBlank()
-            }.map { it.privateKeyFileName }.distinct().associateWith { fileName ->
-                val file = sshKeyStore.resolve(fileName)
-                require(file.length() in 1..MAX_KEY_BYTES.toLong())
-                Base64.encodeToString(file.readBytes(), Base64.NO_WRAP)
-            }
-            val bytes = codec.encode(
-                applicationPreferences = preferencesRepository.applicationPreferences.value,
-                playerPreferences = preferencesRepository.playerPreferences.value,
-                networkConnections = connections,
-                sshKeys = keys,
-                customThemes = booksPreferences.customThemes.first(),
-                readerSettings = booksPreferences.settings.first().toBackup(),
-                bookShelf = bookShelfBackupDataSource.exportBookShelf(),
-            ).toByteArray(Charsets.UTF_8)
-            require(bytes.size <= MAX_BACKUP_BYTES)
-            checkNotNull(context.contentResolver.openOutputStream(uri, "wt")).use { it.write(bytes) }
+    suspend fun exportLegacyJson(uri: Uri, includeNetworkConnections: Boolean) = withContext(Dispatchers.IO) {
+        val connections = if (includeNetworkConnections) networkConnectionRepository.getConnections().first() else null
+        val keys = connections.orEmpty().filter {
+            it.authentication == NetworkAuthentication.SSH_KEY && it.privateKeyFileName.isNotBlank()
+        }.map { it.privateKeyFileName }.distinct().associateWith { fileName ->
+            val file = sshKeyStore.resolve(fileName)
+            require(file.length() in 1..MAX_KEY_BYTES.toLong())
+            Base64.encodeToString(file.readBytes(), Base64.NO_WRAP)
         }
+        val bytes = codec.encode(
+            applicationPreferences = preferencesRepository.applicationPreferences.value,
+            playerPreferences = preferencesRepository.playerPreferences.value,
+            networkConnections = connections,
+            sshKeys = keys,
+            customThemes = booksPreferences.customThemes.first(),
+            readerSettings = booksPreferences.settings.first().toBackup(),
+            bookShelf = bookShelfBackupDataSource.exportBookShelf(),
+        ).toByteArray(Charsets.UTF_8)
+        require(bytes.size <= MAX_BACKUP_BYTES)
+        checkNotNull(context.contentResolver.openOutputStream(uri, "wt")).use { it.write(bytes) }
+    }
 
-    // ---------- 给 ViewModel 用的别名（内部统一走 ZIP） ----------
+    // ---------- ViewModel 用的别名 ----------
 
     suspend fun exportSettings(uri: Uri, includeNetworkConnections: Boolean) =
         exportZipBackup(uri, includeNetworkConnections)
 
+    // ViewModel 传 pendingImport.rawBytes，内部直接走 ZIP 或 legacy
     suspend fun importSettings(content: ByteArray) = importZipBackup(content)
 
-    // ---------- 连接导入（完全照搬旧实现） ----------
+    // ---------- 连接导入 ----------
 
     private suspend fun importConnection(
         connection: NetworkConnection,
@@ -365,9 +330,7 @@ class SettingsBackupService(
             val data = keys[connection.privateKeyFileName]?.takeIf {
                 it.length <= (MAX_KEY_BYTES + 2) / 3 * 4
             }?.let { encoded ->
-                try {
-                    Base64.decode(encoded, Base64.DEFAULT).takeIf { it.size in 1..MAX_KEY_BYTES }
-                } catch (_: IllegalArgumentException) { null }
+                try { Base64.decode(encoded, Base64.DEFAULT).takeIf { it.size in 1..MAX_KEY_BYTES } } catch (_: IllegalArgumentException) { null }
             }
             var file: File? = null
             try {
@@ -402,11 +365,11 @@ class SettingsBackupService(
             if (networkConnectionRepository.getConnections().first().none { it.privateKeyFileName == fileName }) {
                 sshKeyStore.delete(fileName)
             }
-        } catch (_: Exception) { /* startup reconciliation handles cleanup */ }
+        } catch (_: Exception) { }
     }
 
     private companion object {
-        const val MAX_BACKUP_BYTES = 64 * 1024 * 1024   // ZIP 稍大，提到 64MB
+        const val MAX_BACKUP_BYTES = 64 * 1024 * 1024
         const val MAX_KEY_BYTES = 1024 * 1024
     }
 }
