@@ -1,12 +1,12 @@
 <?xml version="1.0" encoding="utf-8"?>
 <resources>
     <string name="settings_export">导出设置</string>
-    <string name="settings_export_description">将设置保存到 JSON 文件</string>
+    <string name="settings_export_description">将设置和应用数据保存到 ZIP 文件</string>
     <string name="settings_import">导入设置</string>
-    <string name="settings_import_description">从 JSON 文件恢复设置</string>
-    <string name="settings_export_confirmation">将应用和播放器设置导出到 JSON 文件</string>
+    <string name="settings_import_description">从 ZIP 文件恢复设置和应用数据</string>
+    <string name="settings_export_confirmation">将设置、书架、阅读进度、观看记录和已保存密码导出到 ZIP 文件</string>
     <string name="settings_export_include_credentials">包括网络连接和凭据</string>
-    <string name="settings_export_credentials_warning">JSON 文件未经加密，可能包含密码和 SSH 私钥，请妥善保管</string>
+    <string name="settings_export_credentials_warning">ZIP 文件未经加密，可能包含密码和 SSH 私钥，请妥善保管</string>
     <string name="settings_import_confirmation">此文件中的设置会覆盖当前设置。缺失、废弃、未知或无效的项目会被忽略。若文件包括网络连接和凭据，则也会将后两者导入。</string>
     <string name="export_action">导出</string>
     <string name="import_action">导入</string>
@@ -14,7 +14,7 @@
     <string name="settings_export_failed">无法导出设置</string>
     <string name="settings_import_success">已导入设置</string>
     <string name="settings_import_failed">无法完成设置导入。请重试。</string>
-    <string name="settings_import_invalid">无法读取此文件，或其不包含支持的 JSON 设置</string>
+    <string name="settings_import_invalid">无法读取此文件，或其不包含支持的设置</string>
     <string name="settings_reading_progress_import_success">阅读进度同步完成</string>
     <string name="settings_reading_progress_import_failed">无法识别备份文件，阅读进度同步失败</string>
     <string name="settings_reading_progress_import_empty">备份里没有可同步的阅读进度</string>
