@@ -39,6 +39,9 @@ interface MediumStateDao {
     @Query("SELECT * FROM media_state")
     fun getAll(): Flow<List<MediumStateEntity>>
 
+    @Query("SELECT * FROM media_state")
+    suspend fun getAllSync(): List<MediumStateEntity>
+
     @Query("UPDATE media_state SET last_played_time = NULL")
     suspend fun clearPlaybackHistory()
 

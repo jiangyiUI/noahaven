@@ -22,6 +22,9 @@ interface BookPasswordDao {
     @Upsert
     suspend fun upsert(entity: BookPasswordEntity)
 
+    @Upsert
+    suspend fun upsertAll(entities: List<BookPasswordEntity>)
+
     @Query("DELETE FROM book_password WHERE path = :path")
     suspend fun delete(path: String)
 
