@@ -8,8 +8,6 @@ import androidx.compose.foundation.clickable
 import androidx.compose.foundation.combinedClickable
 import androidx.compose.foundation.gestures.awaitEachGesture
 import androidx.compose.foundation.gestures.awaitFirstDown
-import androidx.compose.foundation.gestures.awaitPointerEvent
-import androidx.compose.foundation.gestures.consume
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -20,7 +18,6 @@ import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.heightIn
-import androidx.compose.foundation.layout.matchParentSize
 import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
@@ -485,7 +482,7 @@ fun ShelfScreen(
                                     )
                                     ShelfScrollBar(
                                         listState = shelfGridState,
-                                        modifier = Modifier.matchParentSize(),
+                                        modifier = Modifier.fillMaxSize(),
                                     )
                                 }
                             }
@@ -543,7 +540,7 @@ fun ShelfScreen(
                                     )
                                     ShelfScrollBar(
                                         listState = shelfGridState,
-                                        modifier = Modifier.matchParentSize(),
+                                        modifier = Modifier.fillMaxSize(),
                                     )
                                 }
                             }
