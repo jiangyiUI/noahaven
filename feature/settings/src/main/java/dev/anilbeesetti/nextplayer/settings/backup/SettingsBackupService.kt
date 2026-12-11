@@ -5,6 +5,7 @@ import android.net.Uri
 import android.util.Base64
 import dev.anilbeesetti.nextplayer.core.database.dao.BookDao
 import dev.anilbeesetti.nextplayer.core.database.dao.BookPasswordDao
+import dev.anilbeesetti.nextplayer.core.database.dao.ComicPasswordDao
 import dev.anilbeesetti.nextplayer.core.database.dao.ComicProgressDao
 import dev.anilbeesetti.nextplayer.core.database.dao.MediumStateDao
 import dev.anilbeesetti.nextplayer.core.data.repository.NetworkConnectionRepository
@@ -42,6 +43,7 @@ class SettingsBackupService(
     private val comicProgressDao: ComicProgressDao,
     private val bookDao: BookDao,
     private val bookPasswordDao: BookPasswordDao,
+    private val comicPasswordDao: ComicPasswordDao,
 ) {
     private val codec = SettingsBackupCodec(
         subtitleEncodings = context.resources.getStringArray(R.array.charsets_list).map {
@@ -115,6 +117,10 @@ class SettingsBackupService(
                     "book_password.json",
                     rowJson.encodeToString(bookPasswordDao.getAll().map { it.toBackupRow() }),
                 )
+                metaZip.putZipEntry(
+                    "comic_password.json",
+                    rowJson.encodeToString(comicPasswordDao.getAll().map { it.toBackupRow() }),
+                )
             }
             metaOut.toByteArray()
         }
@@ -175,6 +181,9 @@ class SettingsBackupService(
         }
         importTableIfPresent<BookPasswordRow>(metaEntries, "book_password.json") { rows ->
             bookPasswordDao.upsertAll(rows.map { it.toEntity() })
+        }
+        importTableIfPresent<ComicPasswordRow>(metaEntries, "comic_password.json") { rows ->
+            comicPasswordDao.upsertAll(rows.map { it.toEntity() })
         }
     }
 

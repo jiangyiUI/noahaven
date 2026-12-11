@@ -22,6 +22,9 @@ interface ComicPasswordDao {
     @Upsert
     suspend fun upsert(entity: ComicPasswordEntity)
 
+    @Upsert
+    suspend fun upsertAll(entities: List<ComicPasswordEntity>)
+
     @Query("DELETE FROM comic_password WHERE path = :path")
     suspend fun delete(path: String)
 

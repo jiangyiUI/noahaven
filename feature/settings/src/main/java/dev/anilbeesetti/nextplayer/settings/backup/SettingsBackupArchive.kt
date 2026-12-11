@@ -2,6 +2,7 @@ package dev.anilbeesetti.nextplayer.settings.backup
 
 import dev.anilbeesetti.nextplayer.core.database.entities.BookEntity
 import dev.anilbeesetti.nextplayer.core.database.entities.BookPasswordEntity
+import dev.anilbeesetti.nextplayer.core.database.entities.ComicPasswordEntity
 import dev.anilbeesetti.nextplayer.core.database.entities.ComicProgressEntity
 import dev.anilbeesetti.nextplayer.core.database.entities.MediumStateEntity
 import kotlinx.serialization.Serializable
@@ -28,6 +29,7 @@ internal object BackupFilenames {
         "comic_progress.json",
         "book_progress.json",
         "book_password.json",
+        "comic_password.json",
     )
 }
 
@@ -161,6 +163,25 @@ internal fun BookPasswordEntity.toBackupRow(): BookPasswordRow = BookPasswordRow
 )
 
 internal fun BookPasswordRow.toEntity(): BookPasswordEntity = BookPasswordEntity(
+    path = path,
+    password = password,
+    fingerprint = fingerprint,
+)
+
+@Serializable
+internal data class ComicPasswordRow(
+    val path: String,
+    val password: String,
+    val fingerprint: String? = null,
+)
+
+internal fun ComicPasswordEntity.toBackupRow(): ComicPasswordRow = ComicPasswordRow(
+    path = path,
+    password = password,
+    fingerprint = fingerprint,
+)
+
+internal fun ComicPasswordRow.toEntity(): ComicPasswordEntity = ComicPasswordEntity(
     path = path,
     password = password,
     fingerprint = fingerprint,
