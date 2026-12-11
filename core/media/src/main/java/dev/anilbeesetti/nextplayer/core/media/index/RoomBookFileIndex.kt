@@ -156,20 +156,12 @@ class RoomBookFileIndex(
                 loadLocked()
                 val existing = index[fromPath] ?: return@withLock
                 val file = File(toPath)
-                // title 若是从旧文件名派生的（txt 或未取到元数据标题的 epub），随文件名更新；
-                // 否则是 epub 元数据标题，不随文件名变化，保留。
-                // 注意：刷新时 reconcile 优先保留现有 title，这里不改就永远是旧名。
-                val oldDerivedTitle = existing.displayName.substringBeforeLast('.')
-                val newTitle = if (existing.title.isBlank() || existing.title == oldDerivedTitle) {
-                    file.name.substringBeforeLast('.')
-                } else {
-                    existing.title
-                }
+                // title 统一用文件名派生，文件改路径时 title 也随新文件名更新。
                 val moved = existing.copy(
                     path = toPath,
                     parentPath = file.parentFile?.absolutePath.orEmpty(),
                     displayName = file.name,
-                    title = newTitle,
+                    title = file.name.substringBeforeLast('.'),
                 )
                 index.remove(fromPath)
                 index[toPath] = moved
@@ -275,12 +267,9 @@ class RoomBookFileIndex(
                         if (changed || author.isBlank()) author = metadata.author
                         if (changed || coverPath == null) coverPath = metadata.coverPath
                     }
-                    // txt 等标题就是文件名，必须始终跟随 displayName：
-                    // app 内改名后 size/mtime 不变（changed=false），不能因此保留旧 title。
-                    // EPUB 保留元数据标题，取不到时才回退文件名。
-                    if (scanned.format != BookFormat.EPUB || title.isBlank()) {
-                        title = scanned.displayName.substringBeforeLast('.')
-                    }
+                    // 所有格式统一用去掉后缀的文件名作为展示标题。
+                    // 这样书架和浏览 Tab 里显示的就是文件名，重命名后立刻生效。
+                    title = scanned.displayName.substringBeforeLast('.')
 
                     val book = BookFile(
                         path = scanned.path,

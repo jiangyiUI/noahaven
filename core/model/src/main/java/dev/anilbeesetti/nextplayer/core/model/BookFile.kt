@@ -22,7 +22,7 @@ data class BookFile(
     val whitelistRoot: String,
     /** 带后缀的文件名，用于分享/重命名。 */
     val displayName: String,
-    /** 书架展示的标题：EPUB 元数据标题，没有时用去掉后缀的文件名。 */
+    /** 书架展示的标题：统一用去掉后缀的文件名，与 displayName 保持同源。 */
     val title: String,
     /** EPUB 元数据作者，TXT 或没有元数据时为空串。 */
     val author: String,
