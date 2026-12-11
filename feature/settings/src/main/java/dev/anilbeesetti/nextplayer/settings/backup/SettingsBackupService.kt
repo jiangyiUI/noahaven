@@ -10,6 +10,7 @@ import dev.anilbeesetti.nextplayer.core.database.dao.ComicProgressDao
 import dev.anilbeesetti.nextplayer.core.database.dao.MediumStateDao
 import dev.anilbeesetti.nextplayer.core.data.repository.NetworkConnectionRepository
 import dev.anilbeesetti.nextplayer.core.data.repository.PreferencesRepository
+import dev.anilbeesetti.nextplayer.core.media.index.BookFileIndex
 import dev.anilbeesetti.nextplayer.core.media.network.keys.SshKeyStore
 import dev.anilbeesetti.nextplayer.core.media.network.keys.isValidSshPrivateKey
 import dev.anilbeesetti.nextplayer.core.model.NetworkAuthentication
@@ -42,6 +43,7 @@ class SettingsBackupService(
     private val mediumStateDao: MediumStateDao,
     private val comicProgressDao: ComicProgressDao,
     private val bookDao: BookDao,
+    private val bookFileIndex: BookFileIndex,
     private val bookPasswordDao: BookPasswordDao,
     private val comicPasswordDao: ComicPasswordDao,
 ) {
@@ -177,13 +179,18 @@ class SettingsBackupService(
             rows.forEach { comicProgressDao.upsert(it.toEntity()) }
         }
         importTableIfPresent<BookProgressRow>(metaEntries, "book_progress.json") { rows ->
-            bookDao.upsertAll(rows.map { it.toEntity() })
+            bookDao.upsertProgressPreservingMetadata(rows.map { it.toEntity() })
         }
         importTableIfPresent<BookPasswordRow>(metaEntries, "book_password.json") { rows ->
             bookPasswordDao.upsertAll(rows.map { it.toEntity() })
         }
         importTableIfPresent<ComicPasswordRow>(metaEntries, "comic_password.json") { rows ->
             comicPasswordDao.upsertAll(rows.map { it.toEntity() })
+        }
+
+        // Room 进度已变，但 BookFileIndex 的内存缓存不会观察 DAO；显式同步后再提示成功。
+        if (metaEntries.containsKey("book_progress.json")) {
+            bookFileIndex.reloadProgressFromDatabase()
         }
     }
 
@@ -193,29 +200,62 @@ class SettingsBackupService(
         noinline block: suspend (List<T>) -> Unit,
     ) {
         val bytes = entries[filename] ?: return
-        val rows = runCatching { rowJson.decodeFromString<List<T>>(bytes.decodeToString()) }.getOrNull()
-        if (!rows.isNullOrEmpty()) runCatching { block(rows) }
+        val rows = try {
+            rowJson.decodeFromString<List<T>>(bytes.decodeToString())
+        } catch (e: Exception) {
+            throw IllegalArgumentException("备份表 $filename 解析失败: ${e.message}", e)
+        }
+        // 空表无需写库；非空表的数据库异常必须抛出，不能静默跳过还提示导入成功。
+        if (rows.isNotEmpty()) block(rows)
     }
 
-    private fun tryCollectZipEntries(content: ByteArray): Map<String, ByteArray>? = runCatching {
+    private fun tryCollectZipEntries(content: ByteArray): Map<String, ByteArray>? {
+        return try {
+            collectZipEntries(content)
+        } catch (e: ZipQuotaExceededException) {
+            throw e
+        } catch (_: Exception) {
+            // 不是合法 ZIP（例如旧版 JSON 备份）由调用方回退；损坏 ZIP 会在后续校验中报无效。
+            null
+        }
+    }
+
+    private fun collectZipEntries(content: ByteArray): Map<String, ByteArray> {
         val result = mutableMapOf<String, ByteArray>()
+        var totalBytes = 0L
+        var entryCount = 0
         ZipInputStream(content.inputStream()).use { zip ->
             while (true) {
                 val entry = zip.nextEntry ?: break
-                if (entry.isDirectory) continue
-                val buffer = ByteArrayOutputStream()
-                val tmp = ByteArray(DEFAULT_BUFFER_SIZE)
-                while (true) {
-                    val n = zip.read(tmp)
-                    if (n <= 0) break
-                    buffer.write(tmp, 0, n)
+                if (entryCount >= MAX_ZIP_ENTRY_COUNT) {
+                    throw ZipQuotaExceededException("ZIP 条目数量超过 $MAX_ZIP_ENTRY_COUNT")
                 }
-                result[entry.name] = buffer.toByteArray()
+                entryCount++
+                if (!entry.isDirectory) {
+                    if (entry.size > MAX_UNCOMPRESSED_TOTAL_BYTES) {
+                        throw ZipQuotaExceededException("ZIP 条目 ${entry.name} 过大")
+                    }
+                    val buffer = ByteArrayOutputStream()
+                    val tmp = ByteArray(DEFAULT_BUFFER_SIZE)
+                    while (true) {
+                        val n = zip.read(tmp)
+                        if (n < 0) break
+                        if (n == 0) continue
+                        totalBytes += n.toLong()
+                        if (totalBytes > MAX_UNCOMPRESSED_TOTAL_BYTES) {
+                            throw ZipQuotaExceededException("ZIP 解压总大小超过 $MAX_UNCOMPRESSED_TOTAL_BYTES")
+                        }
+                        buffer.write(tmp, 0, n)
+                    }
+                    result[entry.name] = buffer.toByteArray()
+                }
                 zip.closeEntry()
             }
         }
-        result
-    }.getOrNull()
+        return result
+    }
+
+    private class ZipQuotaExceededException(message: String) : Exception(message)
 
     suspend fun readSettings(uri: Uri): BackupPreview = withContext(Dispatchers.IO) {
         val content = checkNotNull(context.contentResolver.openInputStream(uri)).use { input ->
@@ -382,5 +422,7 @@ class SettingsBackupService(
     private companion object {
         const val MAX_BACKUP_BYTES = 64 * 1024 * 1024
         const val MAX_KEY_BYTES = 1024 * 1024
+        const val MAX_ZIP_ENTRY_COUNT = 128
+        const val MAX_UNCOMPRESSED_TOTAL_BYTES = 128L * 1024 * 1024
     }
 }

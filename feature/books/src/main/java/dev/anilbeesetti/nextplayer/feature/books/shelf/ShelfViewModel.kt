@@ -396,7 +396,7 @@ class ShelfViewModel(
 
         val removedCount = scopedBooks.count { !it.book.exists }
         val statusCounts = mapOf(
-            ShelfStatus.ALL to scopedBooks.size,
+            ShelfStatus.ALL to scopedBooks.count { it.book.exists },
             ShelfStatus.UNREAD to scopedBooks.count { it.book.exists && statusOf(it.book) == ShelfStatus.UNREAD },
             ShelfStatus.READING to scopedBooks.count { it.book.exists && statusOf(it.book) == ShelfStatus.READING },
             ShelfStatus.FINISHED to scopedBooks.count { it.book.exists && statusOf(it.book) == ShelfStatus.FINISHED },

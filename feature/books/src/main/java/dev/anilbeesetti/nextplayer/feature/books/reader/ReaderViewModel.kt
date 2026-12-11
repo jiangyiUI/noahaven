@@ -15,6 +15,7 @@ import dev.anilbeesetti.nextplayer.feature.books.data.BooksPreferences
 import dev.anilbeesetti.nextplayer.feature.books.data.ChapterRuleDefaults
 import dev.anilbeesetti.nextplayer.feature.books.data.ChapterRuleRepository
 import dev.anilbeesetti.nextplayer.feature.books.model.BookContent
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.delay
@@ -155,6 +156,8 @@ class ReaderViewModel(
             }
             val content = try {
                 contentLoader.load(bookPath)
+            } catch (e: CancellationException) {
+                throw e
             } catch (e: Exception) {
                 if (isPasswordError(e)) {
                     stateInternal.update {
@@ -162,6 +165,7 @@ class ReaderViewModel(
                             loading = false,
                             error = ReaderError.PASSWORD_REQUIRED,
                             passwordRequired = true,
+                            book = book,
                         )
                     }
                 } else {
@@ -292,8 +296,8 @@ class ReaderViewModel(
      * - 密码错 → BookContentLoader 内部 deletePassword 清掉旧密码，这里捕获 BadPassword 让 UI 重试。
      */
     private fun submitPassword(input: String) {
-        val password = input.trim()
-        if (password.isEmpty()) {
+        // 密码是精确字符串，首尾空格也可能是有效字符，不能 trim。
+        if (input.isEmpty()) {
             stateInternal.update { it.copy(error = ReaderError.PASSWORD_WRONG) }
             return
         }
@@ -303,8 +307,10 @@ class ReaderViewModel(
                 contentLoader.load(
                     path = bookPath,
                     forceReload = true,
-                    passwordOverride = password,
+                    passwordOverride = input,
                 )
+            } catch (e: CancellationException) {
+                throw e
             } catch (e: Exception) {
                 if (isPasswordError(e)) {
                     stateInternal.update {
@@ -358,6 +364,7 @@ class ReaderViewModel(
                     loading = false,
                     error = null,
                     passwordRequired = false,
+                    book = book,
                     content = content,
                     initialChapter = chapterIndex,
                     initialOffset = charOffset,

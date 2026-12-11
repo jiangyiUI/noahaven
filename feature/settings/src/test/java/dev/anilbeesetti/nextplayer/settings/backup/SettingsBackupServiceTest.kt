@@ -8,6 +8,12 @@ import android.net.Uri
 import android.os.ParcelFileDescriptor
 import dev.anilbeesetti.nextplayer.core.data.repository.NetworkConnectionRepository
 import dev.anilbeesetti.nextplayer.core.data.repository.fake.FakePreferencesRepository
+import dev.anilbeesetti.nextplayer.core.database.dao.BookDao
+import dev.anilbeesetti.nextplayer.core.database.dao.BookPasswordDao
+import dev.anilbeesetti.nextplayer.core.database.dao.ComicPasswordDao
+import dev.anilbeesetti.nextplayer.core.database.dao.ComicProgressDao
+import dev.anilbeesetti.nextplayer.core.database.dao.MediumStateDao
+import dev.anilbeesetti.nextplayer.core.media.index.BookFileIndex
 import dev.anilbeesetti.nextplayer.core.media.network.keys.SshKeyStore
 import dev.anilbeesetti.nextplayer.core.media.network.keys.StagedSshKey
 import dev.anilbeesetti.nextplayer.core.model.NetworkConnection
@@ -16,6 +22,7 @@ import dev.anilbeesetti.nextplayer.feature.books.data.BookShelfBackupDataSource
 import dev.anilbeesetti.nextplayer.feature.books.data.BooksPreferences
 import java.io.File
 import java.io.FileNotFoundException
+import java.lang.reflect.Proxy
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.flowOf
 import kotlinx.coroutines.runBlocking
@@ -58,7 +65,44 @@ class SettingsBackupServiceTest {
         },
         booksPreferences = booksPreferences,
         bookShelfBackupDataSource = bookShelfDataSource,
+        mediumStateDao = noOpProxy(),
+        comicProgressDao = noOpProxy(),
+        bookDao = noOpProxy(),
+        bookFileIndex = noOpProxy(),
+        bookPasswordDao = noOpProxy(),
+        comicPasswordDao = noOpProxy(),
     )
+
+    /** 这些测试只验证设置 JSON/ZIP，不操作进度表；getAll 返回空表，其余写操作静默。 */
+    private inline fun <reified T : Any> noOpProxy(): T {
+        val type = T::class.java
+        return Proxy.newProxyInstance(type.classLoader, arrayOf(type)) { proxy, method, args ->
+            when (method.name) {
+                "getAll", "getAllSync" -> emptyList<Any>()
+                "toString" -> "NoOp(${type.simpleName})"
+                "hashCode" -> System.identityHashCode(proxy)
+                "equals" -> proxy === args?.firstOrNull()
+                else -> when (method.returnType) {
+                    java.lang.Boolean.TYPE -> false
+                    java.lang.Integer.TYPE -> 0
+                    java.lang.Long.TYPE -> 0L
+                    java.lang.Float.TYPE -> 0f
+                    java.lang.Double.TYPE -> 0.0
+                    java.lang.Void.TYPE -> null
+                    else -> if (
+                        method.name.startsWith("get") ||
+                        method.name.startsWith("observe") ||
+                        method.name.startsWith("find") ||
+                        method.name.startsWith("resolve")
+                    ) {
+                        null
+                    } else {
+                        Unit
+                    }
+                }
+            }
+        } as T
+    }
 
     @Test
     fun exportsReadableJsonToSelectedDocumentAndTruncatesOldContents() = runBlocking {

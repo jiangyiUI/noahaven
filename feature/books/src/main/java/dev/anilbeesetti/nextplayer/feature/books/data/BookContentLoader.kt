@@ -13,6 +13,7 @@ import dev.anilbeesetti.nextplayer.feature.books.format.TextCodec
 import dev.anilbeesetti.nextplayer.feature.books.model.BookContent
 import dev.anilbeesetti.nextplayer.feature.books.model.ReaderChapter
 import java.io.File
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 import org.koin.core.annotation.Single
@@ -67,17 +68,7 @@ class BookContentLoader(
             if (!file.exists() || !file.isFile) return@withContext null
             val content = when (BookFormat.fromPath(path)) {
                 BookFormat.EPUB -> loadEpub(file)
-                BookFormat.PDF -> {
-                    // 用户刚输了密码 → 直接用；否则查已存的（包含指纹匹配 + 复用候选）
-                    val password = passwordOverride
-                        ?: runCatching { bookFileIndex.resolvePassword(path) }.getOrNull()
-                    val result = loadPdf(file, password)
-                    // 解析成功：如果是用户刚输的密码，顺手存起来
-                    if (result != null && passwordOverride != null) {
-                        runCatching { bookFileIndex.savePassword(path, passwordOverride) }
-                    }
-                    result
-                }
+                BookFormat.PDF -> loadPdfWithPasswords(file, passwordOverride)
                 BookFormat.TXT -> loadTxt(file)
             } ?: return@withContext null
             synchronized(contentCache) { contentCache[path] = content }
@@ -308,20 +299,55 @@ class BookContentLoader(
         )
     }
 
+    /**
+     * 依次尝试用户输入或已保存的密码。只有全部候选都失败后才删除当前路径的旧密码，
+     * 不能在第一个候选失败时就清掉，否则后面的正确密码没有机会生效。
+     */
+    private suspend fun loadPdfWithPasswords(file: File, passwordOverride: String?): BookContent? {
+        if (passwordOverride != null) {
+            val result = loadPdf(file, passwordOverride)
+            if (result != null) {
+                runCatching { bookFileIndex.savePassword(file.absolutePath, passwordOverride) }
+            }
+            return result
+        }
+
+        val candidates = try {
+            bookFileIndex.resolvePasswordCandidates(file.absolutePath)
+        } catch (e: CancellationException) {
+            throw e
+        } catch (_: Exception) {
+            emptyList()
+        }
+        if (candidates.isEmpty()) return loadPdf(file, null)
+
+        var lastPasswordError: Exception? = null
+        for (candidate in candidates) {
+            try {
+                val result = loadPdf(file, candidate) ?: return null
+                runCatching { bookFileIndex.savePassword(file.absolutePath, candidate) }
+                return result
+            } catch (e: CancellationException) {
+                throw e
+            } catch (e: Exception) {
+                if (!isPasswordError(e)) return null
+                lastPasswordError = e
+            }
+        }
+        runCatching { bookFileIndex.deletePassword(file.absolutePath) }
+        throw lastPasswordError ?: return null
+    }
+
     private suspend fun loadPdf(file: File, password: String?): BookContent? {
         // pdfbox-android 加密异常类名在不同版本可能不同（tom_roush 重打包后类路径也变），
         // 用类名字符串匹配识别"需要密码"，不依赖具体类型。匹配则上抛让 UI 弹密码框；
         // 其他异常当作文件损坏返回 null。
         val source = try {
             pdfSource(file, password)
+        } catch (e: CancellationException) {
+            throw e
         } catch (e: Exception) {
-            if (isPasswordError(e)) {
-                // 已存密码失效 → 清掉让用户重新输入
-                if (!password.isNullOrEmpty()) {
-                    runCatching { bookFileIndex.deletePassword(file.absolutePath) }
-                }
-                throw e
-            }
+            if (isPasswordError(e)) throw e
             return null
         }
         if (source == null) return null

@@ -198,7 +198,8 @@ class FolderPreferencesViewModel(
                     preferencesRepository.updateApplicationPreferences {
                         it.copy(bookFolders = newRoots)
                     }
-                    // 重新协调全部白名单：已移除根目录的书会被清理。
+                    // 重新协调全部白名单：浏览列表只显示现存文件；
+                    // 书架记录、阅读进度和 finished 标记保留，可在「已移除」中查看。
                     bookFileIndex.requestRefresh(
                         whitelistRoots = newRoots,
                         folderPath = null,

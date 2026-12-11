@@ -2,6 +2,7 @@ package dev.anilbeesetti.nextplayer.core.database.dao
 
 import androidx.room.Dao
 import androidx.room.Query
+import androidx.room.Transaction
 import androidx.room.Upsert
 import dev.anilbeesetti.nextplayer.core.database.entities.BookEntity
 import kotlinx.coroutines.flow.Flow
@@ -55,4 +56,26 @@ interface BookDao {
 
     @Query("UPDATE book SET finished = :finished WHERE path = :path")
     suspend fun setFinished(path: String, finished: Boolean)
+
+    /**
+     * 备份恢复专用：已有行只更新进度列，保留封面、作者、大小、修改时间、whitelistRoot 等
+     * 需要重新扫描才能得到的静态字段；完全不存在的路径才插入最小实体。
+     */
+    @Transaction
+    suspend fun upsertProgressPreservingMetadata(entities: List<BookEntity>) {
+        entities.forEach { entity ->
+            if (get(entity.path) == null) {
+                upsertAll(listOf(entity))
+            } else {
+                updateProgress(
+                    path = entity.path,
+                    chapterIndex = entity.chapterIndex,
+                    charOffset = entity.charOffset,
+                    percent = entity.percent,
+                    openedAt = entity.lastOpenedAt,
+                    finished = entity.finished,
+                )
+            }
+        }
+    }
 }

@@ -87,6 +87,30 @@ class RoomBookFileIndex(
         index[path]
     }
 
+    override suspend fun reloadProgressFromDatabase() {
+        withContext(Dispatchers.IO) {
+            val rows = runCatching { dao.getAll() }.getOrNull().orEmpty().associateBy { it.path }
+            stateMutex.withLock {
+                var changed = false
+                index.entries.forEach { (path, current) ->
+                    val row = rows[path] ?: return@forEach
+                    val updated = current.copy(
+                        chapterIndex = row.chapterIndex,
+                        charOffset = row.charOffset,
+                        percent = row.percent,
+                        lastOpenedAt = row.lastOpenedAt,
+                        finished = row.finished,
+                    )
+                    if (updated != current) {
+                        index[path] = updated
+                        changed = true
+                    }
+                }
+                if (changed) publishLocked()
+            }
+        }
+    }
+
     override suspend fun saveProgress(
         path: String,
         chapterIndex: Int,
@@ -206,44 +230,37 @@ class RoomBookFileIndex(
         }
     }
 
-    override suspend fun resolvePassword(path: String): String? {
-        withContext(Dispatchers.IO) {
-            // 1. 直接按路径查（最常见，命中率最高）
-            runCatching { passwordDao.get(path) }.getOrNull()?.let { return@withContext it }
+    override suspend fun resolvePassword(path: String): String? =
+        resolvePasswordCandidates(path).firstOrNull()
 
-            // 2. App 外被移动/改名后，路径变了但内容没变，用指纹认出同一文件
-            val fp = fingerprint(path) ?: return@withContext null
+    override suspend fun resolvePasswordCandidates(path: String): List<String> {
+        return withContext(Dispatchers.IO) {
             val saved = runCatching { passwordDao.getAll() }.getOrNull().orEmpty()
-            val fpMatch = saved.firstOrNull { it.fingerprint != null && it.fingerprint == fp }
-            if (fpMatch != null) {
-                // 原路径还在就是复制：新旧两份密码都保留；原路径消失才按移动处理
-                if (!File(fpMatch.path).exists()) {
-                    runCatching {
-                        passwordDao.move(
-                            fromPath = fpMatch.path,
-                            toPath = path,
-                        )
-                    }
-                } else {
-                    runCatching {
-                        passwordDao.upsert(
-                            BookPasswordEntity(
-                                path = path,
-                                password = fpMatch.password,
-                                fingerprint = fp,
-                            ),
-                        )
+            val candidates = LinkedHashSet<String>()
+            saved.firstOrNull { it.path == path }?.password?.let(candidates::add)
+
+            // App 外被移动/改名后，路径变了但内容没变，用指纹认出同一文件。
+            fingerprint(path)?.let { fp ->
+                val fpMatch = saved.firstOrNull { it.fingerprint != null && it.fingerprint == fp }
+                if (fpMatch != null) {
+                    candidates += fpMatch.password
+                    // 原路径还在就是复制：新旧两份密码都保留；原路径消失才按移动处理。
+                    if (!File(fpMatch.path).exists()) {
+                        runCatching { passwordDao.move(fromPath = fpMatch.path, toPath = path) }
+                    } else {
+                        runCatching {
+                            passwordDao.upsert(
+                                BookPasswordEntity(path = path, password = fpMatch.password, fingerprint = fp),
+                            )
+                        }
                     }
                 }
-                return@withContext fpMatch.password
             }
 
-            // 3. 复用其他加密书的密码：很多 PDF 用同一个密码（比如来源相同的整批书）
-            // 这里不自己验证——把候选密码都返回，由上层（BookContentLoader + PdfParser）
-            // 用 PDDocument.load(file, password) 逐条试，第一条能打开的就收下。
-            return@withContext saved.firstOrNull()?.password
+            // 最后尝试其他加密书的密码；是否匹配由上层实际打开 PDF 验证。
+            saved.mapTo(candidates) { it.password }
+            candidates.toList()
         }
-        return null
     }
 
     override suspend fun savePassword(path: String, password: String) {
@@ -308,11 +325,12 @@ class RoomBookFileIndex(
         scanMutex.withLock {
             val roots = outermostRoots(whitelistRoots)
             if (roots.isEmpty()) {
+                // 没有白名单根时浏览列表为空，但不能删除 Room 里的 BookEntity：
+                // 书架上的“已移除”记录、阅读进度和 finished 标记都依赖这些行长期保留。
                 stateMutex.withLock {
                     index.clear()
                     publishLocked()
                 }
-                runCatching { dao.clear() }
                 return@withLock
             }
             val key = folderPath ?: ALL_ROOTS_KEY
@@ -327,6 +345,12 @@ class RoomBookFileIndex(
                 // 扫描期间阅读页可能更新进度，先取快照，避免并发读 HashMap
                 HashMap(index)
             } ?: return
+
+            // stale 条目会先从内存移除，但 Room 行仍保留；备份导入也可能直接写入 Room。
+            // 扫描遇到 current==null 时用这里的进度兜底，不能把章节/百分比重置为 0 后整行覆盖。
+            val persistedById = runCatching { dao.getAll() }.getOrNull()
+                .orEmpty()
+                .associateBy { it.path }
 
             val targets = if (folderPath == null) {
                 roots.map { it to it }
@@ -368,6 +392,7 @@ class RoomBookFileIndex(
                     // 这样书架和浏览 Tab 里显示的就是文件名，重命名后立刻生效。
                     title = scanned.displayName.substringBeforeLast('.')
 
+                    val persisted = persistedById[scanned.path]
                     val book = BookFile(
                         path = scanned.path,
                         parentPath = scanned.parentPath,
@@ -380,12 +405,13 @@ class RoomBookFileIndex(
                         coverCachePath = coverPath,
                         formattedFileSize = Utils.formatFileSize(scanned.size),
                         noMediaHidden = scanned.noMediaHidden,
-                        // 重扫时保留已读进度，否则书架进度条会被清掉
-                        chapterIndex = current?.chapterIndex ?: 0,
-                        charOffset = current?.charOffset ?: 0,
-                        percent = current?.percent ?: 0f,
-                        lastOpenedAt = current?.lastOpenedAt ?: 0L,
-                        finished = current?.finished == true,
+                        // 重扫时保留已读进度；current 为空可能是 stale 后恢复或备份刚写入，
+                        // 必须回退到本次扫描前读取的 Room 行，不能用 0 覆盖。
+                        chapterIndex = current?.chapterIndex ?: persisted?.chapterIndex ?: 0,
+                        charOffset = current?.charOffset ?: persisted?.charOffset ?: 0,
+                        percent = current?.percent ?: persisted?.percent ?: 0f,
+                        lastOpenedAt = current?.lastOpenedAt ?: persisted?.lastOpenedAt ?: 0L,
+                        finished = current?.finished ?: (persisted?.finished == true),
                     )
                     stateMutex.withLock { index[scanned.path] = book }
                     upsertBatch += book.toEntity()
@@ -414,8 +440,13 @@ class RoomBookFileIndex(
 
     private suspend fun loadLocked() {
         if (loaded) return
-        val rows = runCatching { dao.getAll() }.getOrElse { emptyList() }
-        rows.forEach { row ->
+        val existingRows = withContext(Dispatchers.IO) {
+            runCatching { dao.getAll() }.getOrElse { emptyList() }
+                // Room 会长期保留已删除文件的进度，但浏览/阅读器索引不能把它当成现存文件。
+                // 书架在 index 缺项时会用 fallbackBook(exists=false) 展示到“已移除”。
+                .filter { File(it.path).isFile }
+        }
+        existingRows.forEach { row ->
             index[row.path] = row.toModel()
         }
         loaded = true

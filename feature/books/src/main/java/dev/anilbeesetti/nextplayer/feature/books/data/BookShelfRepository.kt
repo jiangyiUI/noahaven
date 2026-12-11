@@ -250,18 +250,45 @@ class BookShelfRepository(
         // 目标分组已存在同路径时 UPDATE OR IGNORE 会跳过，清掉旧路径残留记录
         bookShelfDao.deleteItemsByPath(path = oldPath)
         preferencesRepository.updateApplicationPreferences { prefs ->
-            val viewedAt = prefs.bookLastViewedAt
-            val viewed = viewedAt[oldPath]?.let { timestamp ->
-                viewedAt - oldPath + (newPath to timestamp)
-            } ?: viewedAt
-            val operationAt = prefs.bookLastOperationAt
-            val operations = operationAt - oldPath +
-                (newPath to maxOf(now, operationAt[oldPath] ?: 0L))
+            val viewed = prefs.bookLastViewedAt.movingKey(oldPath, newPath) { old, new -> maxOf(old, new) }
+            val movedOperations = prefs.bookLastOperationAt.movingKey(oldPath, newPath) { old, new ->
+                maxOf(old, new)
+            }
+            val operations = movedOperations + (newPath to maxOf(now, movedOperations[newPath] ?: 0L))
+            val bookmarks = prefs.bookBookmarks.movingKey(oldPath, newPath) { old, new ->
+                (old + new).distinctBy { it.id }
+            }
+            val readChapters = prefs.bookReadChapters.movingKey(oldPath, newPath) { old, new -> old + new }
+            val searchHistory = prefs.bookSearchHistory.movingKey(oldPath, newPath) { old, new ->
+                (old + new).distinct()
+            }
+            val pendingPercent = prefs.bookPendingPercent.movingKey(oldPath, newPath) { _, new -> new }
             prefs.copy(
+                lastViewedBookPath = if (prefs.lastViewedBookPath == oldPath) newPath else prefs.lastViewedBookPath,
                 bookLastViewedAt = viewed,
                 bookLastOperationAt = operations,
+                bookBookmarks = bookmarks,
+                bookReadChapters = readChapters,
+                bookSearchHistory = searchHistory,
+                bookPendingPercent = pendingPercent,
             )
         }
+    }
+
+    /**
+     * 把 Map 的书籍路径 key 从 [oldPath] 搬到 [newPath]。
+     * 新 key 已有数据时用 [merge] 合并，避免极端情况下覆盖新路径的书签/进度。
+     */
+    private fun <T> Map<String, T>.movingKey(
+        oldPath: String,
+        newPath: String,
+        merge: (old: T, new: T) -> T,
+    ): Map<String, T> {
+        val oldValue = this[oldPath] ?: return this
+        val withoutOld = this - oldPath
+        val existingNew = withoutOld[newPath]
+        val merged = if (existingNew == null) oldValue else merge(oldValue, existingNew)
+        return withoutOld + (newPath to merged)
     }
 
     /** 移动条目到其他分组：已在目标分组里的记录保持不动，只搬其余的。 */

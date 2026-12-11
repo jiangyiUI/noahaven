@@ -351,6 +351,10 @@ class BookshelfViewModel(
                                         fromPath = fromPath,
                                         toPath = moved.destinationPath,
                                     )
+                                    chapterOverrideStore.move(
+                                        oldPath = fromPath,
+                                        newPath = moved.destinationPath,
+                                    )
                                     // 移动换了路径，书架记录跟着走
                                     bookShelfRepository.renamePath(
                                         oldPath = fromPath,

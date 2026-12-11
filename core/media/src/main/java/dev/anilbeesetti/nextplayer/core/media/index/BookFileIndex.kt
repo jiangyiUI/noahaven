@@ -18,6 +18,12 @@ interface BookFileIndex {
 
     suspend fun find(path: String): BookFile?
 
+    /**
+     * 备份恢复后，用 Room 中的进度更新当前内存索引。
+     * 只更新已存在条目的进度字段，不把不在当前书库中的路径加入浏览列表。
+     */
+    suspend fun reloadProgressFromDatabase()
+
     /** 保存阅读进度（章节 + 章节内偏移 + 百分比 + 看完标记）。 */
     suspend fun saveProgress(
         path: String,
@@ -45,6 +51,13 @@ interface BookFileIndex {
      * 3. 复用其他加密书的密码逐个试（很多 PDF 用的是同一个密码）。
      */
     suspend fun resolvePassword(path: String): String?
+
+    /**
+     * 返回可尝试的密码候选，按“路径直接保存 → 文件指纹匹配 → 其他书保存的密码”排序并去重。
+     * 上层应逐个验证，全部失败后再要求用户输入。
+     */
+    suspend fun resolvePasswordCandidates(path: String): List<String> =
+        listOfNotNull(resolvePassword(path))
 
     /** 保存密码（打开成功后调用）。 */
     suspend fun savePassword(path: String, password: String)
