@@ -34,8 +34,8 @@ data class ShelfBook(
     val entryIds: List<Long>,
 )
 
-/** 状态栏筛选：全部 / 未读 / 阅读中 / 读完。判定依据见 [ShelfViewModel.statusOf]。 */
-enum class ShelfStatus { ALL, UNREAD, READING, FINISHED }
+/** 状态栏筛选：全部 / 未读 / 阅读中 / 读完 / 已移除（文件被删但记录保留）。 */
+enum class ShelfStatus { ALL, UNREAD, READING, FINISHED, REMOVED }
 
 data class ShelfUiState(
     /** 全部分组（扁平，含 parentId），UI 按当前层级自行过滤。 */
@@ -384,21 +384,24 @@ class ShelfViewModel(
             .toSet()
         val scopedBooks = allBooks.filter { it.book.path in scopedPaths }
 
-        // 展示给 UI 的列表：默认隐藏文件不存在的条目（用户删了文件，进度/书签/章节覆盖还留着）。
-        // 状态栏计数仍包含全部条目，让用户知道总共有多少、有多少已移除。
-        val books = if (selectedStatus == ShelfStatus.ALL) {
-            displayedBooks.filter { it.book.exists }
-        } else {
-            scopedBooks.filter { it.book.exists && statusOf(it.book) == selectedStatus }
+        // 展示给 UI 的列表：
+        //   ALL       → 正常书（exists=true），默认隐藏已移除
+        //   REMOVED   → 只看已移除（exists=false）
+        //   其他状态  → exists=true 且匹配状态
+        val books = when (selectedStatus) {
+            ShelfStatus.ALL -> displayedBooks.filter { it.book.exists }
+            ShelfStatus.REMOVED -> scopedBooks.filter { !it.book.exists }
+            else -> scopedBooks.filter { it.book.exists && statusOf(it.book) == selectedStatus }
         }
 
+        val removedCount = scopedBooks.count { !it.book.exists }
         val statusCounts = mapOf(
             ShelfStatus.ALL to scopedBooks.size,
-            ShelfStatus.UNREAD to scopedBooks.count { statusOf(it.book) == ShelfStatus.UNREAD },
-            ShelfStatus.READING to scopedBooks.count { statusOf(it.book) == ShelfStatus.READING },
-            ShelfStatus.FINISHED to scopedBooks.count { statusOf(it.book) == ShelfStatus.FINISHED },
+            ShelfStatus.UNREAD to scopedBooks.count { it.book.exists && statusOf(it.book) == ShelfStatus.UNREAD },
+            ShelfStatus.READING to scopedBooks.count { it.book.exists && statusOf(it.book) == ShelfStatus.READING },
+            ShelfStatus.FINISHED to scopedBooks.count { it.book.exists && statusOf(it.book) == ShelfStatus.FINISHED },
+            ShelfStatus.REMOVED to removedCount,
         )
-        val removedCount = scopedBooks.count { !it.book.exists }
 
         return ShelfUiState(
             groups = groups,

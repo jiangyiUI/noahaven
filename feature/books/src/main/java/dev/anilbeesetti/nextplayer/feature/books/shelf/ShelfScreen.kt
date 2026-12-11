@@ -396,6 +396,7 @@ fun ShelfScreen(
             ShelfStatusBar(
                 statusCounts = state.statusCounts,
                 selected = state.selectedStatus,
+                removedCount = state.removedCount,
                 onSelect = { status ->
                     selectionManager.exitSelectionMode()
                     groupMenuTarget = null
@@ -717,12 +718,13 @@ private fun dev.anilbeesetti.nextplayer.core.model.BookFile.toSelectionItem() =
         path = path,
     )
 
-/** 状态栏标签文案资源。 */
+/** 状态栏标签文案资源。REMOVED 单独展示（只有 removedCount > 0 时才出现）。 */
 private fun statusLabelRes(status: ShelfStatus): Int = when (status) {
     ShelfStatus.ALL -> R.string.book_shelf_status_all
     ShelfStatus.UNREAD -> R.string.book_shelf_status_unread
     ShelfStatus.READING -> R.string.book_shelf_status_reading
     ShelfStatus.FINISHED -> R.string.book_shelf_status_finished
+    ShelfStatus.REMOVED -> R.string.book_shelf_status_removed
 }
 
 /** 态C（非全部）空状态文案资源。 */
@@ -730,6 +732,7 @@ private fun statusEmptyRes(status: ShelfStatus): Int = when (status) {
     ShelfStatus.UNREAD -> R.string.book_shelf_empty_unread
     ShelfStatus.READING -> R.string.book_shelf_empty_reading
     ShelfStatus.FINISHED -> R.string.book_shelf_empty_finished
+    ShelfStatus.REMOVED -> R.string.book_shelf_empty_removed
     else -> R.string.book_shelf_empty
 }
 
@@ -755,6 +758,7 @@ private fun BookShelfGroup.toFolder(
 private fun ShelfStatusBar(
     statusCounts: Map<ShelfStatus, Int>,
     selected: ShelfStatus,
+    removedCount: Int,
     onSelect: (ShelfStatus) -> Unit,
     onCreateGroup: () -> Unit,
 ) {
@@ -765,6 +769,8 @@ private fun ShelfStatusBar(
         verticalAlignment = Alignment.CenterVertically,
         horizontalArrangement = Arrangement.spacedBy(8.dp),
     ) {
+        val mainStatuses = listOf(ShelfStatus.ALL, ShelfStatus.UNREAD, ShelfStatus.READING, ShelfStatus.FINISHED)
+        val allStatuses = if (removedCount > 0) mainStatuses + ShelfStatus.REMOVED else mainStatuses
         LazyRow(
             modifier = Modifier.weight(1f),
             contentPadding = PaddingValues(start = 16.dp),
@@ -772,7 +778,7 @@ private fun ShelfStatusBar(
             verticalAlignment = Alignment.CenterVertically,
         ) {
             items(
-                items = listOf(ShelfStatus.ALL, ShelfStatus.UNREAD, ShelfStatus.READING, ShelfStatus.FINISHED),
+                items = allStatuses,
                 key = { it.name },
             ) { status ->
                 ShelfChip(
@@ -780,7 +786,10 @@ private fun ShelfStatusBar(
                     label = stringResource(
                         R.string.book_shelf_group_count,
                         stringResource(statusLabelRes(status)),
-                        statusCounts[status] ?: 0,
+                        when (status) {
+                            ShelfStatus.REMOVED -> removedCount
+                            else -> statusCounts[status] ?: 0
+                        },
                     ),
                     onClick = { onSelect(status) },
                 )

@@ -698,6 +698,7 @@
     <string name="book_shelf_status_unread">未读</string>
     <string name="book_shelf_status_reading">阅读中</string>
     <string name="book_shelf_status_finished">读完</string>
+    <string name="book_shelf_status_removed">已移除</string>
     <string name="book_shelf_no_group">不分组</string>
     <string name="book_shelf_root_directory">根目录</string>
     <string name="book_shelf_clear">清除</string>
@@ -708,6 +709,7 @@
     <string name="book_shelf_empty_unread">没有未读的书</string>
     <string name="book_shelf_empty_reading">没有正在阅读的书</string>
     <string name="book_shelf_empty_finished">没有已读完的书</string>
+    <string name="book_shelf_empty_removed">没有已移除的书</string>
     <string name="book_shelf_empty_group">该分组为空</string>
     <string name="book_shelf_move_group_to">移动分组到</string>
     <string name="book_shelf_copy_group_to">复制分组到</string>

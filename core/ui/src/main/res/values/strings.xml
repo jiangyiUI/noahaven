@@ -721,6 +721,7 @@
     <string name="book_shelf_status_unread">Unread</string>
     <string name="book_shelf_status_reading">Reading</string>
     <string name="book_shelf_status_finished">Finished</string>
+    <string name="book_shelf_status_removed">Removed</string>
     <string name="book_shelf_no_group">No group</string>
     <string name="book_shelf_root_directory">Root</string>
     <string name="book_shelf_clear">Clear</string>
@@ -731,6 +732,7 @@
     <string name="book_shelf_empty_unread">No unread books</string>
     <string name="book_shelf_empty_reading">No books in progress</string>
     <string name="book_shelf_empty_finished">No finished books</string>
+    <string name="book_shelf_empty_removed">No removed books</string>
     <string name="book_shelf_empty_group">This group is empty</string>
     <string name="book_shelf_move_group_to">Move group to</string>
     <string name="book_shelf_copy_group_to">Copy group to</string>
