@@ -16,7 +16,9 @@ import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.WindowInsets
 import androidx.compose.foundation.layout.fillMaxHeight
+import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.heightIn
@@ -40,12 +42,14 @@ import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.ModalBottomSheet
+import androidx.compose.material3.SheetState
 import androidx.compose.material3.Slider
 import androidx.compose.material3.SliderDefaults
 import androidx.compose.material3.Switch
 import androidx.compose.material3.SwitchDefaults
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
+import androidx.compose.material3.rememberModalBottomSheetState
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
@@ -96,17 +100,18 @@ fun ReaderTocSheet(
     var descending by remember { mutableStateOf(false) }
     ModalBottomSheet(
         onDismissRequest = onDismiss,
+        sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true),
         containerColor = theme.surface,
         contentColor = theme.panelText,
         scrimColor = Color.Black.copy(alpha = 0.45f),
         dragHandle = { BottomSheetDefaults.DragHandle(color = theme.panelSub) },
+        contentWindowInsets = { WindowInsets(0) },
     ) {
         Column(
             modifier = Modifier
                 .fillMaxWidth()
                 // 右侧留窄一点，给滚动条留出更靠边、更好按的位置。
-                .padding(start = 20.dp, end = 12.dp)
-                .padding(bottom = 24.dp),
+                .padding(start = 20.dp, end = 12.dp),
         ) {
             Row(
                 modifier = Modifier
@@ -329,16 +334,18 @@ private fun ReaderChapterList(
                 }
             }
         }
-        ReaderChapterScrollBar(
-            listState = listState,
-            theme = theme,
-            modifier = Modifier.matchParentSize(),
-        )
+        Box(modifier = Modifier.padding(bottom = 24.dp)) {
+            ReaderChapterScrollBar(
+                listState = listState,
+                theme = theme,
+                modifier = Modifier.fillMaxSize(),
+            )
+        }
         ReaderLocateButton(
             listState = listState,
             currentDisplayIndex = currentDisplayIndex,
             theme = theme,
-            modifier = Modifier.align(Alignment.BottomStart),
+            modifier = Modifier.align(Alignment.BottomStart).padding(bottom = 24.dp),
         )
     }
 }

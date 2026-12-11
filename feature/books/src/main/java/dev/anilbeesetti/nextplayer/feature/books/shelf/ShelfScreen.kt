@@ -22,6 +22,9 @@ import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.layout.WindowInsets
+import androidx.compose.foundation.layout.asPaddingValues
+import androidx.compose.foundation.layout.navigationBars
 import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.lazy.grid.LazyGridState
 import androidx.compose.foundation.lazy.items
@@ -124,7 +127,11 @@ fun ShelfScreen(
     LaunchedEffect(Unit) { viewModel.ensureUngrouped() }
     // 状态栏 / 进入分组各记一套滚动位置，切换不串
     val shelfGridState = rememberPersistentLazyGridState(key = "${state.selectedStatus}_${state.navigatedGroupId}")
+    // 固定住导航栏高度，不跟着分组内导航栏隐藏（showTopLevelBottomBar = false）一起变 0。
+    // 这样首页和分组内滚动条的底部留白才能统一。
     val navigationBottomPadding = LocalNavigationBottomPadding.current
+    val fixedNavigationBottomPadding = remember { mutableStateOf(navigationBottomPadding) }
+    if (navigationBottomPadding > 0.dp) fixedNavigationBottomPadding.value = navigationBottomPadding
     val selectionManager = rememberSelectionManager()
     val contentFocusRequester = remember { FocusRequester() }
     var showQuickSettingsDialog by rememberSaveable { mutableStateOf(false) }
@@ -420,7 +427,12 @@ fun ShelfScreen(
                     showNewGroupDialog = true
                 },
             )
-            val contentPadding = PaddingValues(bottom = navigationBottomPadding)
+            val contentPadding = PaddingValues(bottom = if (isHome) fixedNavigationBottomPadding.value else 0.dp)
+            // 跟目录滚动条对齐的底部留白（目录靠 ModalBottomSheet 自动加 navigationBars + 自己加 24dp）
+            val scrollBottomSafe = if (isHome) 0.dp else run {
+                val navBar = WindowInsets.navigationBars.asPaddingValues().calculateBottomPadding()
+                navBar + 24.dp
+            }
             // 可见分组文件夹：首页=顶级（排除未分组）；进入分组=该分组的子分组
             val visibleGroups = if (isHome) {
                 state.groups.filter { it.parentId == null && !it.isUngrouped }
@@ -480,11 +492,13 @@ fun ShelfScreen(
                                             }
                                         },
                                     )
-                                    ShelfScrollBar(
-                                        listState = shelfGridState,
-                                        bottomPadding = contentPadding,
-                                        modifier = Modifier.fillMaxSize(),
-                                    )
+                                    Box(modifier = Modifier.padding(bottom = scrollBottomSafe)) {
+                                        ShelfScrollBar(
+                                            listState = shelfGridState,
+                                            bottomPadding = contentPadding,
+                                            modifier = Modifier.fillMaxSize(),
+                                        )
+                                    }
                                 }
                             }
                         }
@@ -539,11 +553,13 @@ fun ShelfScreen(
                                             }
                                         },
                                     )
-                                    ShelfScrollBar(
-                                        listState = shelfGridState,
-                                        bottomPadding = contentPadding,
-                                        modifier = Modifier.fillMaxSize(),
-                                    )
+                                    Box(modifier = Modifier.padding(bottom = scrollBottomSafe)) {
+                                        ShelfScrollBar(
+                                            listState = shelfGridState,
+                                            bottomPadding = contentPadding,
+                                            modifier = Modifier.fillMaxSize(),
+                                        )
+                                    }
                                 }
                             }
                         }
@@ -1129,7 +1145,6 @@ private fun ShelfScrollBar(
                 .align(Alignment.CenterEnd)
                 .width(24.dp)
                 .fillMaxHeight()
-                // 导航栏高度 + 屏幕圆角安全边距，避免 thumb 画到圆角弧线上看不见/拖不到
                 .padding(bottom = bottomPadding.calculateBottomPadding() + 8.dp)
                 .onSizeChanged { trackHeightPx = it.height.toFloat() }
                 .pointerInput(total, trackHeightPx) {
