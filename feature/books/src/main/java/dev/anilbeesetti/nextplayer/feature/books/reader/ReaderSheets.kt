@@ -416,6 +416,8 @@ private fun ReaderChapterScrollBar(
                 // 视觉只有几 dp，但触摸区域放宽到 24dp，方便按住拖动。
                 .width(24.dp)
                 .fillMaxHeight()
+                // 底部圆角安全边距，避免 thumb 画到 sheet 圆角弧线之下
+                .padding(bottom = 8.dp)
                 .onSizeChanged { trackHeightPx = it.height.toFloat() }
                 .pointerInput(total, trackHeightPx) {
                     // 按下就立刻接管手势并持续消费事件，避免拖到底部后残余的向下滑动
