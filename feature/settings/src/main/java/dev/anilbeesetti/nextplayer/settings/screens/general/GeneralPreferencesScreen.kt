@@ -66,7 +66,7 @@ private fun GeneralPreferencesScreenContent(
 ) {
     var includeNetworkConnections by rememberSaveable { mutableStateOf(false) }
     val exportDocument = rememberLauncherForActivityResult(
-        ActivityResultContracts.CreateDocument("application/json"),
+        ActivityResultContracts.CreateDocument("application/zip"),
     ) { uri ->
         uri?.let {
             onAction(
@@ -156,6 +156,7 @@ private fun GeneralPreferencesScreenContent(
                     onClick = {
                         importDocument.launch(
                             arrayOf(
+                                "application/zip",
                                 "application/json",
                                 "text/plain",
                                 "application/octet-stream",
@@ -240,7 +241,7 @@ private fun GeneralPreferencesScreenContent(
                             "yyyyMMdd-HHmmss-SSS",
                             Locale.ROOT,
                         ).format(Date())
-                        exportDocument.launch("noahaven-settings-$timestamp.json")
+                        exportDocument.launch("noahaven-backup-$timestamp.zip")
                     },
                 )
 
