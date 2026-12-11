@@ -482,6 +482,7 @@ fun ShelfScreen(
                                     )
                                     ShelfScrollBar(
                                         listState = shelfGridState,
+                                        bottomPadding = contentPadding,
                                         modifier = Modifier.fillMaxSize(),
                                     )
                                 }
@@ -540,6 +541,7 @@ fun ShelfScreen(
                                     )
                                     ShelfScrollBar(
                                         listState = shelfGridState,
+                                        bottomPadding = contentPadding,
                                         modifier = Modifier.fillMaxSize(),
                                     )
                                 }
@@ -1087,10 +1089,13 @@ internal fun groupsInDisplayOrder(
  * 书架网格右侧的拖动条：内容不足一屏时不显示；
  * 在轨道上按下/拖动会按比例跳到对应位置。
  * 样式参考阅读器目录页滚动条，颜色按书架首页 Material3 主题。
+ * [bottomPadding] 是导航栏/底栏高度，轨道底部停在它上面，
+ * 避免延伸到悬浮按钮或多选底栏区域（手不好拖）。
  */
 @Composable
 private fun ShelfScrollBar(
     listState: LazyGridState,
+    bottomPadding: PaddingValues = PaddingValues(0.dp),
     modifier: Modifier = Modifier,
 ) {
     val info = listState.layoutInfo
@@ -1124,6 +1129,7 @@ private fun ShelfScrollBar(
                 .align(Alignment.CenterEnd)
                 .width(24.dp)
                 .fillMaxHeight()
+                .padding(bottom = bottomPadding.calculateBottomPadding())
                 .onSizeChanged { trackHeightPx = it.height.toFloat() }
                 .pointerInput(total, trackHeightPx) {
                     awaitEachGesture {
