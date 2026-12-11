@@ -1129,7 +1129,8 @@ private fun ShelfScrollBar(
                 .align(Alignment.CenterEnd)
                 .width(24.dp)
                 .fillMaxHeight()
-                .padding(bottom = bottomPadding.calculateBottomPadding())
+                // 导航栏高度 + 屏幕圆角安全边距，避免 thumb 画到圆角弧线上看不见/拖不到
+                .padding(bottom = bottomPadding.calculateBottomPadding() + 8.dp)
                 .onSizeChanged { trackHeightPx = it.height.toFloat() }
                 .pointerInput(total, trackHeightPx) {
                     awaitEachGesture {
