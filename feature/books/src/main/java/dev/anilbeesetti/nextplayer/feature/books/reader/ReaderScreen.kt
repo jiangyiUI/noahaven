@@ -1,10 +1,8 @@
 package dev.anilbeesetti.nextplayer.feature.books.reader
 
 import android.app.Activity
-import android.app.SearchManager
 import android.content.Context
 import android.content.ContextWrapper
-import android.content.Intent
 import android.graphics.BitmapFactory
 import android.graphics.Paint
 import android.graphics.Typeface
@@ -26,7 +24,6 @@ import androidx.compose.animation.slideOutHorizontally
 import androidx.compose.animation.slideOutVertically
 import androidx.compose.animation.togetherWith
 import androidx.compose.foundation.Canvas
-import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import coil3.compose.AsyncImage
@@ -68,16 +65,6 @@ import androidx.compose.foundation.layout.windowInsetsPadding
 import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.text.KeyboardOptions
-import androidx.compose.foundation.text.contextmenu.builder.item
-import androidx.compose.foundation.text.contextmenu.data.TextContextMenuKeys
-import androidx.compose.foundation.text.contextmenu.modifier.appendTextContextMenuComponents
-import androidx.compose.foundation.text.contextmenu.modifier.filterTextContextMenuComponents
-import androidx.compose.foundation.text.selection.DisableSelection
-import androidx.compose.foundation.text.selection.LocalTextSelectionColors
-import androidx.compose.foundation.text.selection.SelectionContainer
-import androidx.compose.foundation.text.selection.SelectionState
-import androidx.compose.foundation.text.selection.TextSelectionColors
-import androidx.compose.foundation.text.selection.rememberSelectionState
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.Icon
@@ -90,9 +77,7 @@ import androidx.compose.material3.SliderDefaults
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
-import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.DisposableEffect
-import androidx.compose.runtime.compositionLocalOf
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.derivedStateOf
 import androidx.compose.runtime.getValue
@@ -104,7 +89,6 @@ import androidx.compose.runtime.snapshotFlow
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.rememberUpdatedState
-import androidx.compose.runtime.saveable.SaverScope
 import androidx.compose.runtime.setValue
 import androidx.compose.runtime.SideEffect
 import androidx.compose.ui.Alignment
@@ -139,12 +123,7 @@ import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.AnnotatedString
 import androidx.compose.ui.text.ParagraphStyle
 import androidx.compose.ui.text.PlatformTextStyle
-import androidx.compose.ui.text.SpanStyle
-import androidx.compose.ui.text.TextRange
 import androidx.compose.ui.text.TextStyle
-
-import androidx.compose.ui.text.buildAnnotatedString
-
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.ImeAction
@@ -300,7 +279,6 @@ private fun ReaderContent(
     val chapterCounts by viewModel.chapterCounts.collectAsStateWithLifecycle()
     val density = LocalDensity.current
     val textMeasurer = rememberTextMeasurer(cacheSize = 64)
-    val selectionTapCoordinator = remember { ReaderSelectionTapCoordinator() }
 
     // 自定义字体按路径加载一次；文件损坏或已被删除时回落到系统默认字体。
     val customTypeface = remember(settings.customFontPath) {
@@ -641,7 +619,7 @@ private fun ReaderContent(
         }
     }
 
-    CompositionLocalProvider(LocalReaderSelectionTapCoordinator provides selectionTapCoordinator) {
+
     Box(
         modifier = Modifier
             .fillMaxSize()
@@ -764,8 +742,7 @@ private fun ReaderContent(
                     ) {
                         return@pointerInput
                     }
-                    detectReaderTapGestures(selectionTapCoordinator) { offset ->
-                        // 点击正文：有选区时由公共手势统一取消选择。
+                    detectReaderTapGestures { offset ->
                         // 上下栏展开时，点正文任意位置先收起菜单，不触发左右翻页。
                         if (barsVisible) {
                             barsVisible = false
@@ -1091,7 +1068,6 @@ private fun ReaderContent(
                 onDismiss = { showSettings = false },
             )
         }
-        }
 
         // 覆盖翻页阴影：在根级全屏层绘制（坐标原点即屏幕 (0,0)、高度取全屏），
         // 突破 safeDrawing 容器高度无法溢出到导航栏的限制，阴影从屏幕顶连续铺到屏幕底。
@@ -1363,8 +1339,6 @@ internal data class ReaderSnapshot(
 private fun PageBlockContent(
     block: PageBlock,
     isLast: Boolean,
-    selectionKey: String,
-    selectionOrder: Int,
     bodyStyle: TextStyle,
     headingStyle: TextStyle,
     paragraphSpacing: Dp,
@@ -1375,13 +1349,11 @@ private fun PageBlockContent(
 ) {
     when (block) {
         is PageBlock.Heading -> {
-            DisableSelection {
-                Text(
-                    text = block.text,
-                    style = headingStyle,
-                    modifier = Modifier.padding(bottom = if (isLast) 0.dp else headingSpacing),
-                )
-            }
+            Text(
+                text = block.text,
+                style = headingStyle,
+                modifier = Modifier.padding(bottom = if (isLast) 0.dp else headingSpacing),
+            )
         }
 
         is PageBlock.Text -> {
@@ -1409,11 +1381,9 @@ private fun PageBlockContent(
                     else -> AnnotatedString(text = block.text)
                 }
             }
-            ReaderSelectableText(
+            Text(
                 text = annotated,
                 style = bodyStyle,
-                selectionKey = selectionKey,
-                selectionOrder = selectionOrder,
             )
             if (!isLast) {
                 Spacer(modifier = Modifier.height(paragraphSpacing))
@@ -1429,318 +1399,20 @@ private fun PageBlockContent(
     }
 }
 
-private const val ReaderSelectionAnnotationTag = "reader_selection_block"
-
-/** 让阅读页外层的点击检测能够读取并清理当前页 / 预览页的选区。 */
-internal class ReaderSelectionTapCoordinator {
-    private val selectionStates = LinkedHashSet<SelectionState>()
-
-    fun hasSelection(): Boolean = selectionStates.any { it.selectedTexts.isNotEmpty() }
-
-    fun clearSelection() {
-        selectionStates.toList().forEach { it.clear() }
-    }
-
-    fun register(state: SelectionState) {
-        selectionStates += state
-    }
-
-    fun unregister(state: SelectionState) {
-        selectionStates -= state
-    }
-}
-
-private class ReaderSelectionController(
-    val state: SelectionState,
-    val accentColor: Color,
-    val justifyText: Boolean,
-) {
-    val blocks = HashMap<String, ReaderSelectionBlock>()
-    var autoSelected = false
-
-    fun selectBlock(key: String): Boolean {
-        val target = blocks[key] ?: return false
-        val start = blocks.values
-            .filter { it.order < target.order }
-            .sumOf { it.length }
-        state.select(TextRange(start, start + target.length))
-        return true
-    }
-
-    fun blockLength(key: String): Int = blocks[key]?.length ?: 0
-}
-
-private data class ReaderSelectionBlock(val order: Int, val length: Int)
-
-private data class ReaderSelectionUiState(
-    val controller: ReaderSelectionController,
-    val selectedTexts: List<AnnotatedString>,
-    val ranges: Map<String, TextRange>,
-)
-
-private val LocalReaderSelection = compositionLocalOf<ReaderSelectionUiState?> { null }
-
-internal val LocalReaderSelectionTapCoordinator =
-    compositionLocalOf<ReaderSelectionTapCoordinator?> { null }
-
-@Composable
-private fun rememberReaderSelectionController(
-    accentColor: Color,
-    justifyText: Boolean,
-): ReaderSelectionController {
-    val state = rememberSelectionState()
-    return remember(state, accentColor, justifyText) {
-        ReaderSelectionController(state, accentColor, justifyText)
-    }
-}
-
-/** 页面或连续列表共用一个选区容器，手柄可以跨正文块拖动。 */
-@OptIn(ExperimentalFoundationApi::class)
-@Composable
-private fun ReaderSelectionContainer(
-    controller: ReaderSelectionController,
-    content: @Composable () -> Unit,
-) {
-    val context = LocalContext.current
-    val searchLabel = stringResource(R.string.reader_search_web)
-    val selectedTexts = controller.state.selectedTexts
-    val ranges = remember(selectedTexts, controller.blocks.toMap()) {
-        readSelectedRanges(controller.state, selectedTexts, controller)
-    }
-    val uiState = remember(controller, selectedTexts, ranges) {
-        ReaderSelectionUiState(controller, selectedTexts, ranges)
-    }
-    val selectionColors = remember(controller.accentColor, controller.justifyText) {
-        TextSelectionColors(
-            handleColor = controller.accentColor,
-            backgroundColor = if (controller.justifyText) {
-                Color.Transparent
-            } else {
-                controller.accentColor.copy(alpha = 0.20f)
-            },
-        )
-    }
-
-    CompositionLocalProvider(
-        LocalReaderSelection provides uiState,
-        LocalTextSelectionColors provides selectionColors,
-    ) {
-        SelectionContainer(
-            state = controller.state,
-            modifier = Modifier
-                .filterTextContextMenuComponents { component ->
-                    component.key == TextContextMenuKeys.CopyKey ||
-                        component.key == ReaderWebSearchKey
-                }
-                .appendTextContextMenuComponents {
-                    item(
-                        key = ReaderWebSearchKey,
-                        label = searchLabel,
-                        leadingIcon = android.R.drawable.ic_menu_search,
-                    ) {
-                        val query = controller.state.selectedTexts
-                            .joinToString(separator = "") { it.text }
-                            .trim()
-                        if (query.isNotEmpty()) {
-                            val intent = Intent(Intent.ACTION_WEB_SEARCH).apply {
-                                putExtra(SearchManager.QUERY, query)
-                            }
-                            runCatching { context.startActivity(intent) }
-                        }
-                        close()
-                        controller.state.clear()
-                    }
-                },
-        ) {
-            content()
-        }
-    }
-
-    val tapCoordinator = LocalReaderSelectionTapCoordinator.current
-    DisposableEffect(controller.state, tapCoordinator) {
-        tapCoordinator?.register(controller.state)
-        onDispose {
-            tapCoordinator?.unregister(controller.state)
-            controller.state.clear()
-        }
-    }
-}
-
-/**
- * 选择层始终使用原文；开启两端对齐时，背景只加到不可选择的显示层，由文字排版器绘制。
- * 这样既不会因改写选中的 AnnotatedString 清空选区，也不会把额外行高当成背景矩形。
- */
-@Composable
-private fun ReaderSelectableText(
-    text: AnnotatedString,
-    style: TextStyle,
-    selectionKey: String,
-    selectionOrder: Int,
-) {
-    val selection = LocalReaderSelection.current ?: return
-    val controller = selection.controller
-    val selectableText = remember(text, selectionKey) {
-        buildAnnotatedString {
-            append(text)
-            addStringAnnotation(
-                tag = ReaderSelectionAnnotationTag,
-                annotation = selectionKey,
-                start = 0,
-                end = text.length,
-            )
-        }
-    }
-    val range = selection.ranges[selectionKey]
-    val showCustomBackground = controller.justifyText && range != null
-    val displayText = remember(selectableText, range, showCustomBackground) {
-        if (!showCustomBackground || range == null) {
-            selectableText
-        } else {
-            buildAnnotatedString {
-                append(selectableText)
-                addStyle(
-                    style = SpanStyle(
-                        background = controller.accentColor.copy(alpha = 0.20f),
-                    ),
-                    start = range.start,
-                    end = range.end,
-                )
-            }
-        }
-    }
-
-    DisposableEffect(selectionKey, selectionOrder, selectableText.length) {
-        controller.blocks[selectionKey] = ReaderSelectionBlock(
-            order = selectionOrder,
-            length = selectableText.length,
-        )
-        onDispose { controller.blocks.remove(selectionKey) }
-    }
-
-    LaunchedEffect(selection.selectedTexts) {
-        if (selection.selectedTexts.isEmpty()) {
-            controller.autoSelected = false
-        } else if (
-            selection.selectedTexts.size == 1 &&
-            !controller.autoSelected &&
-            range != null
-        ) {
-            controller.autoSelected = true
-            controller.selectBlock(selectionKey)
-        }
-    }
-
-    Box {
-        if (showCustomBackground) {
-            DisableSelection {
-                Text(
-                    text = displayText,
-                    style = style.copy(color = Color.Transparent),
-                    modifier = Modifier.matchParentSize(),
-                )
-            }
-        }
-        Text(text = selectableText, style = style)
-    }
-}
-
-/**
- * SelectionState.Saver 中保存了首尾锚点。同段选择直接使用精确偏移；跨段时，
- * 首段从起始锚点延伸到段尾，末段从段首延伸到结束锚点，中间段全部选中。
- */
-private fun readSelectedRanges(
-    state: SelectionState,
-    selectedTexts: List<AnnotatedString>,
-    controller: ReaderSelectionController,
-): Map<String, TextRange> {
-    if (selectedTexts.isEmpty()) return emptyMap()
-    val saved = runCatching {
-        with(SaverScope { true }) {
-            with(SelectionState.Saver) { save(state) }
-        } as? List<*>
-    }.getOrNull()
-    val startOffset = saved?.getOrNull(1) as? Int ?: return emptyMap()
-    val startSelectableId = saved.getOrNull(2) as? Long
-    val endOffset = saved.getOrNull(4) as? Int ?: return emptyMap()
-    val endSelectableId = saved.getOrNull(5) as? Long
-    val handlesCrossed = saved.getOrNull(7) as? Boolean ?: false
-    val sameSelectable = startSelectableId != null && startSelectableId == endSelectableId
-
-    val entries = selectedTexts.mapIndexed { index, selected ->
-        val key = selected.getStringAnnotations(
-            tag = ReaderSelectionAnnotationTag,
-            start = 0,
-            end = selected.length,
-        ).firstOrNull()?.item
-        Triple(index, key, selected.length)
-    }
-    val keyedEntries = entries.mapNotNull { (index, key, length) ->
-        if (key == null) null else Triple(index, key, length)
-    }
-    val firstKeyedIndex = keyedEntries.firstOrNull()?.first ?: return emptyMap()
-    val lastKeyedIndex = keyedEntries.last().first
-    val hasLeadingEmptySelection = firstKeyedIndex > 0
-    val hasTrailingEmptySelection = lastKeyedIndex < selectedTexts.lastIndex
-
-    return keyedEntries.mapNotNull { (index, key, selectedLength) ->
-        val length = controller.blockLength(key).takeIf { it > 0 } ?: selectedLength
-        val isFirst = index == firstKeyedIndex
-        val isLast = index == lastKeyedIndex
-        val firstOffset = if (handlesCrossed) endOffset else startOffset
-        val lastOffset = if (handlesCrossed) startOffset else endOffset
-        val range = when {
-            sameSelectable && isFirst && isLast -> TextRange(
-                start = minOf(startOffset, endOffset).coerceIn(0, length),
-                end = maxOf(startOffset, endOffset).coerceIn(0, length),
-            )
-
-            isFirst && !hasLeadingEmptySelection -> TextRange(
-                start = firstOffset.coerceIn(0, length),
-                end = length,
-            )
-
-            isLast && !hasTrailingEmptySelection -> TextRange(
-                start = 0,
-                end = lastOffset.coerceIn(0, length),
-            )
-
-            else -> TextRange(0, length)
-        }
-        if (range.start == range.end) null else key to range
-    }.toMap()
-}
-
-private val ReaderWebSearchKey = Any()
-
-/**
- * 单击检测不提前消费 DOWN，保证正文 SelectionContainer 能等待长按并建立选区；
- * 普通点击在 UP 后触发，滚动、横滑或长按选区会取消本次点击。
- */
+/** 单击检测不消费 DOWN / UP，滚动与横向拖动继续由原有手势处理。 */
 internal suspend fun PointerInputScope.detectReaderTapGestures(
-    selectionTapCoordinator: ReaderSelectionTapCoordinator?,
     onTap: (Offset) -> Unit,
 ) {
     awaitEachGesture {
-        // Initial 阶段先于正文 SelectionContainer 收到 DOWN，避免原生层在判定前清空选区。
-        val down = awaitFirstDown(
+        awaitFirstDown(
             requireUnconsumed = false,
             pass = PointerEventPass.Initial,
         )
-        val hadSelectionOnDown = selectionTapCoordinator?.hasSelection() == true
-        val downPosition = down.position
         val up = withTimeoutOrNull(viewConfiguration.longPressTimeoutMillis) {
             waitForUpOrCancellation()
         }
         if (up != null) {
-            if (hadSelectionOnDown) {
-                val isTap = (up.position - downPosition).getDistance() <= viewConfiguration.touchSlop
-                if (isTap) {
-                    // 这一次轻点只取消选择，不再翻页、滚动或切换上下栏。
-                    selectionTapCoordinator?.clearSelection()
-                }
-            } else {
-                onTap(up.position)
-            }
+            onTap(up.position)
         }
     }
 }
@@ -1788,9 +1460,7 @@ private fun ReaderVerticalPager(
 ) {
     val density = LocalDensity.current
     val scope = rememberCoroutineScope()
-    val selectionTapCoordinator = LocalReaderSelectionTapCoordinator.current
 
-    val selectionController = rememberReaderSelectionController(theme.accent, justifyText)
     val pages = remember(pager, chapterIndex) { pager.allPagesOfChapter(chapterIndex) }
     val items = remember(pages) {
         pages.flatMapIndexed { pageIndex, page ->
@@ -1881,7 +1551,7 @@ private fun ReaderVerticalPager(
         modifier = Modifier
             .fillMaxSize()
             .pointerInput(oneScreenPx, barsVisible) {
-                detectReaderTapGestures(selectionTapCoordinator) { offset ->
+                detectReaderTapGestures { offset ->
                     // 上下栏展开时，点正文任意位置先收起菜单，不触发滚动。
                     if (barsVisible) {
                         onToggleBars()
@@ -1900,44 +1570,40 @@ private fun ReaderVerticalPager(
                 }
             },
     ) {
-        ReaderSelectionContainer(controller = selectionController) {
-            LazyColumn(
-                state = listState,
-                modifier = Modifier
-                    .fillMaxSize()
-                    .nestedScroll(overscrollConnection)
-                    .padding(
-                        start = horizontalPadding,
-                        end = horizontalPadding,
-                        top = PageTopPadding + PageContentVerticalGap,
-                        bottom = PageBottomPadding + PageFooterHeight + PageContentVerticalGap,
-                    ),
-            ) {
-                itemsIndexed(
-                    items = items,
-                    key = { _, item -> "${item.pageIndex}-${item.indexInPage}" },
-                ) { index, item ->
-                    // 同一段跨页续写（两块 Text 共享段落起始偏移）之间不插段间距，保持连贯。
-                    val next = items.getOrNull(index + 1)
-                    val continuation = next != null &&
-                        item.block is PageBlock.Text &&
-                        next.block is PageBlock.Text &&
-                        item.block.startOffset == next.block.startOffset
-                    val isLast = index == items.lastIndex || continuation
-                    PageBlockContent(
-                        block = item.block,
-                        isLast = isLast,
-                        selectionKey = "vertical-${item.pageIndex}-${item.indexInPage}",
-                        selectionOrder = index,
-                        bodyStyle = bodyStyle,
-                        headingStyle = headingStyle,
-                        paragraphSpacing = paragraphSpacing,
-                        headingSpacing = headingSpacing,
-                        firstLineIndent = firstLineIndent,
-                        justifyText = justifyText,
-                        content = content,
-                    )
-                }
+        LazyColumn(
+            state = listState,
+            modifier = Modifier
+                .fillMaxSize()
+                .nestedScroll(overscrollConnection)
+                .padding(
+                    start = horizontalPadding,
+                    end = horizontalPadding,
+                    top = PageTopPadding + PageContentVerticalGap,
+                    bottom = PageBottomPadding + PageFooterHeight + PageContentVerticalGap,
+                ),
+        ) {
+            itemsIndexed(
+                items = items,
+                key = { _, item -> "${item.pageIndex}-${item.indexInPage}" },
+            ) { index, item ->
+                // 同一段跨页续写（两块 Text 共享段落起始偏移）之间不插段间距，保持连贯。
+                val next = items.getOrNull(index + 1)
+                val continuation = next != null &&
+                    item.block is PageBlock.Text &&
+                    next.block is PageBlock.Text &&
+                    item.block.startOffset == next.block.startOffset
+                val isLast = index == items.lastIndex || continuation
+                PageBlockContent(
+                    block = item.block,
+                    isLast = isLast,
+                    bodyStyle = bodyStyle,
+                    headingStyle = headingStyle,
+                    paragraphSpacing = paragraphSpacing,
+                    headingSpacing = headingSpacing,
+                    firstLineIndent = firstLineIndent,
+                    justifyText = justifyText,
+                    content = content,
+                )
             }
         }
 
@@ -1951,6 +1617,8 @@ private fun ReaderVerticalPager(
                 verticalAlignment = Alignment.CenterVertically,
             ) {
                 if (showChapterTitle) {
+                    // 页眉左侧章节名最多只能延伸到右侧时间/电量左侧 24dp 处，
+                    // 给右侧区域预留：时间(约 28dp) + 电池 + 百分比 ≈ 56dp，再加 24dp 间距。
                     Text(
                         text = pager.chapterTitle,
                         style = TextStyle(
@@ -1961,9 +1629,8 @@ private fun ReaderVerticalPager(
                         overflow = TextOverflow.Ellipsis,
                         modifier = Modifier.weight(1f),
                     )
-                } else {
-                    Spacer(modifier = Modifier.weight(1f))
                 }
+                Spacer(modifier = Modifier.width(24.dp))
                 ReaderSystemStatus(
                     enabled = showTimeBattery,
                     color = theme.secondaryText.copy(alpha = 0.75f),
@@ -2052,7 +1719,6 @@ private fun CoverPageReader(
     showTimeBattery: Boolean,
 ) {
     val coroutineScope = rememberCoroutineScope()
-    val selectionTapCoordinator = LocalReaderSelectionTapCoordinator.current
 
     // 容器宽度（px）：上层初始偏移与翻页阈值都基于它。
     var containerWidth by remember { mutableFloatStateOf(0f) }
@@ -2144,7 +1810,7 @@ private fun CoverPageReader(
                 containerHeight = it.height.toFloat()
             }
             .pointerInput(pager, oneHandMode, barsVisible) {
-                detectReaderTapGestures(selectionTapCoordinator) { tapOffset ->
+                detectReaderTapGestures { tapOffset ->
                     if (settleJob?.isActive == true) return@detectReaderTapGestures
                     // 上下栏展开时，点正文任意位置先收起菜单，不触发左右翻页。
                     if (barsVisible) {
@@ -2349,36 +2015,31 @@ internal fun ReaderPageLayout(
     // 是否绘制底部页脚（全书进度 / 时间电量）。覆盖翻页时下层是被盖住的预览页，关掉页脚避免与上层重叠出现两个时间。
     showFooter: Boolean = true,
 ) {
-    val selectionController = rememberReaderSelectionController(theme.accent, justifyText)
     Box(modifier = Modifier.fillMaxSize()) {
-        ReaderSelectionContainer(controller = selectionController) {
-            Column(
-                modifier = Modifier
-                    .fillMaxSize()
-                    .padding(
-                        start = horizontalPadding,
-                        end = horizontalPadding,
-                        top = PageTopPadding + PageContentVerticalGap,
-                        bottom = PageBottomPadding + PageFooterHeight + PageContentVerticalGap,
-                    )
-                    .clipToBounds(),
-            ) {
-                val pageBlocks = snapshot?.page?.blocks
-                pageBlocks?.forEachIndexed { index, block ->
-                    PageBlockContent(
-                        block = block,
-                        isLast = index == pageBlocks.lastIndex,
-                        selectionKey = "page-${snapshot?.pageIndex}-$index",
-                        selectionOrder = index,
-                        bodyStyle = bodyStyle,
-                        headingStyle = headingStyle,
-                        paragraphSpacing = paragraphSpacing,
-                        headingSpacing = headingSpacing,
-                        firstLineIndent = firstLineIndent,
-                        justifyText = justifyText,
-                        content = content,
-                    )
-                }
+        Column(
+            modifier = Modifier
+                .fillMaxSize()
+                .padding(
+                    start = horizontalPadding,
+                    end = horizontalPadding,
+                    top = PageTopPadding + PageContentVerticalGap,
+                    bottom = PageBottomPadding + PageFooterHeight + PageContentVerticalGap,
+                )
+                .clipToBounds(),
+        ) {
+            val pageBlocks = snapshot?.page?.blocks
+            pageBlocks?.forEachIndexed { index, block ->
+                PageBlockContent(
+                    block = block,
+                    isLast = index == pageBlocks.lastIndex,
+                    bodyStyle = bodyStyle,
+                    headingStyle = headingStyle,
+                    paragraphSpacing = paragraphSpacing,
+                    headingSpacing = headingSpacing,
+                    firstLineIndent = firstLineIndent,
+                    justifyText = justifyText,
+                    content = content,
+                )
             }
         }
 
@@ -2403,9 +2064,8 @@ internal fun ReaderPageLayout(
                             overflow = TextOverflow.Ellipsis,
                             modifier = Modifier.weight(1f),
                         )
-                    } else {
-                        Spacer(modifier = Modifier.weight(1f))
                     }
+                    Spacer(modifier = Modifier.width(24.dp))
                     ReaderSystemStatus(
                         enabled = showTimeBattery,
                         color = theme.secondaryText.copy(alpha = 0.75f),
@@ -2706,15 +2366,40 @@ private fun BoxScope.ReaderBottomBar(
     onSettings: () -> Unit,
     bottomInset: Dp,
 ) {
+    val isChapterProgress = progressScope == ReaderProgressScope.CHAPTER
     val chapterProgress = if (pageCount > 1) pageIndex.toFloat() / (pageCount - 1) else 0f
+    val snapProgress: (Float) -> Float = { value ->
+        val coerced = value.coerceIn(0f, 1f)
+        if (isChapterProgress) {
+            if (pageCount <= 1) {
+                0f
+            } else {
+                val targetPage = (coerced * (pageCount - 1)).roundToInt()
+                targetPage.toFloat() / (pageCount - 1)
+            }
+        } else {
+            // 全文模式每 1% 一个停点：0% 到 100% 共 101 个位置。
+            (coerced * 100f).roundToInt() / 100f
+        }
+    }
     var sliderValue by remember(progressScope) {
-        mutableFloatStateOf(if (progressScope == ReaderProgressScope.BOOK) percent else chapterProgress)
+        mutableFloatStateOf(snapProgress(if (isChapterProgress) chapterProgress else percent))
     }
     var isDragging by remember { mutableStateOf(false) }
     var bubbleHeightPx by remember { mutableIntStateOf(0) }
     val density = LocalDensity.current
-    LaunchedEffect(progressScope, percent, chapterProgress) {
-        sliderValue = if (progressScope == ReaderProgressScope.BOOK) percent else chapterProgress
+    LaunchedEffect(progressScope, percent, chapterProgress, pageCount) {
+        sliderValue = snapProgress(if (isChapterProgress) chapterProgress else percent)
+    }
+    val bubbleText = if (isChapterProgress) {
+        val currentPage = if (pageCount > 0) {
+            ((sliderValue * (pageCount - 1)).roundToInt() + 1).coerceIn(1, pageCount)
+        } else {
+            0
+        }
+        "$currentPage / $pageCount"
+    } else {
+        "${(sliderValue * 100).roundToInt()}%"
     }
 
     AnimatedVisibility(
@@ -2738,6 +2423,7 @@ private fun BoxScope.ReaderBottomBar(
                 IconButton(
                     onClick = onPreviousChapter,
                     enabled = hasPreviousChapter,
+                    modifier = Modifier.offset(x = (-8).dp),
                 ) {
                     Icon(
                         imageVector = NextIcons.ChevronLeft,
@@ -2755,17 +2441,20 @@ private fun BoxScope.ReaderBottomBar(
                         value = sliderValue,
                         onValueChange = {
                             isDragging = true
-                            sliderValue = it
+                            sliderValue = snapProgress(it)
                         },
                         onValueChangeFinished = {
+                            val targetValue = sliderValue
                             isDragging = false
-                            if (progressScope == ReaderProgressScope.BOOK) {
-                                onSeekBook(sliderValue)
+                            if (isChapterProgress) {
+                                onSeekChapter(targetValue)
                             } else {
-                                onSeekChapter(sliderValue)
+                                onSeekBook(targetValue)
                             }
                         },
                         valueRange = 0f..1f,
+                        // 不显示 steps 对应的刻度点；吸附由 snapProgress 手动完成。
+                        steps = 0,
                         colors = SliderDefaults.colors(
                             thumbColor = theme.accent,
                             activeTrackColor = theme.accent,
@@ -2777,6 +2466,7 @@ private fun BoxScope.ReaderBottomBar(
                 IconButton(
                     onClick = onNextChapter,
                     enabled = hasNextChapter,
+                    modifier = Modifier.offset(x = 8.dp),
                 ) {
                     Icon(
                         imageVector = NextIcons.ChevronRight,
@@ -2803,7 +2493,7 @@ private fun BoxScope.ReaderBottomBar(
                             .padding(horizontal = 14.dp, vertical = 5.dp),
                     ) {
                         Text(
-                            text = "${(sliderValue * 100).roundToInt()}%",
+                            text = bubbleText,
                             style = TextStyle(
                                 color = Color.White,
                                 fontSize = 14.sp,
@@ -2855,8 +2545,8 @@ private fun BoxScope.ReaderBottomBar(
     }
 }
 
-private val PageTopPadding = 36.dp
-private val PageBottomPadding = 28.dp
+private val PageTopPadding = 38.dp
+private val PageBottomPadding = 30.dp
 private val PageFooterHeight = 22.dp
 // 正文与页头 / 页脚之间的呼吸间距（正文渲染区域上下各内缩这么多）。
 private val PageContentVerticalGap = 8.dp

@@ -86,7 +86,6 @@ internal fun CurlPageReader(
     showTimeBattery: Boolean,
 ) {
     val scope = rememberCoroutineScope()
-    val selectionTapCoordinator = LocalReaderSelectionTapCoordinator.current
 
     var viewSize by remember { mutableStateOf(IntSize.Zero) }
     // 容器在窗口中的真实 y；首帧尚未测量时用 safeDrawing 顶部 inset 兜底。
@@ -274,7 +273,7 @@ internal fun CurlPageReader(
                 if (containerTopPx != y) containerTopPx = y
             }
             .pointerInput(pager, oneHandMode, barsVisible, width, height, paperTop, paperBottom) {
-                detectReaderTapGestures(selectionTapCoordinator) { tap ->
+                detectReaderTapGestures { tap ->
                     if (barsVisible) {
                         onToggleBars()
                         return@detectReaderTapGestures
