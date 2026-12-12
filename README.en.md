@@ -12,7 +12,7 @@
 
 <p align="center">
   A native Android local media hub covering video, music, images, comics, and book reading.<br>
-  Forked from <a href="https://github.com/anilbeesetti/nextplayer">Next Player</a>, Material You designed, ad-free and tracking-free.
+  Forked from <a href="https://github.com/anilbeesetti/nextplayer">Next Player</a>, with Material You design, no ads, and no tracking.
 </p>
 
 <p align="center">
@@ -29,44 +29,55 @@
 
 ### 📚 Bookshelf & Reading
 
-- Local bookshelf: scans **TXT / EPUB / PDF** under whitelisted folders, with group management (create, move, rename, delete groups)
-- Reading status: **Unread / Reading / Finished**, filterable from the status bar
-- Long-press multi-select on books: **Mark as read / unread**, rename, move to another group, or clear records (removes the bookshelf entry only, never the file on disk)
-- In-shelf search and global book search; search results support the same long-press multi-select actions
-- Reader: custom themes, reading settings (font size / line height / margins / background), automatic progress & last-read memory, and bookmark management
-- Automatic chapter detection and rule-based re-chaptering for TXT / PDF; EPUB covers and TOC; PDF body images and scanned-page fallback
+- **Formats**: Scans **TXT / EPUB / PDF** under whitelisted folders.
+- **Groups**: Create, move, rename, and delete groups.
+- **Sorting**: Sort by recent read or recent activity.
+- **Reading status**: **All / Unread / Reading / Finished**, with status-bar filters and per-status counts.
+- **Removed category**: Missing files move to **Removed**, while reading progress, bookmarks, and chapter overrides are preserved.
+- **Multi-select actions**: Mark as read / unread, rename, copy files, move files, share, move to another group, or remove from shelf; removing only deletes the shelf entry, never the file on disk.
+- **Search**: In-shelf search, global book search, and full-text search; browse search can locate the file's folder, and results support long-press multi-select.
+- **Grid scrollbar**: Drag to jump quickly; auto-hidden when everything fits on one screen.
+- **Reader**: Custom themes and fonts, adjustable font size, line height, margins, and background, automatic progress and last-read memory, and bookmark management.
+- **Page-turn modes**: **Slide / Cover / Curl / Vertical / None**; tap the text to hide the top and bottom bars.
+- **TOC panel**: Auto-locate the current chapter, dim read chapters, reverse order, and use the chapter scrollbar.
+- **Chapter operations**: Unified chapter detection, rule-based re-chaptering, and chapter removal for TXT / EPUB / PDF.
+- **Format features**: EPUB covers and TOC; PDF password protection, body images, and scanned-page fallback.
 
 ### 🎬 Video & Playback
 
-- Video library: **tree / folder / file** browsing modes, with grid / list / grid-of-nine layouts
-- Media3-based player: audio & subtitle track selection, external subtitles, playback speed, gestures for brightness (left) and volume (right)
-- Zoom & aspect ratio (fit / stretch / crop / 100%), volume boost, playback controls lock
-- Picture-in-picture, background playback, playlists, and playback history
+- **Video library**: **Tree / Folder / File** browsing modes with grid / list / grid-of-nine layouts.
+- **Player**: Based on Media3, with audio and subtitle track selection, external subtitles, dual subtitles, subtitle delay, and playback speed control.
+- **Picture & sound**: Fit / stretch / crop / 100% ratios, volume boost, and brightness gestures on the left / volume gestures on the right.
+- **Playback & history**: Playback controls lock, picture-in-picture, background playback, playlists, and playback history.
+- **Watched marks**: Automatically tracks viewing progress and supports manually toggling watched status.
 
 ### 🖼️ Images & Comics
 
-- Full-screen image viewer: swipe to page, pinch to zoom, double-tap to magnify, drag to pan
-- Images / Comics dual tabs, **long-press drag to reorder and the order is remembered**
-- Comic library scans local **CBZ / ZIP** archives
-- Comic reader: paging & zooming, wide images shown half-width by default, swipe past the edge to turn pages, inertial fling, and a snap-to-page progress bar; supports left-to-right and right-to-left reading directions
+- **Image viewer**: Swipe to turn pages, pinch to zoom, double-tap to magnify, and drag to pan.
+- **Categories & ordering**: Images / Comics dual tabs; long-press drag to reorder and the order is remembered.
+- **Comic library**: Scans local **CBZ / ZIP / PDF** archives and image folders, with natural page sorting and password support for encrypted ZIP / CBZ.
+- **Comic reader**: Paging and zooming, wide images shown half-width by default, swipe past the edge to turn pages, inertial fling, a snap-to-page progress bar, single-tap to toggle the top and bottom bars, and left / right reading directions.
 
 ### 🎵 Music
 
-- Music library browsing and playback (Media3), sharing the playlist & history system with video
+- **Music playback**: Browse and play music (Media3), sharing the playlist and history system with video.
+- **Lyrics**: LRC lyric subtitles are supported in audio mode.
 
 ### ⚙️ General
 
-- Bottom bar tabs **reorderable by dragging** (the "More" tab is pinned to the end)
-- **Network storage**: SMB / FTP / SFTP / WebDAV
-- Search history, favorite folders, and `.nomedia` support
-- Material 3 (Material You) dynamic theming
-- Android TV support
-- No ads, no tracking, no excessive permissions
+- **Bottom bar**: Drag to reorder tabs, configure button visibility, and keep **More** pinned to the end.
+- **Network storage**: Supports SMB / FTP / SFTP / WebDAV.
+- **Media browsing**: Search history, favorite folders, and `.nomedia` ignore rules.
+- **Appearance**: Material 3 (Material You) dynamic theming.
+- **Platform**: Android TV support.
+- **Privacy**: No ads, no tracking, and no excessive permissions.
 
 ### 💾 Settings & Backup
 
-- **Export / import** settings backup, covering player, reader, bookshelf, and bookmarks preferences
-- Reader themes and reading preferences are centrally managed in Settings
+- **Backup & restore**: Export and import complete backups as ZIP files.
+- **Backup contents**: App settings, player and reader preferences, bookshelf and groups, network connections and SSH keys, watch history and watched marks, book / comic reading progress, and encrypted-document passwords.
+- **Legacy compatibility**: Older JSON settings backups can still be imported.
+- **Reading settings**: Reader themes and reading preferences are centrally managed in Settings.
 
 ## Building
 
@@ -84,8 +95,8 @@ Supports an MX Player–compatible VIEW intent. See [PLAYER_API.md](PLAYER_API.m
 
 ## Acknowledgements
 
-- Upstream project: [Next Player](https://github.com/anilbeesetti/nextplayer)
-- And the open-source projects listed in the README history: Findroid, Just (Video) Player, LibreTube, ReadYou, Seal, and others
+- **Upstream project**: [Next Player](https://github.com/anilbeesetti/nextplayer).
+- **Other projects**: The open-source projects listed in the README history, including Findroid, Just (Video) Player, LibreTube, ReadYou, Seal, and others.
 
 ## License
 
