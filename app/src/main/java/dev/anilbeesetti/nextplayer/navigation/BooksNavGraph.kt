@@ -3,6 +3,8 @@ package dev.anilbeesetti.nextplayer.navigation
 import androidx.navigation3.runtime.EntryProviderScope
 import androidx.navigation3.runtime.NavBackStack
 import androidx.navigation3.runtime.NavKey
+import dev.anilbeesetti.nextplayer.feature.books.navigation.BookReaderRoute
+import dev.anilbeesetti.nextplayer.feature.books.navigation.BookshelfRoute
 import dev.anilbeesetti.nextplayer.feature.books.navigation.PendingBookFolder
 import dev.anilbeesetti.nextplayer.feature.books.navigation.PendingBookLocate
 import dev.anilbeesetti.nextplayer.feature.books.navigation.bookReaderEntry
@@ -40,6 +42,14 @@ fun EntryProviderScope<NavKey>.booksNavGraph(backStack: NavBackStack<NavKey>) {
     )
 
     bookReaderEntry(
-        onNavigateUp = { backStack.removeLastIfNotRoot() },
+        onNavigateUp = {
+            if (backStack.size > 1) {
+                backStack.removeLastIfNotRoot()
+            } else if (backStack.lastOrNull() is BookReaderRoute) {
+                // 进程恢复可能只留下阅读页。不能让根页面保护把返回变成永久空操作，
+                // 直接把这个异常的单页栈恢复为书架根。
+                backStack[backStack.lastIndex] = BookshelfRoute
+            }
+        },
     )
 }

@@ -147,12 +147,18 @@ class ReaderViewModel(
                 }
                 return@launch
             }
-            bookFileIndex.touch(bookPath)
-            preferencesRepository.updateApplicationPreferences { prefs ->
-                prefs.copy(
-                    lastViewedBookPath = bookPath,
-                    bookLastViewedAt = prefs.bookLastViewedAt + (bookPath to System.currentTimeMillis()),
-                )
+            // 入场动画期间不更新书架排序，避免底层书架连续重组。
+            // 使用应用级作用域，快速退出阅读页时延迟记录也不会随 ViewModel 取消。
+            applicationScope.launch {
+                delay(OPEN_METADATA_DELAY_MS)
+                bookFileIndex.touch(bookPath)
+                preferencesRepository.updateApplicationPreferences { prefs ->
+                    prefs.copy(
+                        lastViewedBookPath = bookPath,
+                        bookLastViewedAt = prefs.bookLastViewedAt +
+                            (bookPath to System.currentTimeMillis()),
+                    )
+                }
             }
             val content = try {
                 contentLoader.load(bookPath)
@@ -213,19 +219,23 @@ class ReaderViewModel(
                     finished = book.finished,
                 )
             }
-            // 打开书时落在的这一章已经展示给用户，算作读过。
-            if (content != null) markChapterRead(index = chapterIndex)
+            // 打开书时落在的这一章已经展示给用户，算作读过；磁盘写入避开入场动画。
+            if (content != null) {
+                markChapterRead(index = chapterIndex, persistenceDelayMs = OPEN_METADATA_DELAY_MS)
+            }
         }
     }
 
     /**
      * 把某一章记为已读。只有首次记录时才写库，翻页过程中反复调用不会频繁落盘。
      */
-    private fun markChapterRead(index: Int) {
+    private fun markChapterRead(index: Int, persistenceDelayMs: Long = 0L) {
         if (index < 0) return
         if (index in stateInternal.value.readChapters) return
         stateInternal.update { it.copy(readChapters = it.readChapters + index) }
-        viewModelScope.launch {
+        val scope = if (persistenceDelayMs > 0L) applicationScope else viewModelScope
+        scope.launch {
+            if (persistenceDelayMs > 0L) delay(persistenceDelayMs)
             preferencesRepository.updateApplicationPreferences { prefs ->
                 val read = prefs.bookReadChapters[bookPath].orEmpty()
                 if (index in read) {
@@ -571,6 +581,7 @@ class ReaderViewModel(
 
     private companion object {
         const val SAVE_DEBOUNCE_MS = 350L
+        const val OPEN_METADATA_DELAY_MS = 400L
 
         /**
          * pdfbox-android 加密异常在 tom_roush 重打包后类名不固定：

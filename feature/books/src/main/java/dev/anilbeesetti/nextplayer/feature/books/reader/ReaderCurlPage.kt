@@ -5,7 +5,6 @@ import androidx.compose.animation.core.tween
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
 import androidx.compose.foundation.gestures.detectDragGestures
-import androidx.compose.foundation.gestures.detectTapGestures
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.WindowInsets
 import androidx.compose.foundation.layout.fillMaxSize
@@ -87,6 +86,7 @@ internal fun CurlPageReader(
     showTimeBattery: Boolean,
 ) {
     val scope = rememberCoroutineScope()
+    val selectionTapCoordinator = LocalReaderSelectionTapCoordinator.current
 
     var viewSize by remember { mutableStateOf(IntSize.Zero) }
     // 容器在窗口中的真实 y；首帧尚未测量时用 safeDrawing 顶部 inset 兜底。
@@ -274,10 +274,10 @@ internal fun CurlPageReader(
                 if (containerTopPx != y) containerTopPx = y
             }
             .pointerInput(pager, oneHandMode, barsVisible, width, height, paperTop, paperBottom) {
-                detectTapGestures { tap ->
+                detectReaderTapGestures(selectionTapCoordinator) { tap ->
                     if (barsVisible) {
                         onToggleBars()
-                        return@detectTapGestures
+                        return@detectReaderTapGestures
                     }
                     when {
                         tap.x < size.width * 0.28f -> {
