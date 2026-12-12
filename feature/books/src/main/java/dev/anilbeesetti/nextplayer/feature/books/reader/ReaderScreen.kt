@@ -7,6 +7,8 @@ import android.graphics.BitmapFactory
 import android.graphics.Paint
 import android.graphics.Typeface
 import android.os.BatteryManager
+import android.view.View
+import android.view.WindowManager
 import androidx.activity.compose.BackHandler
 import androidx.compose.animation.AnimatedContent
 import androidx.compose.animation.AnimatedVisibility
@@ -21,6 +23,7 @@ import androidx.compose.animation.slideInVertically
 import androidx.compose.animation.slideOutHorizontally
 import androidx.compose.animation.slideOutVertically
 import androidx.compose.animation.togetherWith
+import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import coil3.compose.AsyncImage
@@ -41,20 +44,22 @@ import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.WindowInsets
+import androidx.compose.foundation.layout.WindowInsetsSides
 import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.navigationBars
+import androidx.compose.foundation.layout.only
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.requiredHeight
 import androidx.compose.foundation.layout.safeDrawing
-import androidx.compose.foundation.layout.safeDrawingPadding
 import androidx.compose.foundation.layout.size
-import androidx.compose.foundation.layout.width
-import androidx.compose.foundation.layout.navigationBarsPadding
-import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.layout.statusBarsPadding
-import androidx.compose.foundation.layout.WindowInsets
+import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.layout.windowInsetsPadding
+import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.material3.CircularProgressIndicator
@@ -86,12 +91,15 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clipToBounds
 import androidx.compose.ui.draw.drawWithCache
 import androidx.compose.ui.focus.FocusRequester
+import androidx.compose.ui.geometry.CornerRadius
 import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.ImageBitmap
 import androidx.compose.ui.graphics.asImageBitmap
+import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.input.key.Key
 import androidx.compose.ui.input.key.KeyEventType
 import androidx.compose.ui.input.key.key
@@ -145,6 +153,23 @@ import kotlinx.coroutines.withContext
 @Composable
 fun ReaderScreen(viewModel: ReaderViewModel) {
     val state by viewModel.state.collectAsStateWithLifecycle()
+    val context = LocalContext.current
+    val density = LocalDensity.current
+    val navBarInsets = WindowInsets.navigationBars
+    val initialNavBarBottom = remember(density) {
+        with(density) { navBarInsets.getBottom(density).toDp() }
+    }
+
+    // 进入阅读页立即隐藏状态栏和底部导航 / 手势条；离开时恢复。
+    DisposableEffect(context) {
+        val window = context.findActivity()?.window
+        window?.addFlags(WindowManager.LayoutParams.FLAG_FULLSCREEN)
+        window?.setReaderNavigationBarsHidden(hidden = true)
+        onDispose {
+            window?.clearFlags(WindowManager.LayoutParams.FLAG_FULLSCREEN)
+            window?.setReaderNavigationBarsHidden(hidden = false)
+        }
+    }
 
     BackHandler {
         viewModel.saveNow()
@@ -192,6 +217,7 @@ fun ReaderScreen(viewModel: ReaderViewModel) {
             state = state,
             content = content,
             viewModel = viewModel,
+            stableNavBarBottom = initialNavBarBottom,
         )
     }
 }
@@ -201,6 +227,7 @@ private fun ReaderContent(
     state: ReaderUiState,
     content: BookContent,
     viewModel: ReaderViewModel,
+    stableNavBarBottom: Dp,
 ) {
     val settings = state.settings
     val theme = if (LocalDarkTheme.current) settings.darkTheme else settings.lightTheme
@@ -300,6 +327,16 @@ private fun ReaderContent(
     }
 
     var barsVisible by remember { mutableStateOf(false) }
+    val readerWindow = remember(context) { context.findActivity()?.window }
+    LaunchedEffect(barsVisible, readerWindow) {
+        // 直接切换系统 UI flag，避免 insets controller 的显示 / 隐藏过渡动画。
+        readerWindow?.setReaderNavigationBarsHidden(hidden = !barsVisible)
+        if (barsVisible) {
+            readerWindow?.clearFlags(WindowManager.LayoutParams.FLAG_FULLSCREEN)
+        } else {
+            readerWindow?.addFlags(WindowManager.LayoutParams.FLAG_FULLSCREEN)
+        }
+    }
     // 物理全屏高度（px，根 Box 实测高 + 其窗口 y），传给 COVER / CURL 翻页让纸张铺满屏幕。
     var screenHeightPx by remember { mutableFloatStateOf(0f) }
     // 覆盖翻页的共享几何：供根级全屏层绘制阴影（突破 safeDrawing 高度限制）。
@@ -552,7 +589,12 @@ private fun ReaderContent(
         BoxWithConstraints(
             modifier = Modifier
                 .fillMaxSize()
-                .safeDrawingPadding(),
+                .padding(top = 20.dp)
+                .windowInsetsPadding(
+                    WindowInsets.navigationBars.only(
+                        WindowInsetsSides.Horizontal,
+                    ),
+                ),
         ) {
             val outerWidthPx = with(density) { maxWidth.toPx() }
         val outerHeightPx = with(density) { maxHeight.toPx() }
@@ -994,7 +1036,11 @@ private fun ReaderContent(
         Box(
             modifier = Modifier
                 .fillMaxSize()
-                .safeDrawingPadding(),
+                .windowInsetsPadding(
+                    WindowInsets.navigationBars.only(
+                        WindowInsetsSides.Horizontal,
+                    ),
+                ),
         ) {
             val currentPage = snapshot?.page
             val currentPreview = currentPage?.blocks
@@ -1051,6 +1097,7 @@ private fun ReaderContent(
                 onNextChapter = ::jumpToNextChapter,
                 onToc = { showToc = true },
                 onSettings = { showSettings = true },
+                bottomInset = stableNavBarBottom,
             )
         }
 
@@ -1064,8 +1111,7 @@ private fun ReaderContent(
             Box(
                 modifier = Modifier
                     .fillMaxWidth()
-                    .background(theme.background.copy(alpha = 0.97f))
-                    .statusBarsPadding(),
+                    .background(theme.background.copy(alpha = 0.97f)),
             )
         }
         AnimatedVisibility(
@@ -1078,7 +1124,7 @@ private fun ReaderContent(
                 modifier = Modifier
                     .fillMaxWidth()
                     .background(theme.background.copy(alpha = 0.97f))
-                    .navigationBarsPadding(),
+                    .padding(bottom = stableNavBarBottom),
             )
         }
     }
@@ -1320,7 +1366,7 @@ private data class VerticalItem(
  * 上下（连续滚动）翻页模式：整章分页结果拼接成一个可跟手滚动的 [LazyColumn]。
  *
  * - 内容随手连续滚动，停在哪算哪；
- * - 页脚页码随滚动实时变化（首个可见块所属页）；
+ * - 底部右侧的页码随滚动实时变化（首个可见块所属页）；
  * - 滚动停止时回写首个可见块的精确字符偏移，切回左右模式只跳几行；
  * - 单击上 / 下侧 = 滚一屏，中间 = 切换菜单；
  * - 滚到章首 / 章尾后继续拖拽（overscroll）超过阈值 = 上一章 / 下一章。
@@ -1390,10 +1436,17 @@ private fun ReaderVerticalPager(
         listState.scrollToItem(index)
     }
 
-    // 页脚页码随滚动实时变化：首个可见块所属的页即当前页。
+    // 底部页码随滚动实时变化：首个可见块所属的页即当前页。
     val firstVisibleIndex by remember { derivedStateOf { listState.firstVisibleItemIndex } }
     val visiblePageIndex = items.getOrNull(firstVisibleIndex)?.pageIndex ?: 0
     val pageCount = pages.size
+    val bookPercent = if (content.totalChars > 0) {
+        val chapterStart = content.chapters.getOrNull(chapterIndex)?.startChar ?: 0
+        val visibleOffset = items.getOrNull(firstVisibleIndex)?.block?.startOffset ?: 0
+        ((chapterStart + visibleOffset).toFloat() / content.totalChars).coerceIn(0f, 1f)
+    } else {
+        0f
+    }
 
     // 章首 / 章尾 overscroll 翻章：列表自身消费不掉的滚动手势（到达边界）累计超过阈值后翻章。
     val nextChapterState = rememberUpdatedState(onGoNextChapter)
@@ -1492,7 +1545,7 @@ private fun ReaderVerticalPager(
             }
         }
 
-        if (showChapterTitle) {
+        if (showChapterTitle || showTimeBattery) {
             Row(
                 modifier = Modifier
                     .align(Alignment.TopCenter)
@@ -1501,14 +1554,23 @@ private fun ReaderVerticalPager(
                     .height(PageTopPadding - 8.dp),
                 verticalAlignment = Alignment.CenterVertically,
             ) {
-                Text(
-                    text = pager.chapterTitle,
-                    style = TextStyle(
-                        color = theme.secondaryText.copy(alpha = 0.8f),
-                        fontSize = 11.sp,
-                    ),
-                    maxLines = 1,
-                    overflow = TextOverflow.Ellipsis,
+                if (showChapterTitle) {
+                    Text(
+                        text = pager.chapterTitle,
+                        style = TextStyle(
+                            color = theme.secondaryText.copy(alpha = 0.8f),
+                            fontSize = 11.sp,
+                        ),
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
+                        modifier = Modifier.weight(1f),
+                    )
+                } else {
+                    Spacer(modifier = Modifier.weight(1f))
+                }
+                ReaderSystemStatus(
+                    enabled = showTimeBattery,
+                    color = theme.secondaryText.copy(alpha = 0.75f),
                 )
             }
         }
@@ -1526,18 +1588,19 @@ private fun ReaderVerticalPager(
             verticalAlignment = Alignment.CenterVertically,
         ) {
             Text(
-                text = if (pageCount > 0) "${visiblePageIndex + 1} / $pageCount" else "",
+                text = "${visiblePageIndex + 1} / $pageCount",
                 style = TextStyle(color = theme.secondaryText.copy(alpha = 0.75f), fontSize = 11.sp),
                 maxLines = 1,
                 modifier = Modifier.weight(1f),
             )
-            if (showTimeBattery) {
-                Text(
-                    text = readerStatusText(enabled = true),
-                    style = TextStyle(color = theme.secondaryText.copy(alpha = 0.75f), fontSize = 11.sp),
-                    maxLines = 1,
-                )
-            }
+                if (pageCount > 0) {
+                    Text(
+                        text = "${(bookPercent * 100).roundToInt()}%",
+                        style = TextStyle(color = theme.secondaryText.copy(alpha = 0.75f), fontSize = 11.sp),
+                        maxLines = 1,
+                        textAlign = TextAlign.End,
+                    )
+                }
         }
     }
 }
@@ -1886,7 +1949,7 @@ internal fun ReaderPageLayout(
     justifyText: Boolean,
     showChapterTitle: Boolean,
     showTimeBattery: Boolean,
-    // 是否绘制底部页脚（页码 / 时间电量）。覆盖翻页时下层是被盖住的预览页，关掉页脚避免与上层重叠出现两个时间。
+    // 是否绘制底部页脚（全书进度 / 时间电量）。覆盖翻页时下层是被盖住的预览页，关掉页脚避免与上层重叠出现两个时间。
     showFooter: Boolean = true,
 ) {
     Box(modifier = Modifier.fillMaxSize()) {
@@ -1918,7 +1981,7 @@ internal fun ReaderPageLayout(
         }
 
         if (snapshot != null) {
-            if (showChapterTitle) {
+            if (showChapterTitle || showTimeBattery) {
                 Row(
                     modifier = Modifier
                         .align(Alignment.TopCenter)
@@ -1927,14 +1990,23 @@ internal fun ReaderPageLayout(
                         .height(PageTopPadding - 8.dp),
                     verticalAlignment = Alignment.CenterVertically,
                 ) {
-                    Text(
-                        text = snapshot.chapterTitle,
-                        style = TextStyle(
-                            color = theme.secondaryText.copy(alpha = 0.8f),
-                            fontSize = 11.sp,
-                        ),
-                        maxLines = 1,
-                        overflow = TextOverflow.Ellipsis,
+                    if (showChapterTitle) {
+                        Text(
+                            text = snapshot.chapterTitle,
+                            style = TextStyle(
+                                color = theme.secondaryText.copy(alpha = 0.8f),
+                                fontSize = 11.sp,
+                            ),
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis,
+                            modifier = Modifier.weight(1f),
+                        )
+                    } else {
+                        Spacer(modifier = Modifier.weight(1f))
+                    }
+                    ReaderSystemStatus(
+                        enabled = showTimeBattery,
+                        color = theme.secondaryText.copy(alpha = 0.75f),
                     )
                 }
             }
@@ -1958,11 +2030,12 @@ internal fun ReaderPageLayout(
                         maxLines = 1,
                         modifier = Modifier.weight(1f),
                     )
-                    if (showTimeBattery) {
+                    if (snapshot.pageCount > 0) {
                         Text(
-                            text = readerStatusText(enabled = true),
+                            text = "${(snapshot.percent * 100).roundToInt()}%",
                             style = TextStyle(color = theme.secondaryText.copy(alpha = 0.75f), fontSize = 11.sp),
                             maxLines = 1,
+                            textAlign = TextAlign.End,
                         )
                     }
                 }
@@ -1971,27 +2044,96 @@ internal fun ReaderPageLayout(
     }
 }
 
-/** 页脚时间与电量，按分钟刷新。 */
+/** 页眉右侧的时间与电量，每 30 秒刷新；电池内部填充随系统电量变化。 */
 @Composable
-private fun readerStatusText(enabled: Boolean): String {
+private fun ReaderSystemStatus(
+    enabled: Boolean,
+    color: Color,
+) {
+    if (!enabled) return
     val context = LocalContext.current
-    val status by produceState(initialValue = "", enabled) {
-        if (!enabled) {
-            value = ""
-            return@produceState
-        }
+    var time by remember { mutableStateOf("") }
+    var batteryPercent by remember { mutableIntStateOf(-1) }
+    val formatter = remember { SimpleDateFormat("HH:mm", Locale.getDefault()) }
+
+    LaunchedEffect(Unit) {
         val battery = context.getSystemService(Context.BATTERY_SERVICE) as? BatteryManager
-        val formatter = SimpleDateFormat("HH:mm", Locale.getDefault())
         while (true) {
-            val time = formatter.format(Date())
-            val percent = runCatching {
+            time = formatter.format(Date())
+            batteryPercent = runCatching {
                 battery?.getIntProperty(BatteryManager.BATTERY_PROPERTY_CAPACITY)
             }.getOrNull() ?: -1
-            value = if (percent >= 0) "$time  $percent%" else time
             delay(30_000L)
         }
     }
-    return status
+
+    Row(
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.spacedBy(4.dp),
+    ) {
+        Text(
+            text = time,
+            style = TextStyle(color = color, fontSize = 11.sp),
+            maxLines = 1,
+        )
+        Spacer(modifier = Modifier.width(4.dp))
+        if (batteryPercent >= 0) {
+            BatteryIcon(
+                percent = batteryPercent,
+                color = color,
+                modifier = Modifier.size(width = 15.dp, height = 9.dp),
+            )
+            Text(
+                text = "$batteryPercent%",
+                style = TextStyle(color = color, fontSize = 11.sp),
+                maxLines = 1,
+            )
+        }
+    }
+}
+
+/** 小号电池轮廓，内部按 [percent] 从左向右填充。 */
+@Composable
+private fun BatteryIcon(
+    percent: Int,
+    color: Color,
+    modifier: Modifier = Modifier,
+) {
+    Canvas(modifier = modifier) {
+        val bodyRight = size.width * 0.86f
+        val bodySize = Size(bodyRight, size.height)
+        val strokeWidth = size.height * 0.12f
+        val radius = CornerRadius(size.height * 0.22f)
+        drawRoundRect(
+            color = color,
+            topLeft = Offset.Zero,
+            size = bodySize,
+            cornerRadius = radius,
+            style = Stroke(width = strokeWidth),
+        )
+
+        val fillFraction = percent.coerceIn(0, 100) / 100f
+        val horizontalInset = size.height * 0.22f
+        val verticalInset = size.height * 0.22f
+        val fillWidth = (bodyRight - horizontalInset * 2) * fillFraction
+        if (fillWidth > 0f) {
+            drawRoundRect(
+                color = color,
+                topLeft = Offset(horizontalInset, verticalInset),
+                size = Size(fillWidth, size.height - verticalInset * 2),
+                cornerRadius = CornerRadius(size.height * 0.1f),
+            )
+        }
+
+        val capWidth = size.width - bodyRight
+        val capHeight = size.height * 0.42f
+        drawRoundRect(
+            color = color,
+            topLeft = Offset(bodyRight, (size.height - capHeight) / 2f),
+            size = Size(capWidth, capHeight),
+            cornerRadius = CornerRadius(capWidth * 0.3f),
+        )
+    }
 }
 
 /** 搜索时最多为多少个命中章节计算页号；超过则跳过页号，优先保证大书搜索速度。 */
@@ -2016,6 +2158,17 @@ private fun pageNumberOf(pages: List<ReaderPage>, charOffset: Int): Int {
         }
     }
     return result + 1
+}
+
+/** 阅读页底部导航 / 手势条：直接切换系统 UI 可见性，避免延迟淡入淡出。 */
+private fun android.view.Window.setReaderNavigationBarsHidden(hidden: Boolean) {
+    decorView.systemUiVisibility = if (hidden) {
+        View.SYSTEM_UI_FLAG_HIDE_NAVIGATION or
+            View.SYSTEM_UI_FLAG_IMMERSIVE_STICKY or
+            View.SYSTEM_UI_FLAG_LAYOUT_HIDE_NAVIGATION
+    } else {
+        View.SYSTEM_UI_FLAG_VISIBLE
+    }
 }
 
 private fun Context.findActivity(): Activity? {
@@ -2091,6 +2244,7 @@ private fun BoxScope.ReaderTopBar(
             modifier = Modifier
                 .fillMaxWidth()
                 .background(theme.background.copy(alpha = 0.97f))
+                .statusBarsPadding()
                 .pointerInput(Unit) { detectTapGestures { } }
                 .padding(horizontal = 4.dp, vertical = 4.dp),
             verticalAlignment = Alignment.CenterVertically,
@@ -2148,11 +2302,15 @@ private fun BoxScope.ReaderBottomBar(
     onNextChapter: () -> Unit,
     onToc: () -> Unit,
     onSettings: () -> Unit,
+    bottomInset: Dp,
 ) {
     val chapterProgress = if (pageCount > 1) pageIndex.toFloat() / (pageCount - 1) else 0f
     var sliderValue by remember(progressScope) {
         mutableFloatStateOf(if (progressScope == ReaderProgressScope.BOOK) percent else chapterProgress)
     }
+    var isDragging by remember { mutableStateOf(false) }
+    var bubbleHeightPx by remember { mutableIntStateOf(0) }
+    val density = LocalDensity.current
     LaunchedEffect(progressScope, percent, chapterProgress) {
         sliderValue = if (progressScope == ReaderProgressScope.BOOK) percent else chapterProgress
     }
@@ -2167,66 +2325,101 @@ private fun BoxScope.ReaderBottomBar(
             modifier = Modifier
                 .fillMaxWidth()
                 .background(theme.background.copy(alpha = 0.97f))
+                .padding(bottom = bottomInset)
                 .pointerInput(Unit) { detectTapGestures { } }
-                .padding(start = 16.dp, end = 16.dp, bottom = 6.dp),
+                .padding(start = 16.dp, end = 16.dp, top = 10.dp, bottom = 6.dp),
         ) {
-            Row(
-                verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.spacedBy(8.dp),
-            ) {
-                val shownPercent = if (progressScope == ReaderProgressScope.BOOK) {
-                    sliderValue
-                } else {
-                    percent
-                }
-                Text(
-                    text = "${(shownPercent * 100).roundToInt()}%",
-                    style = TextStyle(color = theme.secondaryText, fontSize = 12.sp),
-                )
-                Slider(
-                    value = sliderValue,
-                    onValueChange = { sliderValue = it },
-                    onValueChangeFinished = {
-                        if (progressScope == ReaderProgressScope.BOOK) {
-                            onSeekBook(sliderValue)
-                        } else {
-                            onSeekChapter(sliderValue)
-                        }
-                    },
-                    valueRange = 0f..1f,
-                    colors = SliderDefaults.colors(
-                        thumbColor = theme.accent,
-                        activeTrackColor = theme.accent,
-                        inactiveTrackColor = theme.secondaryText.copy(alpha = 0.35f),
-                    ),
-                    modifier = Modifier.weight(1f),
-                )
-                val shownPage = if (progressScope == ReaderProgressScope.CHAPTER && pageCount > 0) {
-                    (sliderValue * (pageCount - 1)).roundToInt().coerceIn(0, pageCount - 1) + 1
-                } else {
-                    pageIndex + 1
-                }
-                Text(
-                    text = if (pageCount > 0) "$shownPage/$pageCount" else "",
-                    style = TextStyle(color = theme.secondaryText, fontSize = 12.sp),
-                )
-            }
-            Row(
-                modifier = Modifier.fillMaxWidth(),
-                verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.SpaceBetween,
-            ) {
+            Box(modifier = Modifier.fillMaxWidth()) {
+                Row(
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
                 IconButton(
                     onClick = onPreviousChapter,
                     enabled = hasPreviousChapter,
                 ) {
                     Icon(
                         imageVector = NextIcons.ChevronLeft,
-                        contentDescription = null,
+                        contentDescription = stringResource(R.string.reader_previous_chapter),
                         tint = theme.text.copy(alpha = if (hasPreviousChapter) 1f else 0.35f),
                     )
                 }
-                TextButton(onClick = onToc) {
+                Box(
+                    modifier = Modifier
+                        .weight(1f)
+                        .height(48.dp),
+                    contentAlignment = Alignment.Center,
+                ) {
+                    Slider(
+                        value = sliderValue,
+                        onValueChange = {
+                            isDragging = true
+                            sliderValue = it
+                        },
+                        onValueChangeFinished = {
+                            isDragging = false
+                            if (progressScope == ReaderProgressScope.BOOK) {
+                                onSeekBook(sliderValue)
+                            } else {
+                                onSeekChapter(sliderValue)
+                            }
+                        },
+                        valueRange = 0f..1f,
+                        colors = SliderDefaults.colors(
+                            thumbColor = theme.accent,
+                            activeTrackColor = theme.accent,
+                            inactiveTrackColor = theme.secondaryText.copy(alpha = 0.35f),
+                        ),
+                        modifier = Modifier.fillMaxWidth(),
+                    )
+                }
+                IconButton(
+                    onClick = onNextChapter,
+                    enabled = hasNextChapter,
+                ) {
+                    Icon(
+                        imageVector = NextIcons.ChevronRight,
+                        contentDescription = stringResource(R.string.reader_next_chapter),
+                        tint = theme.text.copy(alpha = if (hasNextChapter) 1f else 0.35f),
+                    )
+                }
+                }
+                if (isDragging) {
+                    Box(
+                        modifier = Modifier
+                            .align(Alignment.TopCenter)
+                            .offset {
+                                IntOffset(
+                                    x = 0,
+                                    y = -bubbleHeightPx - with(density) { 20.dp.roundToPx() },
+                                )
+                            }
+                            .onSizeChanged { bubbleHeightPx = it.height }
+                            .background(
+                                color = Color.Black.copy(alpha = 0.7f),
+                                shape = CircleShape,
+                            )
+                            .padding(horizontal = 14.dp, vertical = 5.dp),
+                    ) {
+                        Text(
+                            text = "${(sliderValue * 100).roundToInt()}%",
+                            style = TextStyle(
+                                color = Color.White,
+                                fontSize = 14.sp,
+                            ),
+                            maxLines = 1,
+                        )
+                    }
+                }
+            }
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.Center,
+            ) {
+                TextButton(
+                    onClick = onToc,
+                    modifier = Modifier.weight(1f),
+                ) {
                     Icon(
                         imageVector = NextIcons.Toc,
                         contentDescription = null,
@@ -2236,7 +2429,10 @@ private fun BoxScope.ReaderBottomBar(
                     Spacer(modifier = Modifier.width(6.dp))
                     Text(text = stringResource(R.string.reader_toc), color = theme.text)
                 }
-                TextButton(onClick = onSettings) {
+                TextButton(
+                    onClick = onSettings,
+                    modifier = Modifier.weight(1f),
+                ) {
                     Icon(
                         imageVector = NextIcons.Settings,
                         contentDescription = null,
@@ -2246,23 +2442,13 @@ private fun BoxScope.ReaderBottomBar(
                     Spacer(modifier = Modifier.width(6.dp))
                     Text(text = stringResource(R.string.reader_settings), color = theme.text)
                 }
-                IconButton(
-                    onClick = onNextChapter,
-                    enabled = hasNextChapter,
-                ) {
-                    Icon(
-                        imageVector = NextIcons.ChevronRight,
-                        contentDescription = null,
-                        tint = theme.text.copy(alpha = if (hasNextChapter) 1f else 0.35f),
-                    )
-                }
             }
         }
     }
 }
 
 private val PageTopPadding = 36.dp
-private val PageBottomPadding = 14.dp
+private val PageBottomPadding = 28.dp
 private val PageFooterHeight = 22.dp
 // 正文与页头 / 页脚之间的呼吸间距（正文渲染区域上下各内缩这么多）。
 private val PageContentVerticalGap = 8.dp

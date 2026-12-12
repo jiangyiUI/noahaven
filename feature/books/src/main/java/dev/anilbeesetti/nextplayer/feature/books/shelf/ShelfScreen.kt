@@ -13,6 +13,7 @@ import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
@@ -804,18 +805,20 @@ private fun ShelfStatusBar(
     onSelect: (ShelfStatus) -> Unit,
     onCreateGroup: () -> Unit,
 ) {
+    // 加号单独占固定宽度，状态胶囊只在左侧区域滚动，避免滑到加号下面造成重叠。
     Row(
         modifier = Modifier
             .fillMaxWidth()
-            .padding(top = 20.dp, bottom = 12.dp),
-        verticalAlignment = Alignment.CenterVertically,
-        horizontalArrangement = Arrangement.spacedBy(8.dp),
+            .height(68.dp),
+        verticalAlignment = Alignment.Top,
     ) {
         val mainStatuses = listOf(ShelfStatus.ALL, ShelfStatus.UNREAD, ShelfStatus.READING, ShelfStatus.FINISHED)
         val allStatuses = if (removedCount > 0) mainStatuses + ShelfStatus.REMOVED else mainStatuses
         LazyRow(
-            modifier = Modifier.weight(1f),
-            contentPadding = PaddingValues(start = 16.dp),
+            modifier = Modifier
+                .weight(1f)
+                .fillMaxHeight(),
+            contentPadding = PaddingValues(start = 16.dp, top = 20.dp, bottom = 12.dp),
             horizontalArrangement = Arrangement.spacedBy(8.dp),
             verticalAlignment = Alignment.CenterVertically,
         ) {
@@ -837,8 +840,9 @@ private fun ShelfStatusBar(
                 )
             }
         }
+        Spacer(modifier = Modifier.width(16.dp))
         CreateGroupChip(
-            modifier = Modifier.padding(end = 16.dp),
+            modifier = Modifier.padding(top = 20.dp, end = 16.dp),
             onClick = onCreateGroup,
         )
     }
