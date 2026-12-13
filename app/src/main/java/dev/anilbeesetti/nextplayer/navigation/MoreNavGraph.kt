@@ -56,6 +56,7 @@ private fun Context.playHistoryMedia(video: Video) {
         startAudioPlayback(
             uris = listOf(element = uri),
             startUri = uri,
+            minimizeOnNavigateUp = true,
         )
     } else {
         startPlayback(uri = uri)
