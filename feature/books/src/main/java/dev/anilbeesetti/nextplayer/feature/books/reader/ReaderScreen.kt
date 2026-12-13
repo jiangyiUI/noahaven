@@ -688,22 +688,25 @@ private fun ReaderContent(
         ) {
             selectionLock.resetSessions()
             if (contentWidthPx <= 0 || contentHeightPx <= 0) return@LaunchedEffect
-            val paginator = ChapterPaginator(
-                textMeasurer = textMeasurer,
-                bodyStyle = bodyStyle,
-                headingStyle = headingStyle,
-                widthPx = contentWidthPx,
-                heightPx = contentHeightPx,
-                paragraphSpacingPx = paragraphSpacingPx,
-                headingSpacingPx = headingSpacingPx,
-                imageAspect = content::imageAspect,
-                firstLineIndent = settings.firstLineIndent,
-                justifyText = settings.justifyText,
-            )
-            val created = ReaderPager(content = content, paginator = paginator)
             val (chapter, offset) = latestPosition.value
-            if (!created.openAt(chapterIndex = chapter, charOffset = offset)) {
-                created.open(chapterIndex = 0, charOffset = 0)
+            val (paginator, created) = withContext(Dispatchers.Default) {
+                val paginator = ChapterPaginator(
+                    textMeasurer = textMeasurer,
+                    bodyStyle = bodyStyle,
+                    headingStyle = headingStyle,
+                    widthPx = contentWidthPx,
+                    heightPx = contentHeightPx,
+                    paragraphSpacingPx = paragraphSpacingPx,
+                    headingSpacingPx = headingSpacingPx,
+                    imageAspect = content::imageAspect,
+                    firstLineIndent = settings.firstLineIndent,
+                    justifyText = settings.justifyText,
+                )
+                val created = ReaderPager(content = content, paginator = paginator)
+                if (!created.openAt(chapterIndex = chapter, charOffset = offset)) {
+                    created.open(chapterIndex = 0, charOffset = 0)
+                }
+                paginator to created
             }
             paginatorState = paginator
             pager = created

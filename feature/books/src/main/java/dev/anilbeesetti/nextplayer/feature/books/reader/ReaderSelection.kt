@@ -76,6 +76,8 @@ internal class ReaderSelectionLock {
     }
 
     fun resetSessions() {
+        // 进书初始化也会调用这里。没有选区时不需要让所有页面因代数变化而重组。
+        if (!active && owner == null) return
         owner = null
         active = false
         generation++
@@ -110,13 +112,16 @@ internal class ReaderSelectionState {
     fun setLayout(index: Int, layout: TextLayoutResult) {
         layouts[index] = layout
         sourceTexts[index] = layout.layoutInput.text.text
-        geometryRevision++
+        // 未选择时没有任何手柄需要刷新，不能让每个文本块的首帧排版都触发 Compose 重组。
+        if (selection != null) geometryRevision++
     }
 
     fun setCoordinates(index: Int, coordinates: LayoutCoordinates) {
         this.coordinates[index] = coordinates
-        geometryRevision++
+        if (selection != null) geometryRevision++
     }
+
+    fun layoutForBlock(index: Int): TextLayoutResult? = layouts[index]
 
     fun remove(index: Int) {
         layouts.remove(index)
@@ -379,7 +384,6 @@ internal fun ReaderSelectableText(
     blockIndex: Int,
     highlightColor: Color,
 ) {
-    var layoutResult by remember { mutableStateOf<TextLayoutResult?>(null) }
     DisposableEffect(selectionState, blockIndex) {
         onDispose { selectionState.remove(blockIndex) }
     }
@@ -387,7 +391,6 @@ internal fun ReaderSelectableText(
         text = text,
         style = style,
         onTextLayout = { layout ->
-            layoutResult = layout
             selectionState.setLayout(blockIndex, layout)
         },
         modifier = Modifier
@@ -395,8 +398,8 @@ internal fun ReaderSelectableText(
                 selectionState.setCoordinates(blockIndex, coordinates)
             }
             .drawBehind {
-                val result = layoutResult ?: return@drawBehind
                 if (!selectionState.hasSelection) return@drawBehind
+                val result = selectionState.layoutForBlock(blockIndex) ?: return@drawBehind
                 val source = result.layoutInput.text.text
                 val range = selectionState.rangeForBlock(blockIndex, source.length) ?: return@drawBehind
                 val fontSize = style.fontSize.toPx()
@@ -427,11 +430,11 @@ internal fun ReaderSelectionOverlay(
     onSearchSelected: (String) -> Unit,
 ) {
     val density = LocalDensity.current
+    if (!state.hasSelection) return
     val handleRadius = with(density) { 7.dp.toPx() }
     val handles = ReaderSelectionEdge.entries.mapNotNull { state.handle(it, density) }
     val context = LocalContext.current
     var menuSize by remember { mutableStateOf(IntSize.Zero) }
-    if (!state.hasSelection) return
     val firstTop = handles.minOfOrNull { it.top } ?: 0f
     val menuHeight = menuSize.height.toFloat().takeIf { it > 0f } ?: with(density) { 48.dp.toPx() }
     val menuWidth = menuSize.width.toFloat().takeIf { it > 0f } ?: with(density) { 168.dp.toPx() }
