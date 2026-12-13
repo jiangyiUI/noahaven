@@ -390,6 +390,10 @@ private fun ReaderContent(
     var editingRule by remember { mutableStateOf<ChapterRule?>(null) }
     var revision by remember { mutableIntStateOf(0) }
     var pager by remember { mutableStateOf<ReaderPager?>(null) }
+    val selectionLock = remember { ReaderSelectionLock() }
+    BackHandler(enabled = selectionLock.active) {
+        selectionLock.resetSessions()
+    }
 
     // 上下连续滚动模式的滚动状态提升到这里：模式切换、键盘、外部导航都要能驱动它。
     val verticalListState = remember { LazyListState() }
@@ -437,6 +441,8 @@ private fun ReaderContent(
     }
 
     fun turnNext() {
+        if (selectionLock.active) return
+        selectionLock.resetSessions()
         val current = pager ?: return
         if (current.goNext()) {
             revision++
@@ -448,6 +454,8 @@ private fun ReaderContent(
     }
 
     fun turnPrevious() {
+        if (selectionLock.active) return
+        selectionLock.resetSessions()
         val current = pager ?: return
         if (current.goPrevious()) {
             revision++
@@ -457,6 +465,7 @@ private fun ReaderContent(
     }
 
     fun jumpToChapter(index: Int) {
+        selectionLock.resetSessions()
         val current = pager ?: return
         if (current.jumpToChapter(index)) {
             revision++
@@ -466,6 +475,7 @@ private fun ReaderContent(
     }
 
     fun jumpToBookmark(chapterIndex: Int, charOffset: Int) {
+        selectionLock.resetSessions()
         val current = pager ?: return
         if (current.openAt(chapterIndex = chapterIndex, charOffset = charOffset)) {
             revision++
@@ -562,6 +572,7 @@ private fun ReaderContent(
     }
 
     fun jumpToSearchResult(chapterIndex: Int, charOffset: Int) {
+        selectionLock.resetSessions()
         val current = pager ?: return
         if (current.openAt(chapterIndex = chapterIndex, charOffset = charOffset)) {
             revision++
@@ -571,6 +582,7 @@ private fun ReaderContent(
     }
 
     fun jumpToPageInChapter(progress: Float) {
+        selectionLock.resetSessions()
         val current = pager ?: return
         if (current.jumpToPageInChapter(progress)) {
             revision++
@@ -580,6 +592,7 @@ private fun ReaderContent(
     }
 
     fun jumpToBookPercent(percent: Float) {
+        selectionLock.resetSessions()
         val current = pager ?: return
         if (current.jumpToPercent(percent)) {
             revision++
@@ -594,6 +607,16 @@ private fun ReaderContent(
         if (q.isEmpty()) return
         viewModel.addReaderSearchQuery(q)
         performSearch(searchQuery)
+    }
+
+    fun searchSelectedText(rawQuery: String) {
+        val query = rawQuery.trim()
+        if (query.isEmpty()) return
+        searchQuery = query
+        showSearch = true
+        barsVisible = false
+        viewModel.addReaderSearchQuery(query)
+        performSearch(query)
     }
 
     fun jumpToPreviousChapter() {
@@ -663,6 +686,7 @@ private fun ReaderContent(
             content,
             textMeasurer,
         ) {
+            selectionLock.resetSessions()
             if (contentWidthPx <= 0 || contentHeightPx <= 0) return@LaunchedEffect
             val paginator = ChapterPaginator(
                 textMeasurer = textMeasurer,
@@ -701,6 +725,7 @@ private fun ReaderContent(
         val uiScope = rememberCoroutineScope()
         // 切入垂直模式时触发一次滚动位置恢复（pager 实例在模式切换间保持不变，位置不会丢）。
         LaunchedEffect(settings.pageTurn) {
+            selectionLock.resetSessions()
             if (settings.pageTurn == ReaderPageTurn.VERTICAL) verticalNavToken++
         }
 
@@ -710,6 +735,7 @@ private fun ReaderContent(
                 .focusRequester(focusRequester)
                 .onPreviewKeyEvent { event ->
                     if (event.type != KeyEventType.KeyDown) return@onPreviewKeyEvent false
+                    if (selectionLock.active) return@onPreviewKeyEvent true
                     when (event.key) {
                         Key.DirectionLeft, Key.PageUp -> {
                             if (isVertical) {
@@ -733,10 +759,11 @@ private fun ReaderContent(
                     }
                 }
                 .focusable()
-                .pointerInput(settings.pageTurn, settings.oneHandMode) {
+                .pointerInput(settings.pageTurn, settings.oneHandMode, selectionLock.active) {
                     // 垂直模式：单击 / 滚动 / 翻章全部由内部 LazyColumn 处理，外层不再拦截，
                     // 否则会与列表的跟手滚动冲突。
-                    if (settings.pageTurn == ReaderPageTurn.VERTICAL ||
+                    if (selectionLock.active ||
+                        settings.pageTurn == ReaderPageTurn.VERTICAL ||
                         settings.pageTurn == ReaderPageTurn.COVER ||
                         settings.pageTurn == ReaderPageTurn.CURL
                     ) {
@@ -758,8 +785,9 @@ private fun ReaderContent(
                         }
                     }
                 }
-                .pointerInput(settings.pageTurn) {
-                    if (settings.pageTurn == ReaderPageTurn.VERTICAL ||
+                .pointerInput(settings.pageTurn, selectionLock.active) {
+                    if (selectionLock.active ||
+                        settings.pageTurn == ReaderPageTurn.VERTICAL ||
                         settings.pageTurn == ReaderPageTurn.COVER ||
                         settings.pageTurn == ReaderPageTurn.CURL
                     ) {
@@ -808,6 +836,8 @@ private fun ReaderContent(
                     justifyText = settings.justifyText,
                     showChapterTitle = settings.showChapterTitle,
                     showTimeBattery = settings.showTimeBattery,
+                    selectionLock = selectionLock,
+                    onSearchSelected = ::searchSelectedText,
                     onPositionSaved = ::onVerticalPositionChanged,
                     onGoNextChapter = ::turnNext,
                     onGoPrevChapter = ::turnPrevious,
@@ -838,6 +868,8 @@ private fun ReaderContent(
                     justifyText = settings.justifyText,
                     showChapterTitle = settings.showChapterTitle,
                     showTimeBattery = settings.showTimeBattery,
+                    selectionLock = selectionLock,
+                    onSearchSelected = ::searchSelectedText,
                 )
             } else if (settings.pageTurn != ReaderPageTurn.CURL) {
             AnimatedContent(
@@ -908,6 +940,9 @@ private fun ReaderContent(
                     justifyText = settings.justifyText,
                     showChapterTitle = settings.showChapterTitle,
                     showTimeBattery = settings.showTimeBattery,
+                    selectionLock = selectionLock,
+                    selectionEnabled = target == snapshot,
+                    onSearchSelected = ::searchSelectedText,
                 )
             }
             }
@@ -939,11 +974,14 @@ private fun ReaderContent(
                     justifyText = settings.justifyText,
                     showChapterTitle = settings.showChapterTitle,
                     showTimeBattery = settings.showTimeBattery,
+                    selectionLock = selectionLock,
+                    onSearchSelected = ::searchSelectedText,
                 )
             }
         }
 
         if (showToc) {
+
             ReaderTocSheet(
                 theme = theme,
                 content = content,
@@ -1346,6 +1384,9 @@ private fun PageBlockContent(
     firstLineIndent: Boolean,
     justifyText: Boolean,
     content: BookContent,
+    selectionState: ReaderSelectionState? = null,
+    blockIndex: Int = -1,
+    selectionHighlight: Color = Color.Transparent,
 ) {
     when (block) {
         is PageBlock.Heading -> {
@@ -1381,10 +1422,20 @@ private fun PageBlockContent(
                     else -> AnnotatedString(text = block.text)
                 }
             }
-            Text(
-                text = annotated,
-                style = bodyStyle,
-            )
+            if (selectionState != null) {
+                ReaderSelectableText(
+                    text = annotated,
+                    style = bodyStyle,
+                    selectionState = selectionState,
+                    blockIndex = blockIndex,
+                    highlightColor = selectionHighlight,
+                )
+            } else {
+                Text(
+                    text = annotated,
+                    style = bodyStyle,
+                )
+            }
             if (!isLast) {
                 Spacer(modifier = Modifier.height(paragraphSpacing))
             }
@@ -1411,7 +1462,7 @@ internal suspend fun PointerInputScope.detectReaderTapGestures(
         val up = withTimeoutOrNull(viewConfiguration.longPressTimeoutMillis) {
             waitForUpOrCancellation()
         }
-        if (up != null) {
+        if (up != null && !up.isConsumed) {
             onTap(up.position)
         }
     }
@@ -1451,6 +1502,8 @@ private fun ReaderVerticalPager(
     justifyText: Boolean,
     showChapterTitle: Boolean,
     showTimeBattery: Boolean,
+    selectionLock: ReaderSelectionLock,
+    onSearchSelected: (String) -> Unit,
     onPositionSaved: (chapterIndex: Int, charOffset: Int) -> Unit,
     onGoNextChapter: () -> Unit,
     onGoPrevChapter: () -> Unit,
@@ -1460,6 +1513,16 @@ private fun ReaderVerticalPager(
 ) {
     val density = LocalDensity.current
     val scope = rememberCoroutineScope()
+    val selectionGeneration = selectionLock.generation
+    val selectionState = remember(selectionLock, chapterIndex) {
+        ReaderSelectionState().also { it.lock = selectionLock }
+    }
+    LaunchedEffect(selectionGeneration) {
+        selectionState.clear()
+    }
+    DisposableEffect(selectionState) {
+        onDispose { selectionState.clear() }
+    }
 
     val pages = remember(pager, chapterIndex) { pager.allPagesOfChapter(chapterIndex) }
     val items = remember(pages) {
@@ -1550,7 +1613,9 @@ private fun ReaderVerticalPager(
     Box(
         modifier = Modifier
             .fillMaxSize()
-            .pointerInput(oneScreenPx, barsVisible) {
+            .then(Modifier.readerSelectionGestures(selectionState))
+            .pointerInput(oneScreenPx, barsVisible, selectionLock.active) {
+                if (selectionLock.active) return@pointerInput
                 detectReaderTapGestures { offset ->
                     // 上下栏展开时，点正文任意位置先收起菜单，不触发滚动。
                     if (barsVisible) {
@@ -1572,6 +1637,7 @@ private fun ReaderVerticalPager(
     ) {
         LazyColumn(
             state = listState,
+            userScrollEnabled = !selectionLock.active,
             modifier = Modifier
                 .fillMaxSize()
                 .nestedScroll(overscrollConnection)
@@ -1603,6 +1669,9 @@ private fun ReaderVerticalPager(
                     firstLineIndent = firstLineIndent,
                     justifyText = justifyText,
                     content = content,
+                    selectionState = if (item.block is PageBlock.Text) selectionState else null,
+                    blockIndex = index,
+                    selectionHighlight = theme.text.copy(alpha = 0.25f),
                 )
             }
         }
@@ -1637,6 +1706,12 @@ private fun ReaderVerticalPager(
                 )
             }
         }
+
+        ReaderSelectionOverlay(
+            state = selectionState,
+            theme = theme,
+            onSearchSelected = onSearchSelected,
+        )
 
         Row(
             modifier = Modifier
@@ -1717,6 +1792,8 @@ private fun CoverPageReader(
     justifyText: Boolean,
     showChapterTitle: Boolean,
     showTimeBattery: Boolean,
+    selectionLock: ReaderSelectionLock,
+    onSearchSelected: (String) -> Unit,
 ) {
     val coroutineScope = rememberCoroutineScope()
 
@@ -1809,7 +1886,8 @@ private fun CoverPageReader(
                 containerWidth = it.width.toFloat()
                 containerHeight = it.height.toFloat()
             }
-            .pointerInput(pager, oneHandMode, barsVisible) {
+            .pointerInput(pager, oneHandMode, barsVisible, selectionLock.active) {
+                if (selectionLock.active) return@pointerInput
                 detectReaderTapGestures { tapOffset ->
                     if (settleJob?.isActive == true) return@detectReaderTapGestures
                     // 上下栏展开时，点正文任意位置先收起菜单，不触发左右翻页。
@@ -1827,7 +1905,8 @@ private fun CoverPageReader(
                     }
                 }
             }
-            .pointerInput(pager) {
+            .pointerInput(pager, selectionLock.active) {
+                if (selectionLock.active) return@pointerInput
                 detectHorizontalDragGestures(
                     onDragStart = {
                         settleJob?.cancel()
@@ -1915,6 +1994,7 @@ private fun CoverPageReader(
                 showTimeBattery = showTimeBattery,
                 // 下层预览页同样绘制页脚，翻页过程中也能看到目标页的页码 / 时间电量。
                 showFooter = true,
+                selectionEnabled = false,
             )
         }
 
@@ -1950,6 +2030,8 @@ private fun CoverPageReader(
                 justifyText = justifyText,
                 showChapterTitle = showChapterTitle,
                 showTimeBattery = showTimeBattery,
+                selectionLock = selectionLock,
+                selectionEnabled = dragDir == null,
             )
         }
     }
@@ -2014,8 +2096,30 @@ internal fun ReaderPageLayout(
     showTimeBattery: Boolean,
     // 是否绘制底部页脚（全书进度 / 时间电量）。覆盖翻页时下层是被盖住的预览页，关掉页脚避免与上层重叠出现两个时间。
     showFooter: Boolean = true,
+    selectionLock: ReaderSelectionLock? = null,
+    selectionEnabled: Boolean = true,
+    onSearchSelected: (String) -> Unit = {},
 ) {
-    Box(modifier = Modifier.fillMaxSize()) {
+    val selectionGeneration = selectionLock?.generation ?: 0
+    val selectionState = remember(
+        selectionLock,
+        snapshot?.chapterIndex,
+        snapshot?.pageIndex,
+    ) {
+        ReaderSelectionState().also { it.lock = selectionLock }
+    }
+    LaunchedEffect(selectionGeneration) {
+        selectionState.clear()
+    }
+    DisposableEffect(selectionState) {
+        onDispose { selectionState.clear() }
+    }
+    val selectionModifier = if (selectionLock != null && selectionEnabled) {
+        Modifier.readerSelectionGestures(selectionState)
+    } else {
+        Modifier
+    }
+    Box(modifier = Modifier.fillMaxSize().then(selectionModifier)) {
         Column(
             modifier = Modifier
                 .fillMaxSize()
@@ -2039,6 +2143,9 @@ internal fun ReaderPageLayout(
                     firstLineIndent = firstLineIndent,
                     justifyText = justifyText,
                     content = content,
+                    selectionState = if (selectionLock != null && selectionEnabled && block is PageBlock.Text) selectionState else null,
+                    blockIndex = if (block is PageBlock.Text) index else -1,
+                    selectionHighlight = theme.text.copy(alpha = 0.25f),
                 )
             }
         }
@@ -2102,6 +2209,14 @@ internal fun ReaderPageLayout(
                     }
                 }
             }
+        }
+
+        if (selectionLock != null && selectionEnabled) {
+            ReaderSelectionOverlay(
+                state = selectionState,
+                theme = theme,
+                onSearchSelected = onSearchSelected,
+            )
         }
     }
 }
@@ -2545,8 +2660,8 @@ private fun BoxScope.ReaderBottomBar(
     }
 }
 
-private val PageTopPadding = 38.dp
-private val PageBottomPadding = 30.dp
-private val PageFooterHeight = 22.dp
+internal val PageTopPadding = 38.dp
+internal val PageBottomPadding = 30.dp
+internal val PageFooterHeight = 22.dp
 // 正文与页头 / 页脚之间的呼吸间距（正文渲染区域上下各内缩这么多）。
-private val PageContentVerticalGap = 8.dp
+internal val PageContentVerticalGap = 8.dp

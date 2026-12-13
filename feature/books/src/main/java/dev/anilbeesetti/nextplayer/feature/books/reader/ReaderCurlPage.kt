@@ -84,6 +84,8 @@ internal fun CurlPageReader(
     justifyText: Boolean,
     showChapterTitle: Boolean,
     showTimeBattery: Boolean,
+    selectionLock: ReaderSelectionLock,
+    onSearchSelected: (String) -> Unit,
 ) {
     val scope = rememberCoroutineScope()
 
@@ -128,7 +130,7 @@ internal fun CurlPageReader(
     }
 
     // 静止页 / 下层页：safe 区普通流，与 COVER 的文字层完全同构，天然避让系统栏。
-    val safePage: @Composable (ReaderSnapshot, Boolean) -> Unit = { snapshot, footer ->
+    val safePage: @Composable (ReaderSnapshot, Boolean, Boolean) -> Unit = { snapshot, footer, selectionEnabled ->
         ReaderPageLayout(
             snapshot = snapshot,
             content = content,
@@ -143,6 +145,9 @@ internal fun CurlPageReader(
             showChapterTitle = showChapterTitle,
             showTimeBattery = showTimeBattery,
             showFooter = footer,
+            selectionLock = selectionLock,
+            selectionEnabled = selectionEnabled,
+            onSearchSelected = onSearchSelected,
         )
     }
 
@@ -170,6 +175,9 @@ internal fun CurlPageReader(
                 justifyText = justifyText,
                 showChapterTitle = showChapterTitle,
                 showTimeBattery = showTimeBattery,
+                selectionLock = selectionLock,
+                selectionEnabled = false,
+                onSearchSelected = onSearchSelected,
             )
         }
     }
@@ -272,7 +280,8 @@ internal fun CurlPageReader(
                 val y = coords.positionInWindow().y
                 if (containerTopPx != y) containerTopPx = y
             }
-            .pointerInput(pager, oneHandMode, barsVisible, width, height, paperTop, paperBottom) {
+            .pointerInput(pager, oneHandMode, barsVisible, width, height, paperTop, paperBottom, selectionLock.active) {
+                if (selectionLock.active) return@pointerInput
                 detectReaderTapGestures { tap ->
                     if (barsVisible) {
                         onToggleBars()
@@ -292,7 +301,8 @@ internal fun CurlPageReader(
                     }
                 }
             }
-            .pointerInput(pager, width, height, paperTop, paperBottom) {
+            .pointerInput(pager, width, height, paperTop, paperBottom, selectionLock.active) {
+                if (selectionLock.active) return@pointerInput
                 var total = Offset.Zero
                 var start = Offset.Zero
                 var velocityX = 0f
@@ -410,13 +420,13 @@ internal fun CurlPageReader(
 
         // 1) 静止页：safe 区普通流，与 COVER / SLIDE 的文字层完全同构。
         if (!active) {
-            safePage(current, true)
+            safePage(current, true, true)
         }
 
         // 2) 翻页中露出的下层页：同样留在 safe 区普通流。CURL 的两层分别位于折痕两侧，
         //    页脚不会像 COVER 那样重叠，因此下层也正常绘制页脚（下一页页码 / 时间电量）。
         if (active && backSnapshot != null) {
-            safePage(backSnapshot, true)
+            safePage(backSnapshot, true, false)
         }
 
         // 3) 运动纸页：文字仍是 fillMaxSize 普通流，只按卷曲路径裁剪 / 镜像；
@@ -447,7 +457,7 @@ internal fun CurlPageReader(
                 CurlPageLayer(
                     path = geometry.stationaryPath,
                     background = theme.background,
-                    content = { safePage(frontSnapshot, true) },
+                    content = { safePage(frontSnapshot, true, false) },
                 )
 
                 CurlPageLayer(
@@ -458,7 +468,7 @@ internal fun CurlPageReader(
                     unitNormal = geometry.unitNormal,
                     shadowBand = geometry.shadowBand,
                     showBackShade = true,
-                    content = { safePage(frontSnapshot, true) },
+                    content = { safePage(frontSnapshot, true, false) },
                 )
             }
         }
