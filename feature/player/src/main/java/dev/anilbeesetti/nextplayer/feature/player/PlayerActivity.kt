@@ -1,14 +1,22 @@
 package dev.anilbeesetti.nextplayer.feature.player
 
+import android.animation.Animator
+import android.animation.AnimatorListenerAdapter
+import android.animation.ValueAnimator
 import android.annotation.SuppressLint
 import android.content.ComponentName
 import android.content.Intent
 import android.content.pm.ActivityInfo
 import android.graphics.Color
+import android.graphics.Outline
+import android.graphics.drawable.ColorDrawable
 import android.net.Uri
 import android.os.Bundle
 import android.util.Log
+import android.view.View
+import android.view.ViewOutlineProvider
 import android.view.WindowManager
+import android.view.animation.AnimationUtils
 import android.widget.Toast
 import androidx.activity.ComponentActivity
 import androidx.activity.SystemBarStyle
@@ -39,6 +47,7 @@ import dev.anilbeesetti.nextplayer.core.data.repository.PlaylistRepository
 import dev.anilbeesetti.nextplayer.core.data.repository.PreferencesRepository
 import dev.anilbeesetti.nextplayer.core.ui.R as coreUiR
 import dev.anilbeesetti.nextplayer.core.ui.theme.NextPlayerTheme
+import dev.anilbeesetti.nextplayer.feature.player.R
 import dev.anilbeesetti.nextplayer.feature.player.extensions.OpenDocumentAtInitialUri
 import dev.anilbeesetti.nextplayer.feature.player.extensions.OpenMultipleDocumentsAtInitialUri
 import dev.anilbeesetti.nextplayer.feature.player.extensions.uriToSubtitleConfiguration
@@ -77,6 +86,9 @@ import org.koin.android.ext.android.inject
 import org.koin.androidx.viewmodel.ext.android.viewModel
 import org.koin.core.parameter.parametersOf
 
+private const val MUSIC_CORNER_RADIUS_DP = 36f
+private const val MUSIC_TRANSITION_DURATION_MILLIS = 300L
+
 internal fun shouldResumeExistingPlayback(
     returningFromBackground: Boolean,
     isRequestedUriCurrent: Boolean,
@@ -110,6 +122,8 @@ class PlayerActivity : ComponentActivity() {
     private var backgroundLaunchAccepted = false
     private var activityCreated = false
     private var backgroundControllerFuture: ListenableFuture<MediaController>? = null
+    private var cornerAnimator: ValueAnimator? = null
+    private var playerCornerRadius = 0f
 
     private var mediaController by mutableStateOf<MediaController?>(null)
     private var playerApi by mutableStateOf(PlayerApi(Intent()))
@@ -211,7 +225,11 @@ class PlayerActivity : ComponentActivity() {
 
     override fun onCreate(savedInstanceState: Bundle?) {
         val request = PlayerApi(intent)
-        if (request.launchInBackground) setTheme(R.style.NextPlayer_Background)
+        if (request.launchInBackground) {
+            setTheme(R.style.NextPlayer_Background)
+        } else if (request.audioOnly && request.minimizeOnNavigateUp) {
+            setTheme(R.style.NextPlayer_Music)
+        }
         super.onCreate(savedInstanceState)
         activityCreated = true
         playerApi = request
@@ -241,6 +259,15 @@ class PlayerActivity : ComponentActivity() {
         enableEdgeToEdge(
             statusBarStyle = SystemBarStyle.dark(Color.TRANSPARENT),
             navigationBarStyle = SystemBarStyle.dark(Color.TRANSPARENT),
+        )
+        window.setBackgroundDrawable(
+            ColorDrawable(
+                if (request.audioOnly && request.minimizeOnNavigateUp) {
+                    Color.TRANSPARENT
+                } else {
+                    Color.BLACK
+                },
+            ),
         )
 
         viewModel.output = playerOutput()
@@ -286,6 +313,13 @@ class PlayerActivity : ComponentActivity() {
                 }
             }
         }
+        if (request.resumeExistingPlayback && request.minimizeOnNavigateUp) {
+            val initialRadius = MUSIC_CORNER_RADIUS_DP * resources.displayMetrics.density
+            setPlayerCornerRadius(initialRadius)
+            window.decorView.post {
+                animatePlayerCorners(from = initialRadius, to = 0f)
+            }
+        }
     }
 
     private fun connectBackgroundController() {
@@ -313,6 +347,8 @@ class PlayerActivity : ComponentActivity() {
     }
 
     override fun onDestroy() {
+        cornerAnimator?.cancel()
+        cornerAnimator = null
         backgroundControllerFuture?.let {
             MediaController.releaseFuture(it)
             mediaController = null
@@ -325,7 +361,12 @@ class PlayerActivity : ComponentActivity() {
         navigateUp = {
             if (playerApi.audioOnly && playerApi.minimizeOnNavigateUp) {
                 playInBackground = true
+                animatePlayerCorners(
+                    from = 0f,
+                    to = MUSIC_CORNER_RADIUS_DP * resources.displayMetrics.density,
+                )
                 finish()
+                overridePendingTransition(0, R.anim.music_player_minimize_exit)
             } else {
                 finishAndStopPlayerSession()
             }
@@ -829,6 +870,57 @@ class PlayerActivity : ComponentActivity() {
     private fun finishAndStopPlayerSession() {
         finish()
         mediaController?.stopPlayerSession()
+    }
+
+    private fun animatePlayerCorners(from: Float, to: Float) {
+        cornerAnimator?.cancel()
+        val contentView = findViewById<View>(android.R.id.content) ?: return
+        setPlayerCornerRadius(from)
+        cornerAnimator = ValueAnimator.ofFloat(from, to).apply {
+            duration = MUSIC_TRANSITION_DURATION_MILLIS
+            interpolator = AnimationUtils.loadInterpolator(
+                this@PlayerActivity,
+                R.interpolator.music_player_ease_in_out,
+            )
+            addUpdateListener { animation ->
+                setPlayerCornerRadius(animation.animatedValue as Float)
+            }
+            addListener(object : AnimatorListenerAdapter() {
+                override fun onAnimationEnd(animation: Animator) {
+                    setPlayerCornerRadius(to)
+                    cornerAnimator = null
+                }
+
+                override fun onAnimationCancel(animation: Animator) {
+                    cornerAnimator = null
+                }
+            })
+            start()
+        }
+        contentView.clipToOutline = true
+    }
+
+    private fun setPlayerCornerRadius(radius: Float) {
+        playerCornerRadius = radius
+        val contentView = findViewById<View>(android.R.id.content) ?: return
+        if (radius <= 0f) {
+            contentView.outlineProvider = ViewOutlineProvider.BACKGROUND
+            contentView.clipToOutline = false
+            return
+        }
+        contentView.outlineProvider = object : ViewOutlineProvider() {
+            override fun getOutline(view: View, outline: Outline) {
+                outline.setRoundRect(
+                    0,
+                    0,
+                    view.width,
+                    view.height,
+                    playerCornerRadius,
+                )
+            }
+        }
+        contentView.clipToOutline = true
+        contentView.invalidateOutline()
     }
 
     override fun onWindowAttributesChanged(params: WindowManager.LayoutParams?) {

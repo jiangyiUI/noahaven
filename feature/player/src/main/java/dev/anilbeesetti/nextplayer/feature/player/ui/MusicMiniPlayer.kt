@@ -2,6 +2,9 @@
 
 package dev.anilbeesetti.nextplayer.feature.player.ui
 
+import android.app.Activity
+import android.content.Context
+import android.content.ContextWrapper
 import android.content.Intent
 import android.graphics.Bitmap
 import androidx.compose.animation.core.Animatable
@@ -53,6 +56,7 @@ import dev.anilbeesetti.nextplayer.core.media.services.AudioArtwork
 import dev.anilbeesetti.nextplayer.core.ui.R
 import dev.anilbeesetti.nextplayer.core.ui.designsystem.NextIcons
 import dev.anilbeesetti.nextplayer.feature.player.PlayerActivity
+import dev.anilbeesetti.nextplayer.feature.player.R as PlayerR
 import dev.anilbeesetti.nextplayer.feature.player.extensions.isMusicSession
 import dev.anilbeesetti.nextplayer.feature.player.service.MusicPlaybackSession
 import dev.anilbeesetti.nextplayer.feature.player.service.stopPlayerSession
@@ -352,7 +356,7 @@ private fun MiniIconButton(
     }
 }
 
-private fun android.content.Context.openMusicPlayer(controller: MediaController) {
+private fun Context.openMusicPlayer(controller: MediaController) {
     val currentItem = controller.currentMediaItem ?: return
     val currentUri = currentItem.localConfiguration?.uri ?: return
     val uris = List(controller.mediaItemCount) { index ->
@@ -365,4 +369,14 @@ private fun android.content.Context.openMusicPlayer(controller: MediaController)
         .putExtra("video_list_is_explicit", true)
         .putParcelableArrayListExtra(PlayerApi.API_PLAYLIST, ArrayList(uris))
     startActivity(intent)
+    findActivity()?.let { activity ->
+        @Suppress("DEPRECATION")
+        activity.overridePendingTransition(PlayerR.anim.music_player_restore_enter, 0)
+    }
+}
+
+private tailrec fun Context.findActivity(): Activity? = when (this) {
+    is Activity -> this
+    is ContextWrapper -> baseContext.findActivity()
+    else -> null
 }
