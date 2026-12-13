@@ -65,6 +65,7 @@ import dev.anilbeesetti.nextplayer.core.common.extensions.isTelevision
 import dev.anilbeesetti.nextplayer.core.common.service.system.SystemService
 import dev.anilbeesetti.nextplayer.core.media.services.MediaOperationsService
 import dev.anilbeesetti.nextplayer.core.data.repository.PreferencesRepository
+import dev.anilbeesetti.nextplayer.core.model.AppTheme
 import dev.anilbeesetti.nextplayer.core.model.MediaLibraryTab
 import dev.anilbeesetti.nextplayer.core.model.ThemeConfig
 import dev.anilbeesetti.nextplayer.core.ui.components.LocalNavigationBottomPadding
@@ -160,7 +161,7 @@ class MainActivity : FragmentActivity() {
             NextPlayerTheme(
                 darkTheme = shouldUseDarkTheme,
                 highContrastDarkTheme = shouldUseHighContrastDarkTheme(state = state),
-                dynamicColor = shouldUseDynamicTheming(state = state),
+                appTheme = shouldUseAppTheme(state = state),
             ) {
                 Surface(
                     modifier = Modifier.fillMaxSize(),
@@ -466,11 +467,9 @@ fun shouldUseHighContrastDarkTheme(state: MainActivityUiState): Boolean = when (
     is MainActivityUiState.Success -> state.preferences.useHighContrastDarkTheme
 }
 
-/**
- * Returns `true` if the dynamic color is disabled, as a function of the [state].
- */
+/** 当前选择的应用配色；加载期间使用 mpvRx Lavender。 */
 @Composable
-fun shouldUseDynamicTheming(state: MainActivityUiState): Boolean = when (state) {
-    MainActivityUiState.Loading -> false
-    is MainActivityUiState.Success -> state.preferences.useDynamicColors
+fun shouldUseAppTheme(state: MainActivityUiState): AppTheme = when (state) {
+    MainActivityUiState.Loading -> AppTheme.LAVENDER
+    is MainActivityUiState.Success -> state.preferences.appTheme
 }

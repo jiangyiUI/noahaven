@@ -2,6 +2,7 @@ package dev.anilbeesetti.nextplayer.settings.screens.appearance
 
 import androidx.activity.compose.BackHandler
 import androidx.annotation.StringRes
+import androidx.compose.foundation.isSystemInDarkTheme
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -43,7 +44,6 @@ import dev.anilbeesetti.nextplayer.core.ui.components.tvFocusDown
 import dev.anilbeesetti.nextplayer.core.ui.components.tvListFocus
 import dev.anilbeesetti.nextplayer.core.ui.designsystem.NextIcons
 import dev.anilbeesetti.nextplayer.core.ui.theme.NextPlayerTheme
-import dev.anilbeesetti.nextplayer.core.ui.theme.supportsDynamicTheming
 import dev.anilbeesetti.nextplayer.settings.composables.OptionsDialog
 import dev.anilbeesetti.nextplayer.settings.extensions.name
 import sh.calvin.reorderable.ReorderableColumn
@@ -128,19 +128,23 @@ private fun AppearancePreferencesScreenContent(
                     onClick = {
                         onAction(AppearancePreferencesEvent.ToggleUseHighContrastDarkTheme)
                     },
-                    isLastItem = !supportsDynamicTheming(),
+                    isLastItem = true,
                 )
-                if (supportsDynamicTheming()) {
-                    PreferenceSwitch(
-                        title = stringResource(id = R.string.dynamic_theme),
-                        description = stringResource(id = R.string.dynamic_theme_description),
-                        icon = NextIcons.Appearance,
-                        isChecked = state.preferences.useDynamicColors,
-                        onClick = { onAction(AppearancePreferencesEvent.ToggleUseDynamicColors) },
-                        isLastItem = true,
-                    )
-                }
             }
+
+            ListSectionTitle(text = stringResource(R.string.app_theme))
+            val darkThemePreview = when (state.preferences.themeConfig) {
+                ThemeConfig.SYSTEM -> isSystemInDarkTheme()
+                ThemeConfig.OFF -> false
+                ThemeConfig.ON -> true
+            }
+            AppThemePicker(
+                selectedTheme = state.preferences.appTheme,
+                darkTheme = darkThemePreview,
+                onThemeSelected = { theme ->
+                    onAction(AppearancePreferencesEvent.UpdateAppTheme(theme))
+                },
+            )
 
             // 跟随用户在底栏拖好的顺序：遍历已保存的 topLevelDestinationOrder，取出匹配的可切换
             // 按钮（跳过「更多」）；顺序里缺失的兜底补到末尾（sanitize 后理论上不会缺）。

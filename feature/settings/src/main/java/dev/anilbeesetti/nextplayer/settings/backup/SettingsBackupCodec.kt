@@ -1,5 +1,6 @@
 package dev.anilbeesetti.nextplayer.settings.backup
 
+import dev.anilbeesetti.nextplayer.core.model.AppTheme
 import dev.anilbeesetti.nextplayer.core.model.ApplicationPreferences
 import dev.anilbeesetti.nextplayer.core.model.NetworkConnection
 import dev.anilbeesetti.nextplayer.core.model.NetworkProtocol
@@ -128,26 +129,37 @@ internal class SettingsBackupCodec(private val subtitleEncodings: Set<String>) {
         applicationPreferences: ApplicationPreferences,
         playerPreferences: PlayerPreferences,
         networkConnections: List<NetworkConnection>,
-    ): ImportedSettings = ImportedSettings(
-        applicationPreferences = merge(
-            applicationPreferences,
-            content["applicationPreferences"],
-        ),
-        playerPreferences = merge(
-            playerPreferences,
-            content["playerPreferences"],
-        ),
-        networkConnections = mergeConnections(
-            content["networkConnections"],
-            networkConnections,
-        ),
-        sshKeys = (content["sshKeys"] as? JsonObject).orEmpty().mapNotNull { (name, value) ->
-            (value as? JsonPrimitive)?.takeIf { it.isString }?.content?.let { name to it }
-        }.toMap(),
-        customThemes = decodeCustomThemes(content["customThemes"]),
-        readerSettings = decodeReaderSettings(content["readerSettings"]),
-        bookShelf = decodeBookShelf(content["bookShelf"]),
-    )
+    ): ImportedSettings {
+        val applicationFields = content["applicationPreferences"] as? JsonObject
+        val migratedApplicationFields = applicationFields?.takeIf { "appTheme" !in it }?.let { fields ->
+            val theme = fields["useDynamicColors"]?.let { value ->
+                (value as? JsonPrimitive)?.booleanOrNull?.let { dynamic ->
+                    if (dynamic) AppTheme.DYNAMIC else AppTheme.LAVENDER
+                }
+            } ?: applicationPreferences.appTheme
+            JsonObject(fields + ("appTheme" to JsonPrimitive(theme.name)))
+        } ?: applicationFields
+        return ImportedSettings(
+            applicationPreferences = merge(
+                applicationPreferences,
+                migratedApplicationFields,
+            ),
+            playerPreferences = merge(
+                playerPreferences,
+                content["playerPreferences"],
+            ),
+            networkConnections = mergeConnections(
+                content["networkConnections"],
+                networkConnections,
+            ),
+            sshKeys = (content["sshKeys"] as? JsonObject).orEmpty().mapNotNull { (name, value) ->
+                (value as? JsonPrimitive)?.takeIf { it.isString }?.content?.let { name to it }
+            }.toMap(),
+            customThemes = decodeCustomThemes(content["customThemes"]),
+            readerSettings = decodeReaderSettings(content["readerSettings"]),
+            bookShelf = decodeBookShelf(content["bookShelf"]),
+        )
+    }
 
     private fun decodeCustomThemes(element: JsonElement?): List<ReaderTheme.Custom> {
         val array = element as? JsonArray ?: return emptyList()

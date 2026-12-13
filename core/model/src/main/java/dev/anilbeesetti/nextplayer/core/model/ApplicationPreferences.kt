@@ -1,5 +1,7 @@
 package dev.anilbeesetti.nextplayer.core.model
 
+import kotlinx.serialization.EncodeDefault
+import kotlinx.serialization.ExperimentalSerializationApi
 import kotlinx.serialization.Serializable
 
 @Serializable
@@ -8,7 +10,12 @@ data class ApplicationPreferences(
     val sortOrder: Sort.Order = Sort.Order.ASCENDING,
     val themeConfig: ThemeConfig = ThemeConfig.SYSTEM,
     val useHighContrastDarkTheme: Boolean = false,
-    val useDynamicColors: Boolean = true,
+    // 必须显式持久化默认的薰衣草，否则读取时会因字段缺失被误判为旧数据并迁移成动态取色。
+    @OptIn(ExperimentalSerializationApi::class)
+    @EncodeDefault
+    val appTheme: AppTheme = AppTheme.LAVENDER,
+    /** 旧版动态开关仅用于数据迁移；实际配色以 appTheme 为准。 */
+    val useDynamicColors: Boolean = false,
     /** 首页底栏按钮顺序，保存目标枚举名称；旧数据的空列表回退到默认顺序。 */
     val topLevelDestinationOrder: List<String> = emptyList(),
     /** 首页底栏中被隐藏的按钮（存目标枚举名称，不含「更多」）；默认空 = 全部显示。 */

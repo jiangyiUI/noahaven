@@ -13,6 +13,7 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.staticCompositionLocalOf
 import androidx.compose.ui.platform.LocalContext
+import dev.anilbeesetti.nextplayer.core.model.AppTheme
 
 /** 当前实际生效的是否深色，阅读页据此在浅色/深色主题里取一套。 */
 val LocalDarkTheme = staticCompositionLocalOf { false }
@@ -249,11 +250,11 @@ private val highContrastDarkColorScheme = darkColorScheme(
 fun NextPlayerTheme(
     darkTheme: Boolean = isSystemInDarkTheme(),
     highContrastDarkTheme: Boolean = false,
-    dynamicColor: Boolean = true,
+    appTheme: AppTheme = AppTheme.LAVENDER,
     content: @Composable () -> Unit,
 ) {
     val colorScheme = when {
-        dynamicColor && supportsDynamicTheming() -> {
+        appTheme.isDynamic && supportsDynamicTheming() -> {
             val context = LocalContext.current
             when {
                 darkTheme && highContrastDarkTheme -> dynamicDarkColorScheme(
@@ -276,21 +277,14 @@ fun NextPlayerTheme(
             }
         }
 
-        darkTheme && highContrastDarkTheme -> darkScheme.copy(
-            background = backgroundPureBlack,
-            surface = surfacePureBlack,
-            surfaceDim = surfaceDimPureBlack,
-            surfaceBright = surfaceBrightPureBlack,
-            surfaceContainerLowest = surfaceContainerLowestPureBlack,
-            surfaceContainerLow = surfaceContainerLowPureBlack,
-            surfaceContainer = surfaceContainerPureBlack,
-            surfaceContainerHigh = surfaceContainerHighPureBlack,
-            surfaceContainerHighest = surfaceContainerHighestPureBlack,
-        )
-
-        darkTheme -> darkScheme
-
-        else -> lightScheme
+        else -> {
+            val scheme = appTheme.colorScheme(darkTheme)
+            if (darkTheme && highContrastDarkTheme) {
+                scheme.withPureBlackSurfaces()
+            } else {
+                scheme
+            }
+        }
     }
 
     CompositionLocalProvider(LocalDarkTheme provides darkTheme) {

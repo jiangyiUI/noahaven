@@ -3,6 +3,7 @@ package dev.anilbeesetti.nextplayer.settings.screens.appearance
 import androidx.compose.runtime.Stable
 import androidx.lifecycle.viewModelScope
 import dev.anilbeesetti.nextplayer.core.data.repository.PreferencesRepository
+import dev.anilbeesetti.nextplayer.core.model.AppTheme
 import dev.anilbeesetti.nextplayer.core.model.ApplicationPreferences
 import dev.anilbeesetti.nextplayer.core.model.ThemeConfig
 import dev.anilbeesetti.nextplayer.core.ui.base.MviViewModel
@@ -53,7 +54,7 @@ class AppearancePreferencesViewModel(
 
             is AppearancePreferencesEvent.UpdateThemeConfig -> updateThemeConfig(action.themeConfig)
 
-            is AppearancePreferencesEvent.ToggleUseDynamicColors -> toggleUseDynamicColors()
+            is AppearancePreferencesEvent.UpdateAppTheme -> updateAppTheme(action.theme)
 
             is AppearancePreferencesEvent.ToggleUseHighContrastDarkTheme ->
                 toggleUseHighContrastDarkTheme()
@@ -92,10 +93,13 @@ class AppearancePreferencesViewModel(
         }
     }
 
-    private fun toggleUseDynamicColors() {
+    private fun updateAppTheme(theme: AppTheme) {
         viewModelScope.launch {
             preferencesRepository.updateApplicationPreferences {
-                it.copy(useDynamicColors = !it.useDynamicColors)
+                it.copy(
+                    appTheme = theme,
+                    useDynamicColors = theme == AppTheme.DYNAMIC,
+                )
             }
         }
     }
@@ -174,7 +178,7 @@ sealed interface AppearancePreferencesEvent {
     data class ShowDialog(val value: AppearancePreferenceDialog?) : AppearancePreferencesEvent
     data object ToggleDarkTheme : AppearancePreferencesEvent
     data class UpdateThemeConfig(val themeConfig: ThemeConfig) : AppearancePreferencesEvent
-    data object ToggleUseDynamicColors : AppearancePreferencesEvent
+    data class UpdateAppTheme(val theme: AppTheme) : AppearancePreferencesEvent
     data object ToggleUseHighContrastDarkTheme : AppearancePreferencesEvent
     data class ToggleTopLevelDestination(val name: String) : AppearancePreferencesEvent
     data class UpdateTopLevelDestinationOrder(val order: List<String>) : AppearancePreferencesEvent
