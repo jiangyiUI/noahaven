@@ -44,6 +44,7 @@ import dev.anilbeesetti.nextplayer.feature.player.extensions.OpenMultipleDocumen
 import dev.anilbeesetti.nextplayer.feature.player.extensions.uriToSubtitleConfiguration
 import dev.anilbeesetti.nextplayer.feature.player.model.DecoderMode
 import dev.anilbeesetti.nextplayer.feature.player.service.CustomCommands
+import dev.anilbeesetti.nextplayer.feature.player.service.MusicPlaybackSession
 import dev.anilbeesetti.nextplayer.feature.player.service.PlayerService
 import dev.anilbeesetti.nextplayer.feature.player.service.addAudioTrack
 import dev.anilbeesetti.nextplayer.feature.player.service.addSubtitleTrack
@@ -321,7 +322,14 @@ class PlayerActivity : ComponentActivity() {
     }
 
     private fun playerOutput() = PlayerViewModel.Output(
-        navigateUp = ::finishAndStopPlayerSession,
+        navigateUp = {
+            if (playerApi.audioOnly && playerApi.minimizeOnNavigateUp) {
+                playInBackground = true
+                finish()
+            } else {
+                finishAndStopPlayerSession()
+            }
+        },
         selectSubtitle = ::selectSubtitle,
         selectDualSubtitle = ::selectDualSubtitles,
         selectAudio = ::selectAudio,
@@ -508,6 +516,7 @@ class PlayerActivity : ComponentActivity() {
             return
         }
         val uri = intent.data ?: return
+        if (!playerApi.audioOnly) MusicPlaybackSession.clear()
 
         if (isIntentNew) {
             currentSubtitleScaleMediaId = null
@@ -524,6 +533,11 @@ class PlayerActivity : ComponentActivity() {
             playerApi.isApiAccess || intent.hasExtra(PlayerApi.API_PLAYLIST) ||
                 intent.hasExtra(PlaylistPlaybackContract.EXTRA_PLAYLIST_ID)
         isIntentNew = false
+
+        if (playerApi.resumeExistingPlayback && currentUri != null) {
+            controller.prepare()
+            return
+        }
 
         if (shouldResumeExistingPlayback(
                 returningFromBackground = returningFromBackground,

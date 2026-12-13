@@ -33,6 +33,7 @@ import androidx.compose.ui.tooling.preview.Preview
 import androidx.compose.ui.unit.dp
 import androidx.media3.common.util.UnstableApi
 import dev.anilbeesetti.nextplayer.core.ui.R
+import dev.anilbeesetti.nextplayer.core.ui.designsystem.NextIcons
 import dev.anilbeesetti.nextplayer.core.ui.extensions.copy
 import dev.anilbeesetti.nextplayer.core.ui.theme.NextPlayerTheme
 import dev.anilbeesetti.nextplayer.feature.player.buttons.PlayerButton
@@ -47,6 +48,7 @@ fun ControlsTopView(
     videoDecoderMode: DecoderMode?,
     dynamicRangeLabelRes: Int? = null,
     audioOnly: Boolean = false,
+    showMinimizeButton: Boolean = false,
     onBackClick: () -> Unit = {},
     onDecoderClick: () -> Unit = {},
     onAudioClick: () -> Unit = {},
@@ -72,10 +74,17 @@ fun ControlsTopView(
         horizontalArrangement = Arrangement.spacedBy(16.dp),
     ) {
         PlayerButton(onClick = onBackClick) {
-            Icon(
-                painter = painterResource(R.drawable.ic_arrow_left),
-                contentDescription = null,
-            )
+            if (showMinimizeButton) {
+                Icon(
+                    imageVector = NextIcons.Minimize,
+                    contentDescription = null,
+                )
+            } else {
+                Icon(
+                    painter = painterResource(R.drawable.ic_arrow_left),
+                    contentDescription = null,
+                )
+            }
         }
         Text(
             text = title,

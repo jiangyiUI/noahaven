@@ -65,6 +65,7 @@ import androidx.compose.material.icons.rounded.History
 import androidx.compose.material.icons.rounded.Home
 import androidx.compose.material.icons.rounded.Image
 import androidx.compose.material.icons.rounded.Info
+import androidx.compose.material.icons.rounded.KeyboardArrowDown
 import androidx.compose.material.icons.rounded.Lan
 import androidx.compose.material.icons.rounded.LineWeight
 import androidx.compose.material.icons.rounded.LinearScale
@@ -80,6 +81,7 @@ import androidx.compose.material.icons.rounded.MyLocation
 import androidx.compose.material.icons.rounded.MenuBook
 import androidx.compose.material.icons.rounded.Padding
 import androidx.compose.material.icons.rounded.Palette
+import androidx.compose.material.icons.rounded.Pause
 import androidx.compose.material.icons.rounded.PanToolAlt
 import androidx.compose.material.icons.rounded.PictureInPictureAlt
 import androidx.compose.material.icons.rounded.Pinch
@@ -94,6 +96,8 @@ import androidx.compose.material.icons.rounded.Search
 import androidx.compose.material.icons.rounded.SelectAll
 import androidx.compose.material.icons.rounded.Settings
 import androidx.compose.material.icons.rounded.Share
+import androidx.compose.material.icons.rounded.SkipNext
+import androidx.compose.material.icons.rounded.SkipPrevious
 import androidx.compose.material.icons.rounded.SmartButton
 import androidx.compose.material.icons.rounded.Speed
 import androidx.compose.material.icons.rounded.Storage
@@ -146,6 +150,7 @@ object NextIcons {
     val Headset = Icons.Rounded.Headset
     val HeadsetOff = Icons.Rounded.HeadsetOff
     val Info = Icons.Rounded.Info
+    val Minimize = Icons.Rounded.KeyboardArrowDown
     val Home = Icons.Rounded.Home
     val HomeOutline = Icons.Outlined.Home
     val Network = Icons.Rounded.Lan
@@ -160,8 +165,11 @@ object NextIcons {
     val Movie = Icons.Rounded.LocalMovies
     val Pip = Icons.Rounded.PictureInPictureAlt
     val Pinch = Icons.Rounded.Pinch
+    val Pause = Icons.Rounded.Pause
     val Play = Icons.Rounded.PlayArrow
     val Player = Icons.Rounded.PlayCircle
+    val Previous = Icons.Rounded.SkipPrevious
+    val Next = Icons.Rounded.SkipNext
     val Playlist = Icons.AutoMirrored.Rounded.PlaylistPlay
     val PlaylistAdd = Icons.AutoMirrored.Rounded.PlaylistAdd
     val Priority = Icons.Rounded.PriorityHigh

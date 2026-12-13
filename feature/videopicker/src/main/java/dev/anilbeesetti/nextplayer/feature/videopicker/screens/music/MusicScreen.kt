@@ -6,9 +6,13 @@ import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.PaddingValues
+import androidx.compose.foundation.layout.WindowInsets
+import androidx.compose.foundation.layout.asPaddingValues
+import androidx.compose.foundation.layout.navigationBars
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.lazy.grid.LazyGridState
 import androidx.compose.foundation.lazy.grid.rememberLazyGridState
@@ -56,6 +60,9 @@ import dev.anilbeesetti.nextplayer.core.ui.components.TopLevelFabKey
 import dev.anilbeesetti.nextplayer.core.ui.composables.AllFilesAccessView
 import dev.anilbeesetti.nextplayer.core.ui.designsystem.NextIcons
 import dev.anilbeesetti.nextplayer.core.ui.extensions.copy
+import dev.anilbeesetti.nextplayer.feature.player.service.MusicPlaybackSession
+import dev.anilbeesetti.nextplayer.feature.player.ui.MusicMiniPlayer
+import dev.anilbeesetti.nextplayer.feature.player.ui.MusicMiniPlayerHeight
 import dev.anilbeesetti.nextplayer.feature.videopicker.composables.CenterCircularProgressBar
 import dev.anilbeesetti.nextplayer.feature.videopicker.composables.MusicView
 import dev.anilbeesetti.nextplayer.feature.videopicker.composables.NoMusicFound
@@ -144,6 +151,7 @@ internal fun MusicScreenContent(
     val audioGridState = remember(state.folderPath) { LazyGridState() }
     val lazyGridState = if (state.folderPath == null) folderGridState else audioGridState
     val navigationBottomPadding = LocalNavigationBottomPadding.current
+    val musicSessionActive by MusicPlaybackSession.active.collectAsStateWithLifecycle()
     val selectionManager = rememberSelectionManager()
     val contentFocusRequester = remember { FocusRequester() }
     var showQuickSettingsDialog by rememberSaveable { mutableStateOf(value = false) }
@@ -155,10 +163,13 @@ internal fun MusicScreenContent(
         visible = state.folderPath == null && !selectionManager.isInSelectionMode,
     )
 
+    val showMiniPlayer = musicSessionActive && !selectionManager.isInSelectionMode
+
     if (state.folderPath == null) {
         BindTopLevelFab(
             key = TopLevelFabKey.MUSIC,
             icon = NextIcons.Play,
+            visible = !showMiniPlayer,
             onClick = { onAction(MusicAction.OnPlayAllClick) },
         )
     }
@@ -348,7 +359,9 @@ internal fun MusicScreenContent(
             )
         },
         floatingActionButton = {
-            if (state.folderPath != null && !selectionManager.isInSelectionMode) {
+            if (state.folderPath != null && !selectionManager.isInSelectionMode &&
+                !showMiniPlayer
+            ) {
                 FloatingActionButton(
                     onClick = { onAction(MusicAction.OnPlayAllClick) },
                     shape = MaterialTheme.shapes.large,
@@ -386,8 +399,16 @@ internal fun MusicScreenContent(
                     onRefresh = { onAction(MusicAction.Refresh) },
                 ) {
                     // 内容延伸到长按底栏后面，底栏顶部圆角才能透出来（与视频列表一致）
+                    val miniNavigationInset = if (showMiniPlayer && state.folderPath != null) {
+                        WindowInsets.navigationBars.asPaddingValues().calculateBottomPadding()
+                    } else {
+                        0.dp
+                    }
                     val contentPadding = PaddingValues(
-                        bottom = scaffoldPadding.calculateBottomPadding() + navigationBottomPadding,
+                        bottom = scaffoldPadding.calculateBottomPadding() +
+                            navigationBottomPadding +
+                            miniNavigationInset +
+                            if (showMiniPlayer) MusicMiniPlayerHeight + 20.dp else 0.dp,
                     )
                     if (state.folders.isEmpty() && state.audios.isEmpty()) {
                         NoMusicFound(
@@ -440,6 +461,26 @@ internal fun MusicScreenContent(
                         )
                     }
                 }
+            }
+            if (showMiniPlayer && hasStorageAccess) {
+                val miniBottom = if (state.folderPath == null) {
+                    navigationBottomPadding + 12.dp
+                } else {
+                    12.dp
+                }
+                MusicMiniPlayer(
+                    modifier = Modifier
+                        .align(Alignment.BottomCenter)
+                        .padding(horizontal = 16.dp)
+                        .padding(bottom = miniBottom)
+                        .then(
+                            if (state.folderPath != null) {
+                                Modifier.navigationBarsPadding()
+                            } else {
+                                Modifier
+                            },
+                        ),
+                )
             }
         }
     }

@@ -255,6 +255,7 @@ internal fun MediaPlayerContent(
                 }
             },
             audioOnly = audioOnly,
+            showMinimizeButton = audioOnly && api?.minimizeOnNavigateUp == true,
         )
         if (volumeAndBrightnessGestureState != null && volumeState != null &&
             brightnessState != null

@@ -71,6 +71,7 @@ import dev.anilbeesetti.nextplayer.feature.player.extensions.externalAudio
 import dev.anilbeesetti.nextplayer.feature.player.extensions.externalAudioIndex
 import dev.anilbeesetti.nextplayer.feature.player.extensions.ffmpegExtraction
 import dev.anilbeesetti.nextplayer.feature.player.extensions.getManuallySelectedTrackIndex
+import dev.anilbeesetti.nextplayer.feature.player.extensions.isMusicSession
 import dev.anilbeesetti.nextplayer.feature.player.extensions.positionMs
 import dev.anilbeesetti.nextplayer.feature.player.extensions.reloadCurrentMediaItem
 import dev.anilbeesetti.nextplayer.feature.player.extensions.setExtras
@@ -642,6 +643,11 @@ class PlayerService : MediaSessionService() {
         ): ListenableFuture<MediaSession.MediaItemsWithStartPosition> {
             cancelPendingMediaItems()
             playbackRequestGeneration++
+            if (mediaItems.any { it.mediaMetadata.isMusicSession }) {
+                MusicPlaybackSession.request()
+            } else {
+                MusicPlaybackSession.clear()
+            }
             val request = serviceScope.future {
                 val updatedMediaItems = withContext(Dispatchers.Default) {
                     updatedMediaItemsWithMetadata(mediaItems = mediaItems)
@@ -1201,7 +1207,10 @@ class PlayerService : MediaSessionService() {
                 )
             }
         }
-        if (generation == playbackRequestGeneration) stopSelf()
+        if (generation == playbackRequestGeneration) {
+            MusicPlaybackSession.clear()
+            stopSelf()
+        }
     }
 
     private fun cancelPendingMediaItems() {
@@ -1214,6 +1223,7 @@ class PlayerService : MediaSessionService() {
     }
 
     override fun onDestroy() {
+        MusicPlaybackSession.clear()
         cancelPendingMediaItems()
         super.onDestroy()
         artworkLoadJob?.cancel()
@@ -1345,6 +1355,7 @@ class PlayerService : MediaSessionService() {
                                 videoDecoderMode = mediaItem.mediaMetadata.videoDecoderMode,
                                 audioDecoderMode = mediaItem.mediaMetadata.audioDecoderMode,
                                 ffmpegExtraction = mediaItem.mediaMetadata.ffmpegExtraction,
+                                musicSession = mediaItem.mediaMetadata.isMusicSession,
                             )
                         }.build(),
                     )

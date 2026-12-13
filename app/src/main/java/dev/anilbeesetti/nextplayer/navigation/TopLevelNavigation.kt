@@ -548,7 +548,7 @@ fun NextNavigationBar(
             )
         }
 
-        fabState?.let { fab ->
+        fabState?.takeIf { it.visible }?.let { fab ->
             Column(
                 modifier = Modifier
                     .align(alignment = Alignment.BottomEnd)

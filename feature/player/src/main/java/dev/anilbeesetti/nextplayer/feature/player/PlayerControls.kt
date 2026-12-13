@@ -58,6 +58,7 @@ fun PlayerControls(
     modifier: Modifier = Modifier,
     middleControlsModifier: Modifier = Modifier,
     audioOnly: Boolean = false,
+    showMinimizeButton: Boolean = false,
 ) {
     Box(
         modifier = modifier.fillMaxSize(),
@@ -74,6 +75,7 @@ fun PlayerControls(
                     videoDecoderMode = videoDecoderMode,
                     dynamicRangeLabelRes = dynamicRangeLabelRes,
                     audioOnly = audioOnly,
+                    showMinimizeButton = showMinimizeButton,
                     onDecoderClick = { onShowOverlay(OverlayView.DECODER_SELECTOR) },
                     onAudioClick = { onShowOverlay(OverlayView.AUDIO_SELECTOR) },
                     onSubtitleClick = { onShowOverlay(OverlayView.SUBTITLE_SELECTOR) },

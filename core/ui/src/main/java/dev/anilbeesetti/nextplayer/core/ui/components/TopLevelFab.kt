@@ -19,6 +19,7 @@ object TopLevelFabKey {
 data class TopLevelFabState(
     val icon: ImageVector,
     val onClick: () -> Unit,
+    val visible: Boolean = true,
     val upFocusRequester: FocusRequester = FocusRequester.Default,
     /** 次要 FAB（渲染在主 FAB 上方），不需要时为 null。 */
     val secondary: TopLevelFabSecondary? = null,
@@ -52,6 +53,7 @@ fun BindTopLevelBottomBarVisible(visible: Boolean) {
 fun BindTopLevelFab(
     key: String,
     icon: ImageVector,
+    visible: Boolean = true,
     upFocusRequester: FocusRequester = FocusRequester.Default,
     secondaryIconRes: Int? = null,
     secondaryOnClick: (() -> Unit)? = null,
@@ -64,6 +66,7 @@ fun BindTopLevelFab(
     DisposableEffect(
         key,
         icon,
+        visible,
         upFocusRequester,
         setter,
         secondaryIconRes,
@@ -74,6 +77,7 @@ fun BindTopLevelFab(
             TopLevelFabState(
                 icon = icon,
                 onClick = { currentOnClick.value() },
+                visible = visible,
                 upFocusRequester = upFocusRequester,
                 secondary = secondaryIconRes?.let { res ->
                     currentSecondaryOnClick.value?.let { onClick ->

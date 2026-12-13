@@ -38,6 +38,8 @@ class PlayerApi(private val intent: Intent) {
 
     /** 「音乐」页启动的音频播放：显示内嵌封面，并隐藏视频专属控件。 */
     val audioOnly: Boolean get() = mimeType?.startsWith("audio/") == true
+    val minimizeOnNavigateUp: Boolean get() = boolean(API_MINIMIZE_ON_NAVIGATE_UP) == true
+    val resumeExistingPlayback: Boolean get() = boolean(API_RESUME_EXISTING_PLAYBACK) == true
     val suppressErrorMessage: Boolean get() = boolean("suppress_error_message") == true
     val dpadUpDown: Int? get() = (value("keys.dpad_up_down") as? Int)?.takeIf { it in 0..1 }
     val orientation: Int? get() = (value("orientation") as? Int)?.takeIf { it in ORIENTATIONS }
@@ -149,6 +151,7 @@ class PlayerApi(private val intent: Intent) {
                     MediaMetadata.Builder().setTitle(itemTitle).setExtras(
                         positionMs = position?.toLong()?.takeIf { index == selectedIndex },
                         videoDecoderMode = decoderMode,
+                        musicSession = minimizeOnNavigateUp,
                     ).build(),
                 )
                 .setSubtitleConfigurations(subtitles.takeIf { index == selectedIndex }.orEmpty())
@@ -237,6 +240,8 @@ class PlayerApi(private val intent: Intent) {
     companion object {
         const val API_PLAYBACK_SPEED = "playback_speed"
         const val API_BACKGROUND = "background"
+        const val API_MINIMIZE_ON_NAVIGATE_UP = "minimize_on_navigate_up"
+        const val API_RESUME_EXISTING_PLAYBACK = "resume_existing_playback"
         const val API_TITLE = "title"
         const val API_POSITION = "position"
         const val API_DURATION = "duration"

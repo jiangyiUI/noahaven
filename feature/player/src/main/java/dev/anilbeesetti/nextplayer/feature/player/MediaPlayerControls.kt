@@ -66,6 +66,7 @@ internal fun MediaPlayerControls(
     modifier: Modifier = Modifier,
     dpadUpDown: Int? = null,
     audioOnly: Boolean = false,
+    showMinimizeButton: Boolean = false,
 ) {
     val playerPreferences = state.playerPreferences
     val metadataState = rememberMetadataState(player = player)
@@ -208,6 +209,7 @@ internal fun MediaPlayerControls(
                     onPictureInPictureClick = onPictureInPictureClick,
                     onHdrEnabledChange = { onAction(PlayerAction.SetHdrEnabled(it)) },
                     audioOnly = audioOnly,
+                    showMinimizeButton = showMinimizeButton,
                     middleControlsModifier = Modifier.thenIf(condition = isTv) {
                         focusRequester(focusRequester = middleControlsFocusRequester)
                             .onFocusChanged { isMiddleControlsFocused = it.hasFocus }

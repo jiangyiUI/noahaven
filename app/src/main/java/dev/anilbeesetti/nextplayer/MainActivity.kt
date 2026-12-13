@@ -410,7 +410,7 @@ fun NavigationLayout(
                                     onExit = {
                                         if (requestedFocusDirection == FocusDirection.Down &&
                                             showNavigation && showBottomBar &&
-                                            displayedFabState != null
+                                            displayedFabState?.visible == true
                                         ) {
                                             fabFocusRequester.requestFocus()
                                         }

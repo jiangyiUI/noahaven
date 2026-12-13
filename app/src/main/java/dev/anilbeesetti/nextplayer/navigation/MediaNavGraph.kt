@@ -7,6 +7,7 @@ import androidx.navigation3.runtime.EntryProviderScope
 import androidx.navigation3.runtime.NavBackStack
 import androidx.navigation3.runtime.NavKey
 import dev.anilbeesetti.nextplayer.feature.player.PlayerActivity
+import dev.anilbeesetti.nextplayer.feature.player.service.MusicPlaybackSession
 import dev.anilbeesetti.nextplayer.feature.player.utils.PlayerApi
 import dev.anilbeesetti.nextplayer.feature.videopicker.navigation.PendingComicFolder
 import dev.anilbeesetti.nextplayer.feature.videopicker.navigation.PendingImageFolder
@@ -52,6 +53,7 @@ fun EntryProviderScope<NavKey>.musicNavGraph(context: Context, backStack: NavBac
             context.startAudioPlayback(
                 uris = playlist,
                 startUri = startUri,
+                minimizeOnNavigateUp = true,
             )
         },
         onSettingsClick = backStack::navigateToSettings,
@@ -64,6 +66,7 @@ fun EntryProviderScope<NavKey>.musicNavGraph(context: Context, backStack: NavBac
             context.startAudioPlayback(
                 uris = playlist,
                 startUri = startUri,
+                minimizeOnNavigateUp = true,
             )
         },
         onOpenFolder = { folderPath ->
@@ -158,8 +161,13 @@ private fun Context.startPlayback(uri: Uri, playlist: List<Uri>?, grantReadPermi
  * 启动音频播放。用音频 MIME 类型标记音频模式，播放页据此显示封面并隐藏视频控件；
  * 不走 [PlayerApi] 的 extras，避免被识别成外部播放器 API 调用。
  */
-internal fun Context.startAudioPlayback(uris: List<Uri>, startUri: Uri? = null) {
+internal fun Context.startAudioPlayback(
+    uris: List<Uri>,
+    startUri: Uri? = null,
+    minimizeOnNavigateUp: Boolean = false,
+) {
     val playlist = uris.takeIf { it.isNotEmpty() } ?: return
+    if (minimizeOnNavigateUp) MusicPlaybackSession.request()
     val uri = startUri?.takeIf(predicate = playlist::contains) ?: playlist.first()
     val intent = Intent(
         this,
@@ -175,6 +183,9 @@ internal fun Context.startAudioPlayback(uris: List<Uri>, startUri: Uri? = null) 
             "video_list_is_explicit",
             true,
         )
+        if (minimizeOnNavigateUp) {
+            putExtra(PlayerApi.API_MINIMIZE_ON_NAVIGATE_UP, true)
+        }
         putParcelableArrayListExtra(
             PlayerApi.API_PLAYLIST,
             ArrayList(playlist),
