@@ -65,7 +65,6 @@ import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.text.font.FontWeight
-import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.Lifecycle
@@ -85,6 +84,7 @@ import dev.anilbeesetti.nextplayer.core.ui.designsystem.NextIcons
 import dev.anilbeesetti.nextplayer.core.model.Folder
 import dev.anilbeesetti.nextplayer.feature.books.data.BookShelfGroup
 import dev.anilbeesetti.nextplayer.feature.videopicker.composables.CenterCircularProgressBar
+import dev.anilbeesetti.nextplayer.feature.videopicker.composables.MediaLibraryEmptyState
 import dev.anilbeesetti.nextplayer.feature.videopicker.composables.QuickSettingsDialog
 import dev.anilbeesetti.nextplayer.feature.videopicker.composables.RenameDialog
 import dev.anilbeesetti.nextplayer.feature.videopicker.composables.TextInputDialog
@@ -120,6 +120,7 @@ fun ShelfScreen(
     viewModel: ShelfViewModel,
     tabBar: @Composable () -> Unit = {},
     contentModifier: Modifier = Modifier,
+    onBrowse: (() -> Unit)? = null,
 ) {
     val state by viewModel.state.collectAsStateWithLifecycle(
         minActiveState = Lifecycle.State.RESUMED,
@@ -513,6 +514,7 @@ fun ShelfScreen(
                                         stringResource(R.string.book_shelf_empty_group)
                                     },
                                     contentPadding = contentPadding,
+                                    onAddClick = if (isHome) onBrowse else null,
                                 )
                             } else {
                                 Box {
@@ -848,33 +850,20 @@ private fun ShelfStatusBar(
     }
 }
 
-/** 空状态：居中图标 + 文案。 */
+/** 空状态：统一样式的图标、文案和可选操作。 */
 @Composable
 private fun ShelfEmptyView(
     text: String,
     contentPadding: PaddingValues,
+    onAddClick: (() -> Unit)? = null,
 ) {
-    Column(
-        modifier = Modifier
-            .fillMaxSize()
-            .padding(contentPadding),
-        horizontalAlignment = Alignment.CenterHorizontally,
-        verticalArrangement = Arrangement.Center,
-    ) {
-        Icon(
-            imageVector = NextIcons.Books,
-            contentDescription = null,
-            modifier = Modifier.size(64.dp),
-            tint = MaterialTheme.colorScheme.onSurfaceVariant,
-        )
-        Text(
-            text = text,
-            style = MaterialTheme.typography.bodyLarge,
-            color = MaterialTheme.colorScheme.onSurfaceVariant,
-            textAlign = TextAlign.Center,
-            modifier = Modifier.padding(start = 24.dp, end = 24.dp, top = 12.dp),
-        )
-    }
+    MediaLibraryEmptyState(
+        icon = NextIcons.Books,
+        message = text,
+        contentPadding = contentPadding,
+        actionLabel = if (onAddClick != null) stringResource(R.string.book_folders_setup) else null,
+        onActionClick = onAddClick,
+    )
 }
 
 /**

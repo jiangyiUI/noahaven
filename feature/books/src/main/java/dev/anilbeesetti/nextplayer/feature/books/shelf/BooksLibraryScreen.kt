@@ -176,6 +176,14 @@ fun BooksLibraryScreen(
                 viewModel = shelfViewModel,
                 tabBar = tabBar,
                 contentModifier = contentModifier,
+                onBrowse = if (BookLibraryTab.BROWSE in order) {
+                    {
+                        val targetIndex = order.indexOf(BookLibraryTab.BROWSE)
+                        switchTo(targetIndex, if (targetIndex > currentIndex) 1 else -1)
+                    }
+                } else {
+                    null
+                },
             )
 
             BookLibraryTab.BROWSE -> BookshelfScreen(

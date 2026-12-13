@@ -186,6 +186,7 @@ internal fun MediaPickerScreenContent(
 ) {
     val selectionManager = rememberSelectionManager()
     val context = LocalContext.current
+    val openStorageSettings = { context.openAllFilesAccessSettings() }
     val isTv = remember { context.isTelevision }
     val focusState = rememberRestorableFocusState()
     val hasMedia = (state.mediaDataState as? DataState.Success)?.value
@@ -501,7 +502,10 @@ internal fun MediaPickerScreenContent(
                         if (mediaHolder == null ||
                             (mediaHolder.folders.isEmpty() && mediaHolder.videos.isEmpty())
                         ) {
-                            NoVideosFound(contentPadding = updatedScaffoldPadding)
+                            NoVideosFound(
+                                contentPadding = updatedScaffoldPadding,
+                                onSetupClick = if (hasStorageAccess) null else openStorageSettings,
+                            )
                         } else {
                             MediaView(
                                 recentlyPlayedVideo = state.recentlyPlayedVideo,

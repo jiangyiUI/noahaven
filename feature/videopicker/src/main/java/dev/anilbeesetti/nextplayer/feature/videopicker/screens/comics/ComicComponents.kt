@@ -69,6 +69,7 @@ import dev.anilbeesetti.nextplayer.core.ui.components.NextSegmentedListItem
 import dev.anilbeesetti.nextplayer.core.ui.designsystem.NextIcons
 import dev.anilbeesetti.nextplayer.feature.videopicker.composables.FolderItem
 import dev.anilbeesetti.nextplayer.feature.videopicker.composables.InfoChip
+import dev.anilbeesetti.nextplayer.feature.videopicker.composables.MediaLibraryEmptyState
 import dev.anilbeesetti.nextplayer.feature.videopicker.composables.lcm
 import java.io.File
 import kotlinx.coroutines.Dispatchers
@@ -576,25 +577,9 @@ private val ComicFile.extension: String
 
 @Composable
 fun NoComicsFound(contentPadding: PaddingValues = PaddingValues()) {
-    Column(
-        modifier = Modifier
-            .fillMaxSize()
-            .padding(contentPadding),
-        horizontalAlignment = Alignment.CenterHorizontally,
-        verticalArrangement = Arrangement.Center,
-    ) {
-        Icon(
-            imageVector = NextIcons.Comic,
-            contentDescription = null,
-            modifier = Modifier.size(64.dp),
-            tint = MaterialTheme.colorScheme.onSurfaceVariant,
-        )
-        Text(
-            text = stringResource(R.string.no_comics_found),
-            style = MaterialTheme.typography.bodyLarge,
-            color = MaterialTheme.colorScheme.onSurfaceVariant,
-            textAlign = TextAlign.Center,
-            modifier = Modifier.padding(top = 12.dp),
-        )
-    }
+    MediaLibraryEmptyState(
+        icon = NextIcons.Comic,
+        message = stringResource(R.string.no_comics_found),
+        contentPadding = contentPadding,
+    )
 }

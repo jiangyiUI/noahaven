@@ -2,7 +2,6 @@ package dev.anilbeesetti.nextplayer.feature.videopicker.composables
 
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.BoxWithConstraints
-import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.calculateEndPadding
@@ -16,16 +15,11 @@ import androidx.compose.foundation.lazy.grid.LazyGridState
 import androidx.compose.foundation.lazy.grid.LazyVerticalGrid
 import androidx.compose.foundation.lazy.grid.itemsIndexed
 import androidx.compose.foundation.lazy.grid.rememberLazyGridState
-import androidx.compose.material3.Icon
-import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
-import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalLayoutDirection
 import androidx.compose.ui.res.stringResource
-import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
 import dev.anilbeesetti.nextplayer.core.common.extensions.isTelevision
 import dev.anilbeesetti.nextplayer.core.model.ApplicationPreferences
@@ -158,26 +152,19 @@ fun MusicView(
 }
 
 @Composable
-fun NoMusicFound(contentPadding: PaddingValues = PaddingValues()) {
-    Column(
-        modifier = Modifier
-            .fillMaxSize()
-            .padding(paddingValues = contentPadding),
-        horizontalAlignment = Alignment.CenterHorizontally,
-        verticalArrangement = Arrangement.Center,
-    ) {
-        Icon(
-            imageVector = NextIcons.Audio,
-            contentDescription = null,
-            modifier = Modifier.size(size = 64.dp),
-            tint = MaterialTheme.colorScheme.onSurfaceVariant,
-        )
-        Text(
-            text = stringResource(id = R.string.no_music_found),
-            style = MaterialTheme.typography.bodyLarge,
-            color = MaterialTheme.colorScheme.onSurfaceVariant,
-            textAlign = TextAlign.Center,
-            modifier = Modifier.padding(top = 12.dp),
-        )
-    }
+fun NoMusicFound(
+    contentPadding: PaddingValues = PaddingValues(),
+    onSetupClick: (() -> Unit)? = null,
+) {
+    MediaLibraryEmptyState(
+        icon = NextIcons.Audio,
+        message = stringResource(id = R.string.no_music_found),
+        contentPadding = contentPadding,
+        actionLabel = if (onSetupClick != null) {
+            stringResource(R.string.image_folders_setup)
+        } else {
+            null
+        },
+        onActionClick = onSetupClick,
+    )
 }

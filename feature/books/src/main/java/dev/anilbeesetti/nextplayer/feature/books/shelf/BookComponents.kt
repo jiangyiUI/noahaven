@@ -72,6 +72,7 @@ import dev.anilbeesetti.nextplayer.core.ui.components.NextSegmentedListItem
 import dev.anilbeesetti.nextplayer.core.ui.designsystem.NextIcons
 import dev.anilbeesetti.nextplayer.feature.videopicker.composables.FolderItem
 import dev.anilbeesetti.nextplayer.feature.videopicker.composables.InfoChip
+import dev.anilbeesetti.nextplayer.feature.videopicker.composables.MediaLibraryEmptyState
 import dev.anilbeesetti.nextplayer.feature.videopicker.composables.lcm
 import java.io.File
 import kotlinx.coroutines.Dispatchers
@@ -811,25 +812,9 @@ fun rememberBookCover(book: BookFile): ImageBitmap? {
 
 @Composable
 fun NoBooksFound(contentPadding: PaddingValues = PaddingValues()) {
-    Column(
-        modifier = Modifier
-            .fillMaxSize()
-            .padding(contentPadding),
-        horizontalAlignment = Alignment.CenterHorizontally,
-        verticalArrangement = Arrangement.Center,
-    ) {
-        Icon(
-            imageVector = NextIcons.Books,
-            contentDescription = null,
-            modifier = Modifier.size(64.dp),
-            tint = MaterialTheme.colorScheme.onSurfaceVariant,
-        )
-        Text(
-            text = stringResource(R.string.no_books_found),
-            style = MaterialTheme.typography.bodyLarge,
-            color = MaterialTheme.colorScheme.onSurfaceVariant,
-            textAlign = TextAlign.Center,
-            modifier = Modifier.padding(top = 12.dp),
-        )
-    }
+    MediaLibraryEmptyState(
+        icon = NextIcons.Books,
+        message = stringResource(R.string.no_books_found),
+        contentPadding = contentPadding,
+    )
 }

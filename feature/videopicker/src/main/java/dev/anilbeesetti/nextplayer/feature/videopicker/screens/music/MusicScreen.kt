@@ -137,6 +137,8 @@ internal fun MusicScreenContent(
     hasStorageAccess: Boolean = true,
     onAllFilesAccessGranted: () -> Unit = {},
 ) {
+    val context = LocalContext.current
+    val openStorageSettings = { context.openAllFilesAccessSettings() }
     // 文件夹层和音频层各自持有滚动状态：进入目录从顶部开始，返回时文件夹列表仍停在原位置
     val folderGridState = rememberLazyGridState()
     val audioGridState = remember(state.folderPath) { LazyGridState() }
@@ -388,7 +390,10 @@ internal fun MusicScreenContent(
                         bottom = scaffoldPadding.calculateBottomPadding() + navigationBottomPadding,
                     )
                     if (state.folders.isEmpty() && state.audios.isEmpty()) {
-                        NoMusicFound(contentPadding = contentPadding)
+                        NoMusicFound(
+                            contentPadding = contentPadding,
+                            onSetupClick = if (hasStorageAccess) null else openStorageSettings,
+                        )
                     } else {
                         val selectedIds = selectionManager.selectionItems.map { it.id }.toSet()
                         MusicView(
