@@ -65,6 +65,9 @@ import dev.anilbeesetti.nextplayer.core.ui.components.tvFocusRing
 import dev.anilbeesetti.nextplayer.core.ui.designsystem.NextIcons
 import dev.anilbeesetti.nextplayer.core.ui.extensions.copy
 import dev.anilbeesetti.nextplayer.core.ui.extensions.plus
+import dev.anilbeesetti.nextplayer.feature.player.service.MusicPlaybackSession
+import dev.anilbeesetti.nextplayer.feature.player.ui.MusicMiniPlayer
+import dev.anilbeesetti.nextplayer.feature.player.ui.MusicMiniPlayerHeight
 import dev.anilbeesetti.nextplayer.feature.videopicker.composables.FolderItem
 import dev.anilbeesetti.nextplayer.feature.videopicker.composables.MusicView
 
@@ -88,6 +91,7 @@ internal fun MusicSearchScreenContent(
 ) {
     val focusRequester = remember { FocusRequester() }
     val keyboardController = LocalSoftwareKeyboardController.current
+    val musicSessionActive by MusicPlaybackSession.active.collectAsStateWithLifecycle()
 
     LaunchedEffect(key1 = Unit) { focusRequester.requestFocus() }
 
@@ -180,6 +184,8 @@ internal fun MusicSearchScreenContent(
                 val updatedScaffoldPadding = scaffoldPadding.copy(
                     top = 0.dp,
                     start = 0.dp,
+                    bottom = scaffoldPadding.calculateBottomPadding() +
+                        if (musicSessionActive) MusicMiniPlayerHeight + 20.dp else 0.dp,
                 )
                 if (state.query.isBlank()) {
                     SuggestionsContent(
@@ -203,6 +209,16 @@ internal fun MusicSearchScreenContent(
                         contentPadding = updatedScaffoldPadding,
                         onFolderClick = { onAction(MusicSearchUiEvent.OpenFolder(path = it)) },
                         onAudioClick = { onAction(MusicSearchUiEvent.PlayAudio(audio = it)) },
+                    )
+                }
+                if (musicSessionActive) {
+                    MusicMiniPlayer(
+                        modifier = Modifier
+                            .align(Alignment.BottomCenter)
+                            .padding(horizontal = 16.dp)
+                            .padding(
+                                bottom = scaffoldPadding.calculateBottomPadding() + 12.dp,
+                            ),
                     )
                 }
             }

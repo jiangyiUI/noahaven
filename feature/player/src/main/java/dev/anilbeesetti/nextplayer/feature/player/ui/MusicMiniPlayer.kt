@@ -57,7 +57,6 @@ import dev.anilbeesetti.nextplayer.core.ui.R
 import dev.anilbeesetti.nextplayer.core.ui.designsystem.NextIcons
 import dev.anilbeesetti.nextplayer.feature.player.PlayerActivity
 import dev.anilbeesetti.nextplayer.feature.player.R as PlayerR
-import dev.anilbeesetti.nextplayer.feature.player.extensions.isMusicSession
 import dev.anilbeesetti.nextplayer.feature.player.service.MusicPlaybackSession
 import dev.anilbeesetti.nextplayer.feature.player.service.stopPlayerSession
 import dev.anilbeesetti.nextplayer.feature.player.state.rememberMediaController
@@ -76,23 +75,18 @@ fun MusicMiniPlayer(
     val controller = rememberMediaController()
     if (controller == null) return
 
-    LaunchedEffect(controller) {
-        if (controller.currentMediaItem?.mediaMetadata?.isMusicSession != true) {
-            MusicPlaybackSession.clear()
-        }
-    }
-
     var snapshot by remember(controller) { mutableStateOf(controller.toMiniSnapshot()) }
     DisposableEffect(controller) {
+        MusicPlaybackSession.restoreFrom(controller)
         val listener = object : Player.Listener {
             override fun onEvents(player: Player, events: Player.Events) {
                 snapshot = player.toMiniSnapshot()
                 if (events.containsAny(
                         Player.EVENT_MEDIA_ITEM_TRANSITION,
                         Player.EVENT_TIMELINE_CHANGED,
-                    ) && player.currentMediaItem?.mediaMetadata?.isMusicSession != true
+                    )
                 ) {
-                    MusicPlaybackSession.clear()
+                    MusicPlaybackSession.restoreFrom(player)
                 }
             }
         }

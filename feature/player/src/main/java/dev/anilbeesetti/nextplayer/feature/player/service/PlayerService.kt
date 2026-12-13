@@ -624,15 +624,18 @@ class PlayerService : MediaSessionService() {
         override fun onConnectAsync(
             session: MediaSession,
             controller: MediaSession.ControllerInfo,
-        ): ListenableFuture<MediaSession.ConnectionResult> = Futures.immediateFuture(
-            MediaSession.ConnectionResult.accept(
-                MediaSession.ConnectionResult.DEFAULT_SESSION_COMMANDS
-                    .buildUpon()
-                    .addSessionCommands(customCommands)
-                    .build(),
-                MediaSession.ConnectionResult.DEFAULT_PLAYER_COMMANDS,
-            ),
-        )
+        ): ListenableFuture<MediaSession.ConnectionResult> {
+            MusicPlaybackSession.restoreFrom(session.player)
+            return Futures.immediateFuture(
+                MediaSession.ConnectionResult.accept(
+                    MediaSession.ConnectionResult.DEFAULT_SESSION_COMMANDS
+                        .buildUpon()
+                        .addSessionCommands(customCommands)
+                        .build(),
+                    MediaSession.ConnectionResult.DEFAULT_PLAYER_COMMANDS,
+                ),
+            )
+        }
 
         override fun onSetMediaItems(
             mediaSession: MediaSession,
@@ -645,7 +648,7 @@ class PlayerService : MediaSessionService() {
             playbackRequestGeneration++
             if (mediaItems.any { it.mediaMetadata.isMusicSession }) {
                 MusicPlaybackSession.request()
-            } else {
+            } else if (mediaItems.isNotEmpty()) {
                 MusicPlaybackSession.clear()
             }
             val request = serviceScope.future {

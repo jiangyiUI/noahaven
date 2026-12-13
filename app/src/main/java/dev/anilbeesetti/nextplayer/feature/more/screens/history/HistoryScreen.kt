@@ -44,6 +44,9 @@ import dev.anilbeesetti.nextplayer.core.ui.components.WatchHistoryConfirmationDi
 import dev.anilbeesetti.nextplayer.core.ui.components.tvFocusRing
 import dev.anilbeesetti.nextplayer.core.ui.designsystem.NextIcons
 import dev.anilbeesetti.nextplayer.feature.more.components.HistoryEmptyState
+import dev.anilbeesetti.nextplayer.feature.player.service.MusicPlaybackSession
+import dev.anilbeesetti.nextplayer.feature.player.ui.MusicMiniPlayer
+import dev.anilbeesetti.nextplayer.feature.player.ui.MusicMiniPlayerHeight
 import dev.anilbeesetti.nextplayer.feature.videopicker.composables.CenterCircularProgressBar
 import dev.anilbeesetti.nextplayer.feature.videopicker.composables.VideoListItem
 
@@ -62,6 +65,9 @@ internal fun HistoryScreenContent(state: HistoryUiState, onAction: (HistoryActio
     var showClearConfirmation by rememberSaveable { mutableStateOf(value = false) }
     var enableHistoryConfirmation by rememberSaveable { mutableStateOf<Boolean?>(value = null) }
     var menuExpanded by remember { mutableStateOf(value = false) }
+    val musicSessionActive by MusicPlaybackSession.active.collectAsStateWithLifecycle()
+    val isSelectionMode = state.selectedUris.isNotEmpty()
+    val showMiniPlayer = musicSessionActive && !isSelectionMode
 
     Scaffold(
         topBar = {
@@ -210,7 +216,16 @@ internal fun HistoryScreenContent(state: HistoryUiState, onAction: (HistoryActio
                         )
                     } else {
                         LazyColumn(
-                            contentPadding = PaddingValues(8.dp),
+                            contentPadding = PaddingValues(
+                                start = 8.dp,
+                                top = 8.dp,
+                                end = 8.dp,
+                                bottom = if (showMiniPlayer) {
+                                    MusicMiniPlayerHeight + 20.dp
+                                } else {
+                                    8.dp
+                                },
+                            ),
                             verticalArrangement = Arrangement.spacedBy(2.dp),
                         ) {
                             itemsIndexed(
@@ -243,6 +258,14 @@ internal fun HistoryScreenContent(state: HistoryUiState, onAction: (HistoryActio
                         }
                     }
                 }
+            }
+            if (showMiniPlayer) {
+                MusicMiniPlayer(
+                    modifier = Modifier
+                        .align(Alignment.BottomCenter)
+                        .padding(horizontal = 16.dp)
+                        .padding(bottom = 12.dp),
+                )
             }
         }
     }

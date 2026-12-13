@@ -1,5 +1,7 @@
 package dev.anilbeesetti.nextplayer.feature.player.service
 
+import androidx.media3.common.Player
+import dev.anilbeesetti.nextplayer.feature.player.extensions.isMusicSession
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
@@ -15,5 +17,16 @@ object MusicPlaybackSession {
 
     fun clear() {
         _active.value = false
+    }
+
+    /**
+     * 用现有队列恢复标记。控制器刚连接或切歌时，currentMediaItem 可能暂时为空；
+     * 只有明确拿到音乐媒体项才恢复，空队列不能据此认定会话已经结束。
+     */
+    fun restoreFrom(player: Player) {
+        val hasMusicItem = (0 until player.mediaItemCount).any { index ->
+            player.getMediaItemAt(index).mediaMetadata.isMusicSession
+        }
+        if (hasMusicItem) request()
     }
 }

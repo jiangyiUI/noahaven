@@ -361,6 +361,7 @@ class PlayerActivity : ComponentActivity() {
         navigateUp = {
             if (playerApi.audioOnly && playerApi.minimizeOnNavigateUp) {
                 playInBackground = true
+                MusicPlaybackSession.request()
                 animatePlayerCorners(
                     from = 0f,
                     to = MUSIC_CORNER_RADIUS_DP * resources.displayMetrics.density,
@@ -557,7 +558,11 @@ class PlayerActivity : ComponentActivity() {
             return
         }
         val uri = intent.data ?: return
-        if (!playerApi.audioOnly) MusicPlaybackSession.clear()
+        if (playerApi.audioOnly) {
+            if (playerApi.minimizeOnNavigateUp) MusicPlaybackSession.request()
+        } else {
+            MusicPlaybackSession.clear()
+        }
 
         if (isIntentNew) {
             currentSubtitleScaleMediaId = null
