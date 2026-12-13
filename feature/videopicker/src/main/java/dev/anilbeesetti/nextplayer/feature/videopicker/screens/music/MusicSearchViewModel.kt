@@ -9,9 +9,7 @@ import dev.anilbeesetti.nextplayer.core.common.extensions.prettyName
 import dev.anilbeesetti.nextplayer.core.data.repository.PreferencesRepository
 import dev.anilbeesetti.nextplayer.core.data.repository.SearchHistoryRepository
 import dev.anilbeesetti.nextplayer.core.domain.SearchMatcher
-import dev.anilbeesetti.nextplayer.core.media.index.AudioFileIndex
-import dev.anilbeesetti.nextplayer.core.media.index.AudioIndexEntry
-import dev.anilbeesetti.nextplayer.core.media.index.toAudioFile
+import dev.anilbeesetti.nextplayer.core.media.services.AudioMediaService
 import dev.anilbeesetti.nextplayer.core.model.ApplicationPreferences
 import dev.anilbeesetti.nextplayer.core.model.AudioFile
 import dev.anilbeesetti.nextplayer.core.model.Folder
@@ -37,7 +35,7 @@ import org.koin.core.annotation.Named
 
 @KoinViewModel
 class MusicSearchViewModel(
-    private val audioFileIndex: AudioFileIndex,
+    private val audioMediaService: AudioMediaService,
     private val searchHistoryRepository: SearchHistoryRepository,
     private val preferencesRepository: PreferencesRepository,
     @Named(DiQualifiers.DEFAULT_DISPATCHER) private val defaultDispatcher: CoroutineDispatcher,
@@ -73,10 +71,10 @@ class MusicSearchViewModel(
     private fun collectPopularFolders() {
         viewModelScope.launch(defaultDispatcher) {
             combine(
-                audioFileIndex.entries,
+                audioMediaService.observeAudios(),
                 preferencesRepository.applicationPreferences,
             ) { entries, preferences ->
-                val audios = entries.orEmpty().filterAudios(preferences = preferences)
+                val audios = entries.filterAudios(preferences = preferences)
                 audios.groupBy { it.parentPath }
                     .map { (path, folderAudios) ->
                         summarize(
@@ -127,10 +125,10 @@ class MusicSearchViewModel(
             return flowOf(value = MusicSearchResults())
         }
         return combine(
-            audioFileIndex.entries,
+            audioMediaService.observeAudios(),
             preferencesRepository.applicationPreferences,
         ) { entries, preferences ->
-            val audios = entries.orEmpty().filterAudios(preferences = preferences)
+            val audios = entries.filterAudios(preferences = preferences)
             val matcher = SearchMatcher(query = normalizedQuery)
             val folders = audios.groupBy { it.parentPath }
                 .map { (path, folderAudios) ->
@@ -233,11 +231,11 @@ class MusicSearchViewModel(
         viewModelScope.launch { searchHistoryRepository.clearHistory() }
     }
 
-    private fun List<AudioIndexEntry>.filterAudios(
+    private fun List<AudioFile>.filterAudios(
         preferences: ApplicationPreferences,
     ): List<AudioFile> {
         val excludeFolders = preferences.excludeAudioFolders
-        return map { it.toAudioFile() }.filterNot { audio ->
+        return filterNot { audio ->
             excludeFolders.any { folder ->
                 audio.parentPath == folder ||
                     audio.parentPath.startsWith(prefix = folder.trimEnd('/') + PATH_SEPARATOR)
