@@ -1,5 +1,6 @@
 package dev.anilbeesetti.nextplayer.feature.videopicker.screens.music
 
+import android.app.Activity
 import androidx.activity.compose.BackHandler
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
@@ -28,10 +29,12 @@ import androidx.compose.material3.Scaffold
 import androidx.compose.material3.Text
 import androidx.compose.material3.pulltorefresh.PullToRefreshBox
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
@@ -49,11 +52,15 @@ import androidx.lifecycle.compose.LifecycleResumeEffect
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import dev.anilbeesetti.nextplayer.core.common.extensions.hasAllFilesAccess
 import dev.anilbeesetti.nextplayer.core.common.extensions.openAllFilesAccessSettings
+import dev.anilbeesetti.nextplayer.core.model.ApplicationPreferences
 import dev.anilbeesetti.nextplayer.core.model.AudioFile
+import dev.anilbeesetti.nextplayer.core.model.MusicLibraryTab
 import dev.anilbeesetti.nextplayer.core.model.PlaylistSummary
 import dev.anilbeesetti.nextplayer.core.ui.R
 import dev.anilbeesetti.nextplayer.core.ui.components.BindTopLevelBottomBarVisible
 import dev.anilbeesetti.nextplayer.core.ui.components.BindTopLevelFab
+import dev.anilbeesetti.nextplayer.core.ui.components.LocalCurrentTopLevelRoute
+import dev.anilbeesetti.nextplayer.core.ui.components.LocalCurrentTopLevelStackRoute
 import dev.anilbeesetti.nextplayer.core.ui.components.LocalNavigationBottomPadding
 import dev.anilbeesetti.nextplayer.core.ui.components.NextTopAppBar
 import dev.anilbeesetti.nextplayer.core.ui.components.TopLevelFabKey
@@ -64,10 +71,14 @@ import dev.anilbeesetti.nextplayer.feature.player.service.MusicPlaybackSession
 import dev.anilbeesetti.nextplayer.feature.player.ui.MusicMiniPlayer
 import dev.anilbeesetti.nextplayer.feature.player.ui.MusicMiniPlayerHeight
 import dev.anilbeesetti.nextplayer.feature.videopicker.composables.CenterCircularProgressBar
+import dev.anilbeesetti.nextplayer.feature.videopicker.composables.MusicLibraryTabRow
 import dev.anilbeesetti.nextplayer.feature.videopicker.composables.MusicView
 import dev.anilbeesetti.nextplayer.feature.videopicker.composables.NoMusicFound
 import dev.anilbeesetti.nextplayer.feature.videopicker.composables.QuickSettingsDialog
 import dev.anilbeesetti.nextplayer.feature.videopicker.composables.RenameDialog
+import dev.anilbeesetti.nextplayer.feature.videopicker.navigation.FavoriteMusicSearchRoute
+import dev.anilbeesetti.nextplayer.feature.videopicker.navigation.MusicRoute
+import dev.anilbeesetti.nextplayer.feature.videopicker.navigation.MusicSearchRoute
 import dev.anilbeesetti.nextplayer.feature.videopicker.navigation.PendingMusicFolder
 import dev.anilbeesetti.nextplayer.feature.videopicker.screens.mediapicker.AddToPlaylistState
 import dev.anilbeesetti.nextplayer.feature.videopicker.screens.mediapicker.DeleteConfirmationDialog
@@ -88,9 +99,43 @@ fun MusicScreen(viewModel: MusicViewModel) {
     val playlists by viewModel.playlists.collectAsStateWithLifecycle()
     val addToPlaylistState by viewModel.addToPlaylistState.collectAsStateWithLifecycle()
     val transferFlowState by viewModel.transferFlowState.collectAsStateWithLifecycle()
+    val favoriteAudios by viewModel.favoriteAudios.collectAsStateWithLifecycle()
+    val favoritePreferences by viewModel.favoritePreferences.collectAsStateWithLifecycle()
+    val pendingFavoriteRemovals by viewModel.pendingFavoriteRemovalPaths.collectAsStateWithLifecycle()
+    val tabOrder by viewModel.tabOrder.collectAsStateWithLifecycle()
     val context = LocalContext.current
     var hasStorageAccess by remember { mutableStateOf(context.hasAllFilesAccess()) }
     var wasStorageAccessGranted by remember { mutableStateOf(hasStorageAccess) }
+    var selectedTabName by rememberSaveable { mutableStateOf(MusicLibraryTab.LIBRARY.name) }
+    val selectedTab = MusicLibraryTab.entries.firstOrNull { it.name == selectedTabName }
+        ?.takeIf { it in tabOrder } ?: tabOrder.first()
+    val currentTopLevelRoute = LocalCurrentTopLevelRoute.current
+    val currentStackRoute = LocalCurrentTopLevelStackRoute.current
+    val latestTopLevelRoute by rememberUpdatedState(currentTopLevelRoute)
+
+    LaunchedEffect(currentTopLevelRoute, currentStackRoute, selectedTab) {
+        val remainsOnMusicSearch = currentStackRoute is MusicSearchRoute ||
+            currentStackRoute is FavoriteMusicSearchRoute
+        val leftMusicPage = currentTopLevelRoute != MusicRoute ||
+            (currentStackRoute != MusicRoute && !remainsOnMusicSearch)
+        if (leftMusicPage && selectedTab == MusicLibraryTab.FAVORITES) {
+            viewModel.onAction(MusicAction.CommitFavoriteRemovals)
+        }
+    }
+
+    DisposableEffect(selectedTab) {
+        onDispose {
+            val activity = context as? Activity
+            val changingConfigurations = activity?.isChangingConfigurations == true
+            if (
+                selectedTab == MusicLibraryTab.FAVORITES &&
+                (latestTopLevelRoute != MusicRoute || activity?.isFinishing == true) &&
+                !changingConfigurations
+            ) {
+                viewModel.onAction(MusicAction.CommitFavoriteRemovals)
+            }
+        }
+    }
 
     LifecycleResumeEffect(key1 = Unit) {
         val granted = context.hasAllFilesAccess()
@@ -123,6 +168,19 @@ fun MusicScreen(viewModel: MusicViewModel) {
         playlists = playlists,
         addToPlaylistState = addToPlaylistState,
         transferFlowState = transferFlowState,
+        favoriteAudios = favoriteAudios,
+        favoritePreferences = favoritePreferences,
+        pendingFavoriteRemovalPaths = pendingFavoriteRemovals,
+        tabOrder = tabOrder,
+        selectedTab = selectedTab,
+        onTabSelected = { tab ->
+            if (tab != selectedTab) {
+                if (selectedTab == MusicLibraryTab.FAVORITES) {
+                    viewModel.onAction(MusicAction.CommitFavoriteRemovals)
+                }
+                selectedTabName = tab.name
+            }
+        },
         onAction = viewModel::onAction,
         hasStorageAccess = hasStorageAccess,
         onAllFilesAccessGranted = {
@@ -140,6 +198,12 @@ internal fun MusicScreenContent(
     playlists: List<PlaylistSummary> = emptyList(),
     addToPlaylistState: AddToPlaylistState = AddToPlaylistState(),
     transferFlowState: TransferFlowState = TransferFlowState.Idle,
+    favoriteAudios: List<AudioFile> = emptyList(),
+    favoritePreferences: ApplicationPreferences = ApplicationPreferences(),
+    pendingFavoriteRemovalPaths: Set<String> = emptySet(),
+    tabOrder: List<MusicLibraryTab> = MusicLibraryTab.defaultOrder,
+    selectedTab: MusicLibraryTab = MusicLibraryTab.LIBRARY,
+    onTabSelected: (MusicLibraryTab) -> Unit = {},
     onAction: (MusicAction) -> Unit = {},
     hasStorageAccess: Boolean = true,
     onAllFilesAccessGranted: () -> Unit = {},
@@ -158,24 +222,43 @@ internal fun MusicScreenContent(
     var renameAudioUri by rememberSaveable { mutableStateOf<String?>(value = null) }
     var renameFolderPath by rememberSaveable { mutableStateOf<String?>(value = null) }
     var showDeleteConfirmation by rememberSaveable { mutableStateOf(value = false) }
+    val favoriteMode = selectedTab == MusicLibraryTab.FAVORITES
+    val currentAudios = if (favoriteMode) favoriteAudios else state.audios
+    val currentPreferences = if (favoriteMode) favoritePreferences else state.preferences
+
+    LaunchedEffect(selectedTab) {
+        selectionManager.exitSelectionMode()
+    }
 
     BindTopLevelBottomBarVisible(
-        visible = state.folderPath == null && !selectionManager.isInSelectionMode,
+        visible = (favoriteMode || state.folderPath == null) && !selectionManager.isInSelectionMode,
     )
 
     val showMiniPlayer = musicSessionActive && !selectionManager.isInSelectionMode
 
-    if (state.folderPath == null) {
+    if (favoriteMode || state.folderPath == null) {
         BindTopLevelFab(
             key = TopLevelFabKey.MUSIC,
             icon = NextIcons.Play,
             visible = !showMiniPlayer,
-            onClick = { onAction(MusicAction.OnPlayAllClick) },
+            onClick = {
+                onAction(
+                    if (favoriteMode) {
+                        MusicAction.OnPlayAllFavoritesClick
+                    } else {
+                        MusicAction.OnPlayAllClick
+                    },
+                )
+            },
         )
     }
 
     val selectedItemsSize = selectionManager.selectionItems.size
-    val totalItemsSize = state.folders.size + state.audios.size
+    val totalItemsSize = if (favoriteMode) {
+        favoriteAudios.size
+    } else {
+        state.folders.size + state.audios.size
+    }
     // 仅选中单个音频时支持重命名
     val singleSelectedAudio = selectionManager.selectionItems
         .singleOrNull()
@@ -193,14 +276,24 @@ internal fun MusicScreenContent(
         topBar = {
             NextTopAppBar(
                 title = {
-                    val titleText = (state.folderName ?: stringResource(R.string.music))
-                        .takeIf { !selectionManager.isInSelectionMode } ?: ""
-                    Text(
-                        text = titleText,
-                        maxLines = 1,
-                        overflow = TextOverflow.Ellipsis,
-                        fontWeight = FontWeight.Bold.takeIf { state.folderName == null },
-                    )
+                    when {
+                        selectionManager.isInSelectionMode -> Text(text = "")
+                        favoriteMode || state.folderPath == null -> MusicLibraryTabRow(
+                            tabs = tabOrder,
+                            selectedTab = selectedTab,
+                            onTabSelected = onTabSelected,
+                            onMoveTab = { from, to ->
+                                onAction(MusicAction.MoveTab(from, to))
+                            },
+                        )
+
+                        else -> Text(
+                            text = state.folderName ?: stringResource(R.string.music),
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis,
+                            fontWeight = FontWeight.Bold,
+                        )
+                    }
                 },
                 navigationIcon = {
                     if (selectionManager.isInSelectionMode) {
@@ -227,7 +320,7 @@ internal fun MusicScreenContent(
                                 style = MaterialTheme.typography.labelLarge,
                             )
                         }
-                    } else if (state.folderName != null) {
+                    } else if (!favoriteMode && state.folderName != null) {
                         FilledTonalIconButton(
                             onClick = { onAction(MusicAction.OnNavigateUpClick) },
                         ) {
@@ -244,28 +337,21 @@ internal fun MusicScreenContent(
                             onClick = {
                                 if (selectedItemsSize != totalItemsSize) {
                                     val items = buildList {
-                                        state.folders.forEach {
-                                            add(
-                                                SelectionItem.Folder(
-                                                    name = it.name,
-                                                    path = it.path,
-                                                ),
-                                            )
+                                        if (!favoriteMode) {
+                                            state.folders.forEach {
+                                                add(
+                                                    SelectionItem.Folder(
+                                                        name = it.name,
+                                                        path = it.path,
+                                                    ),
+                                                )
+                                            }
                                         }
-                                        state.audios.forEach {
-                                            add(
-                                                SelectionItem.Video(
-                                                    name = it.displayName,
-                                                    uriString = it.uriString,
-                                                    path = it.path,
-                                                    watched = it.watched,
-                                                ),
-                                            )
-                                        }
+                                        currentAudios.forEach { add(it.toSelectionItem()) }
                                     }
                                     selectionManager.selectAll(items)
                                 } else {
-                                    selectionManager.clearSelection()
+                                    selectionManager.exitSelectionMode()
                                 }
                             },
                         ) {
@@ -283,7 +369,9 @@ internal fun MusicScreenContent(
                             )
                         }
                     } else {
-                        IconButton(onClick = { onAction(MusicAction.OnSearchClick) }) {
+                        IconButton(onClick = {
+                            onAction(MusicAction.OnSearchClick(favoriteOnly = favoriteMode))
+                        }) {
                             Icon(
                                 imageVector = NextIcons.Search,
                                 contentDescription = stringResource(id = R.string.search),
@@ -310,14 +398,40 @@ internal fun MusicScreenContent(
                 show = selectionManager.isInSelectionMode &&
                     selectionManager.selectionItems.isNotEmpty(),
                 contentFocusRequester = contentFocusRequester,
-                showRenameAction = singleSelectedAudio != null ||
-                    selectionManager.isSingleFolderSelected,
+                showRenameAction = !favoriteMode && (
+                    singleSelectedAudio != null ||
+                        selectionManager.isSingleFolderSelected
+                    ),
                 showInfoAction = false,
                 showHideAction = false,
-                showMoveAction = true,
-                showDeleteAction = true,
-                showToggleFinishedAction = selectionManager.selectionItems.isNotEmpty(),
+                showMoveAction = !favoriteMode,
+                showDeleteAction = !favoriteMode,
+                showShareAction = !favoriteMode,
+                showCopyAction = !favoriteMode,
+                showToggleFinishedAction = !favoriteMode &&
+                    selectionManager.selectionItems.isNotEmpty(),
                 toggleFinishedLabelRes = toggleWatchedLabelRes,
+                showFavoriteAction = favoriteMode ||
+                    selectionManager.selectionItems.any { it is SelectionItem.Video },
+                favoriteLabelRes = if (favoriteMode) {
+                    R.string.remove_from_favorites
+                } else {
+                    R.string.add_to_favorites
+                },
+                onFavoriteAction = {
+                    val items = selectionManager.selectionItems
+                    if (favoriteMode) {
+                        onAction(
+                            MusicAction.SetFavoritePendingRemoval(
+                                paths = items.filterIsInstance<SelectionItem.Video>()
+                                    .map { it.path },
+                            ),
+                        )
+                    } else {
+                        onAction(MusicAction.AddToFavorites(items))
+                    }
+                    selectionManager.exitSelectionMode()
+                },
                 onToggleFinishedAction = {
                     onAction(
                         MusicAction.SetSelectedWatched(
@@ -328,7 +442,12 @@ internal fun MusicScreenContent(
                     selectionManager.exitSelectionMode()
                 },
                 onPlayAction = {
-                    onAction(MusicAction.PlaySelected(selectionManager.selectionItems))
+                    onAction(
+                        MusicAction.PlaySelected(
+                            items = selectionManager.selectionItems,
+                            fromFavorites = favoriteMode,
+                        ),
+                    )
                     selectionManager.exitSelectionMode()
                 },
                 onAddToPlaylistAction = {
@@ -359,8 +478,8 @@ internal fun MusicScreenContent(
             )
         },
         floatingActionButton = {
-            if (state.folderPath != null && !selectionManager.isInSelectionMode &&
-                !showMiniPlayer
+            if (!favoriteMode && state.folderPath != null &&
+                !selectionManager.isInSelectionMode && !showMiniPlayer
             ) {
                 FloatingActionButton(
                     onClick = { onAction(MusicAction.OnPlayAllClick) },
@@ -399,7 +518,9 @@ internal fun MusicScreenContent(
                     onRefresh = { onAction(MusicAction.Refresh) },
                 ) {
                     // 内容延伸到长按底栏后面，底栏顶部圆角才能透出来（与视频列表一致）
-                    val miniNavigationInset = if (showMiniPlayer && state.folderPath != null) {
+                    val miniNavigationInset = if (
+                        showMiniPlayer && !favoriteMode && state.folderPath != null
+                    ) {
                         WindowInsets.navigationBars.asPaddingValues().calculateBottomPadding()
                     } else {
                         0.dp
@@ -410,7 +531,47 @@ internal fun MusicScreenContent(
                             miniNavigationInset +
                             if (showMiniPlayer) MusicMiniPlayerHeight + 20.dp else 0.dp,
                     )
-                    if (state.folders.isEmpty() && state.audios.isEmpty()) {
+                    if (favoriteMode) {
+                        if (favoriteAudios.isEmpty()) {
+                            NoMusicFound(
+                                contentPadding = contentPadding,
+                                message = stringResource(R.string.no_favorite_music),
+                                description = stringResource(R.string.favorite_music_empty_hint),
+                            )
+                        } else {
+                            MusicView(
+                                folders = emptyList(),
+                                audios = favoriteAudios,
+                                preferences = favoritePreferences,
+                                recentlyPlayedAudio = state.recentlyPlayedAudio,
+                                contentPadding = contentPadding,
+                                lazyGridState = audioGridState,
+                                selectedIds = selectionManager.selectionItems.map { it.id }.toSet(),
+                                showHeaders = false,
+                                favoritePendingRemovalPaths = pendingFavoriteRemovalPaths,
+                                onFolderClick = {},
+                                onAudioClick = { audio ->
+                                    if (selectionManager.isInSelectionMode) {
+                                        selectionManager.toggleSelection(audio.toSelectionItem())
+                                    } else {
+                                        onAction(MusicAction.OnFavoriteAudioClick(audio))
+                                    }
+                                },
+                                onAudioLongClick = { audio ->
+                                    selectionManager.toggleSelection(audio.toSelectionItem())
+                                },
+                                onFavoriteBadgeClick = { audio ->
+                                    if (selectionManager.isInSelectionMode) {
+                                        selectionManager.toggleSelection(audio.toSelectionItem())
+                                    } else {
+                                        onAction(
+                                            MusicAction.ToggleFavoritePendingRemoval(audio.path),
+                                        )
+                                    }
+                                },
+                            )
+                        }
+                    } else if (state.folders.isEmpty() && state.audios.isEmpty()) {
                         NoMusicFound(
                             contentPadding = contentPadding,
                             onSetupClick = if (hasStorageAccess) null else openStorageSettings,
@@ -463,7 +624,7 @@ internal fun MusicScreenContent(
                 }
             }
             if (showMiniPlayer && hasStorageAccess) {
-                val miniBottom = if (state.folderPath == null) {
+                val miniBottom = if (favoriteMode || state.folderPath == null) {
                     navigationBottomPadding + 12.dp
                 } else {
                     12.dp
@@ -474,7 +635,7 @@ internal fun MusicScreenContent(
                         .padding(horizontal = 16.dp)
                         .padding(bottom = miniBottom)
                         .then(
-                            if (state.folderPath != null) {
+                            if (!favoriteMode && state.folderPath != null) {
                                 Modifier.navigationBarsPadding()
                             } else {
                                 Modifier
@@ -489,17 +650,28 @@ internal fun MusicScreenContent(
         selectionManager.exitSelectionMode()
     }
 
-    BackHandler(enabled = !selectionManager.isInSelectionMode && state.folderPath != null) {
+    BackHandler(
+        enabled = !selectionManager.isInSelectionMode && !favoriteMode && state.folderPath != null,
+    ) {
         onAction(MusicAction.OnNavigateUpClick)
     }
 
     if (showQuickSettingsDialog) {
         QuickSettingsDialog(
-            applicationPreferences = state.preferences,
+            applicationPreferences = currentPreferences,
             onDismiss = { showQuickSettingsDialog = false },
-            updatePreferences = { onAction(MusicAction.UpdatePreferences(preferences = it)) },
+            updatePreferences = {
+                onAction(
+                    if (favoriteMode) {
+                        MusicAction.UpdateFavoritePreferences(preferences = it)
+                    } else {
+                        MusicAction.UpdatePreferences(preferences = it)
+                    },
+                )
+            },
             showFieldSettings = false,
             mediaFilesLabel = stringResource(R.string.songs),
+            favoriteMode = favoriteMode,
         )
     }
 

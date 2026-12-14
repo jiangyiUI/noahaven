@@ -89,6 +89,7 @@ fun MediaLayoutAndSortSettings(
             Sort.By.PATH,
         ),
     dateLabel: Int = R.string.date,
+    addedAtLabelRes: Int = R.string.date_added,
     showLayout: Boolean = true,
     shelfLastViewedMode: Boolean = false,
 ) {
@@ -134,7 +135,7 @@ fun MediaLayoutAndSortSettings(
                 Sort.By.DATE -> dateLabel to NextIcons.Calendar
                 Sort.By.SIZE -> R.string.size to NextIcons.Size
                 Sort.By.PATH -> R.string.location to NextIcons.Location
-                Sort.By.SHELF_ADDED -> R.string.date_added to NextIcons.Calendar
+                Sort.By.SHELF_ADDED -> addedAtLabelRes to NextIcons.Calendar
                 Sort.By.LAST_VIEWED -> R.string.default_sort to NextIcons.History
             }
             TextIconToggleButton(

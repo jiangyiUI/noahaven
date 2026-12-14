@@ -3,6 +3,7 @@ package dev.anilbeesetti.nextplayer.feature.videopicker.composables
 import android.graphics.Bitmap
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
+import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -20,6 +21,7 @@ import androidx.compose.material3.ExperimentalMaterial3ExpressiveApi
 import androidx.compose.material3.Icon
 import androidx.compose.material3.ListItemDefaults
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.surfaceColorAtElevation
 import androidx.compose.runtime.Composable
@@ -33,6 +35,7 @@ import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.style.LineBreak
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
@@ -41,6 +44,7 @@ import dev.anilbeesetti.nextplayer.core.media.services.AudioArtwork
 import dev.anilbeesetti.nextplayer.core.model.ApplicationPreferences
 import dev.anilbeesetti.nextplayer.core.model.AudioFile
 import dev.anilbeesetti.nextplayer.core.model.MediaLayoutMode
+import dev.anilbeesetti.nextplayer.core.ui.R
 import dev.anilbeesetti.nextplayer.core.ui.components.NextSegmentedListItem
 import dev.anilbeesetti.nextplayer.core.ui.designsystem.NextIcons
 
@@ -125,6 +129,9 @@ fun MusicItem(
     isFirstItem: Boolean = false,
     isLastItem: Boolean = false,
     selected: Boolean = false,
+    showFavoriteBadge: Boolean = false,
+    favoritePendingRemoval: Boolean = false,
+    onFavoriteBadgeClick: (() -> Unit)? = null,
     onClick: () -> Unit = {},
     onLongClick: (() -> Unit)? = null,
 ) {
@@ -149,6 +156,9 @@ fun MusicItem(
             isFirstItem = isFirstItem,
             isLastItem = isLastItem,
             selected = selected,
+            showFavoriteBadge = showFavoriteBadge,
+            favoritePendingRemoval = favoritePendingRemoval,
+            onFavoriteBadgeClick = onFavoriteBadgeClick,
             onClick = onClick,
             onLongClick = onLongClick,
         )
@@ -266,6 +276,9 @@ private fun MusicGridItem(
     isFirstItem: Boolean = false,
     isLastItem: Boolean = false,
     selected: Boolean = false,
+    showFavoriteBadge: Boolean = false,
+    favoritePendingRemoval: Boolean = false,
+    onFavoriteBadgeClick: (() -> Unit)? = null,
     onClick: () -> Unit = {},
     onLongClick: (() -> Unit)? = null,
 ) {
@@ -331,6 +344,39 @@ private fun MusicGridItem(
                                 .size(size = 20.dp),
                             tint = MaterialTheme.colorScheme.primary,
                         )
+                    } else if (showFavoriteBadge) {
+                        Surface(
+                            modifier = Modifier
+                                .align(alignment = Alignment.TopEnd)
+                                .padding(6.dp)
+                                .size(22.dp)
+                                .clip(CircleShape)
+                                .clickable(enabled = onFavoriteBadgeClick != null) {
+                                    onFavoriteBadgeClick?.invoke()
+                                },
+                            shape = CircleShape,
+                            color = MaterialTheme.colorScheme.secondaryContainer,
+                            shadowElevation = 2.dp,
+                        ) {
+                            Box(contentAlignment = Alignment.Center) {
+                                Icon(
+                                    imageVector = NextIcons.Favorite,
+                                    contentDescription = stringResource(
+                                        if (favoritePendingRemoval) {
+                                            R.string.add_to_favorites
+                                        } else {
+                                            R.string.remove_from_favorites
+                                        },
+                                    ),
+                                    modifier = Modifier.size(16.dp),
+                                    tint = if (favoritePendingRemoval) {
+                                        MaterialTheme.colorScheme.onSurface.copy(alpha = 0.6f)
+                                    } else {
+                                        Color(0xFFE53935)
+                                    },
+                                )
+                            }
+                        }
                     }
                 }
                 // 标题固定两行高度，单行/双行等高，和视频网格一致

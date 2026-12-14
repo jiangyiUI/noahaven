@@ -15,7 +15,7 @@ data object MusicRoute : NavKey
 fun EntryProviderScope<NavKey>.musicEntry(
     onPlayAudios: (playlist: List<Uri>, startUri: Uri) -> Unit,
     onSettingsClick: () -> Unit,
-    onSearchClick: () -> Unit,
+    onSearchClick: (favoriteOnly: Boolean) -> Unit,
 ) {
     entry<MusicRoute> {
         val output = MusicViewModel.Output(

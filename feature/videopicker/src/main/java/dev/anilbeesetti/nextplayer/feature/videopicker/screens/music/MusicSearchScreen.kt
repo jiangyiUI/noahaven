@@ -134,7 +134,13 @@ internal fun MusicSearchScreenContent(
                             .tvFocusRing(shape = CircleShape),
                         placeholder = {
                             Text(
-                                text = stringResource(R.string.search_music_and_folders),
+                                text = stringResource(
+                                    if (state.favoriteOnly) {
+                                        R.string.search_favorite_music
+                                    } else {
+                                        R.string.search_music_and_folders
+                                    },
+                                ),
                                 maxLines = 1,
                                 overflow = TextOverflow.Ellipsis,
                                 style = MaterialTheme.typography.bodyLarge,
@@ -223,6 +229,7 @@ internal fun MusicSearchScreenContent(
                     SuggestionsContent(
                         searchHistory = state.searchHistory,
                         popularFolders = state.popularFolders,
+                        favoriteOnly = state.favoriteOnly,
                         contentPadding = updatedScaffoldPadding,
                         onHistoryItemClick = {
                             onAction(MusicSearchUiEvent.OnHistoryItemClick(query = it))
@@ -279,6 +286,7 @@ internal fun MusicSearchScreenContent(
 private fun SuggestionsContent(
     searchHistory: List<String>,
     popularFolders: List<Folder>,
+    favoriteOnly: Boolean = false,
     contentPadding: PaddingValues = PaddingValues(),
     onHistoryItemClick: (String) -> Unit,
     onRemoveHistoryItem: (String) -> Unit,
@@ -323,7 +331,7 @@ private fun SuggestionsContent(
             }
         }
 
-        if (popularFolders.isNotEmpty()) {
+        if (!favoriteOnly && popularFolders.isNotEmpty()) {
             item {
                 ListSectionTitle(
                     text = stringResource(R.string.popular_folders),
@@ -354,7 +362,7 @@ private fun SuggestionsContent(
             }
         }
 
-        if (searchHistory.isEmpty() && popularFolders.isEmpty()) {
+        if (searchHistory.isEmpty() && (favoriteOnly || popularFolders.isEmpty())) {
             item {
                 Box(
                     modifier = Modifier
@@ -373,7 +381,13 @@ private fun SuggestionsContent(
                             tint = MaterialTheme.colorScheme.onSurfaceVariant,
                         )
                         Text(
-                            text = stringResource(R.string.search_music_and_folders),
+                            text = stringResource(
+                                if (favoriteOnly) {
+                                    R.string.search_favorite_music
+                                } else {
+                                    R.string.search_music_and_folders
+                                },
+                            ),
                             style = MaterialTheme.typography.bodyLarge,
                             color = MaterialTheme.colorScheme.onSurfaceVariant,
                             textAlign = TextAlign.Center,
@@ -480,8 +494,15 @@ private fun SearchResultsContent(
             MusicView(
                 folders = searchResults.folders,
                 audios = searchResults.audios,
-                // 搜索结果固定展示「文件夹 / 歌曲」分区标题，与视频搜索页一致
-                preferences = state.preferences.copy(mediaViewMode = MediaViewMode.FOLDER_TREE),
+                // 普通搜索展示文件夹 / 歌曲分区；喜欢搜索只展示歌曲。
+                preferences = state.preferences.copy(
+                    mediaViewMode = if (state.favoriteOnly) {
+                        MediaViewMode.VIDEOS
+                    } else {
+                        MediaViewMode.FOLDER_TREE
+                    },
+                ),
+                showHeaders = !state.favoriteOnly,
                 contentPadding = contentPadding,
                 onFolderClick = onFolderClick,
                 onAudioClick = onAudioClick,

@@ -23,7 +23,7 @@ import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.zIndex
-import dev.anilbeesetti.nextplayer.core.model.MediaLibraryTab
+import dev.anilbeesetti.nextplayer.core.model.MusicLibraryTab
 import dev.anilbeesetti.nextplayer.core.ui.R
 import kotlin.math.abs
 
@@ -36,19 +36,22 @@ private val TabSpacing = 16.dp
  * 长按 tab 后左右拖动可调整顺序。
  */
 @Composable
-fun LibraryTabRow(
-    tabs: List<MediaLibraryTab>,
-    selectedTab: MediaLibraryTab,
-    onTabSelected: (MediaLibraryTab) -> Unit,
+fun <T> LibraryTabRow(
+    tabs: List<T>,
+    selectedTab: T,
+    onTabSelected: (T) -> Unit,
     onMoveTab: (Int, Int) -> Unit,
+    labelRes: (T) -> Int,
     modifier: Modifier = Modifier,
 ) {
     // 记录每个 tab 的宽度，用于拖动时判断何时与相邻 tab 交换位置
-    val tabWidths = remember { mutableMapOf<MediaLibraryTab, Float>() }
-    var draggingTab by remember { mutableStateOf<MediaLibraryTab?>(null) }
+    val tabWidths = remember { mutableMapOf<T, Float>() }
+    var draggingTab by remember { mutableStateOf<T?>(null) }
     var dragOffset by remember { mutableFloatStateOf(0f) }
-    // 拖动过程中顺序会变化，事件回调里要读到最新的列表
+    // 手势协程不能捕获首次组合的回调，否则切页后仍按旧选中状态判断，导致点击看似无响应。
     val currentTabs by rememberUpdatedState(tabs)
+    val currentOnTabSelected by rememberUpdatedState(onTabSelected)
+    val currentOnMoveTab by rememberUpdatedState(onMoveTab)
 
     Row(
         modifier = modifier,
@@ -62,7 +65,7 @@ fun LibraryTabRow(
                 val selected = tab == selectedTab
                 val dragging = tab == draggingTab
                 Text(
-                    text = stringResource(tab.labelRes()),
+                    text = stringResource(labelRes(tab)),
                     maxLines = 1,
                     style = if (selected) {
                         MaterialTheme.typography.titleLarge
@@ -102,6 +105,7 @@ fun LibraryTabRow(
                                     val neighborIndex = when {
                                         dragOffset > 0f && currentIndex < tabs.lastIndex ->
                                             currentIndex + 1
+
                                         dragOffset < 0f && currentIndex > 0 -> currentIndex - 1
                                         else -> -1
                                     }
@@ -110,7 +114,7 @@ fun LibraryTabRow(
                                     }
                                     val step = (tabWidths[tabs[neighborIndex]] ?: 0f) + spacingPx
                                     if (abs(dragOffset) >= step / 2f) {
-                                        onMoveTab(currentIndex, neighborIndex)
+                                        currentOnMoveTab(currentIndex, neighborIndex)
                                         dragOffset -= if (dragOffset > 0f) step else -step
                                     }
                                 },
@@ -126,7 +130,7 @@ fun LibraryTabRow(
                         }
                         .pointerInput(tab) {
                             detectTapGestures(
-                                onTap = { onTabSelected(tab) },
+                                onTap = { currentOnTabSelected(tab) },
                             )
                         },
                 )
@@ -135,7 +139,25 @@ fun LibraryTabRow(
     }
 }
 
-private fun MediaLibraryTab.labelRes(): Int = when (this) {
-    MediaLibraryTab.IMAGES -> R.string.images
-    MediaLibraryTab.COMICS -> R.string.comics
+@Composable
+fun MusicLibraryTabRow(
+    tabs: List<MusicLibraryTab>,
+    selectedTab: MusicLibraryTab,
+    onTabSelected: (MusicLibraryTab) -> Unit,
+    onMoveTab: (Int, Int) -> Unit,
+    modifier: Modifier = Modifier,
+) {
+    LibraryTabRow(
+        tabs = tabs,
+        selectedTab = selectedTab,
+        onTabSelected = onTabSelected,
+        onMoveTab = onMoveTab,
+        labelRes = { tab ->
+            when (tab) {
+                MusicLibraryTab.LIBRARY -> R.string.music
+                MusicLibraryTab.FAVORITES -> R.string.favorites
+            }
+        },
+        modifier = modifier,
+    )
 }

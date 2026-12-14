@@ -21,6 +21,7 @@ import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.layout.onSizeChanged
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import dev.anilbeesetti.nextplayer.core.model.MediaLibraryTab
+import dev.anilbeesetti.nextplayer.core.ui.R
 import dev.anilbeesetti.nextplayer.feature.videopicker.composables.LibraryTabRow
 import dev.anilbeesetti.nextplayer.feature.videopicker.screens.comics.ComicsScreen
 import dev.anilbeesetti.nextplayer.feature.videopicker.screens.comics.ComicsViewModel
@@ -99,6 +100,12 @@ fun MediaLibraryScreen(
                 }
             },
             onMoveTab = tabsViewModel::moveTab,
+            labelRes = { tab ->
+                when (tab) {
+                    MediaLibraryTab.IMAGES -> R.string.images
+                    MediaLibraryTab.COMICS -> R.string.comics
+                }
+            },
         )
     }
 

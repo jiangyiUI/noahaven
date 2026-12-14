@@ -49,6 +49,7 @@ import dev.anilbeesetti.nextplayer.core.model.BookFile
 import dev.anilbeesetti.nextplayer.core.model.ComicFile
 import dev.anilbeesetti.nextplayer.core.model.ImageFile
 import dev.anilbeesetti.nextplayer.core.model.MediaViewMode
+import dev.anilbeesetti.nextplayer.core.model.MusicPlaybackSource
 import dev.anilbeesetti.nextplayer.core.model.PlaylistSummary
 import dev.anilbeesetti.nextplayer.core.model.Video
 import dev.anilbeesetti.nextplayer.core.ui.R
@@ -141,7 +142,12 @@ class SearchSelectionController(
             if (uris.isEmpty()) return@launch
             when (type) {
                 SearchMediaType.VIDEO -> onPlayVideos(uris)
-                SearchMediaType.AUDIO -> onPlayAudios(uris, uris.first())
+                SearchMediaType.AUDIO -> {
+                    preferencesRepository.setLastMusicPlaybackSource(
+                        MusicPlaybackSource.LIBRARY,
+                    )
+                    onPlayAudios(uris, uris.first())
+                }
                 else -> Unit
             }
             selectionManager.exitSelectionMode()
@@ -306,9 +312,23 @@ class SearchSelectionController(
                         File(File(oldPath).parentFile, finalName).path
                     }
                 }
+                if (target is RenameTarget.Folder && type == SearchMediaType.AUDIO) {
+                    val prefix = oldPath.trimEnd('/') + "/"
+                    preferencesRepository.applicationPreferences.value.musicFavorites.keys
+                        .filter { it.startsWith(prefix) }
+                        .forEach { favoritePath ->
+                            preferencesRepository.moveMusicFavorite(
+                                favoritePath,
+                                newPath + favoritePath.removePrefix(oldPath),
+                            )
+                        }
+                }
                 if (target is RenameTarget.File) {
                     when (type) {
                         SearchMediaType.VIDEO, SearchMediaType.AUDIO -> {
+                            if (type == SearchMediaType.AUDIO) {
+                                preferencesRepository.moveMusicFavorite(oldPath, newPath)
+                            }
                             if (target.uri.scheme == "file") {
                                 val newUri = when (type) {
                                     SearchMediaType.AUDIO -> audioMediaService
@@ -362,6 +382,7 @@ class SearchSelectionController(
             val targetFolder = systemService.pickFolder() ?: return@launch
             val media = resolveMedia(selectedItems)
             if (media.isEmpty()) return@launch
+            val sourcePathsByUri = media.associate { it.uri.toString() to it.path }
             transferJob?.cancel()
             transferFlow.value = TransferFlowState.Processing(
                 mode,
@@ -384,6 +405,15 @@ class SearchSelectionController(
                                 val fromPath = moved.sourceUri.path ?: return@forEach
                                 when (type) {
                                     SearchMediaType.VIDEO, SearchMediaType.AUDIO -> {
+                                        if (type == SearchMediaType.AUDIO) {
+                                            val oldAudioPath = sourcePathsByUri[
+                                                moved.sourceUri.toString(),
+                                            ] ?: fromPath
+                                            preferencesRepository.moveMusicFavorite(
+                                                oldAudioPath,
+                                                moved.destinationPath,
+                                            )
+                                        }
                                         val newUri = when (type) {
                                             SearchMediaType.AUDIO -> audioMediaService
                                                 .fetchAudios(File(moved.destinationPath).parent)

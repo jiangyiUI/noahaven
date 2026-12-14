@@ -43,6 +43,16 @@ data class ApplicationPreferences(
     val musicSortOrder: Sort.Order = Sort.Order.ASCENDING,
     val musicViewMode: MediaViewMode = MediaViewMode.FOLDERS,
     val musicLayoutMode: MediaLayoutMode = MediaLayoutMode.LIST,
+    /** 音乐页顶部 tab（音乐 / 喜欢）的顺序，可长按拖动调整。 */
+    val musicLibraryTabOrder: List<MusicLibraryTab> = MusicLibraryTab.defaultOrder,
+    /** 喜欢页独立的布局、排序，不影响普通音乐库。 */
+    val musicFavoriteLayoutMode: MediaLayoutMode = MediaLayoutMode.LIST,
+    val musicFavoriteSortBy: Sort.By = Sort.By.SHELF_ADDED,
+    val musicFavoriteSortOrder: Sort.Order = Sort.Order.DESCENDING,
+    /** 喜欢的歌曲：绝对路径 -> 首次加入时间戳。 */
+    val musicFavorites: Map<String, Long> = emptyMap(),
+    /** 最近一次音乐播放来源；搜索、历史等其他入口归为音乐库。 */
+    val lastMusicPlaybackSource: MusicPlaybackSource = MusicPlaybackSource.LIBRARY,
 
     // Images tab
     val imageSortBy: Sort.By = Sort.By.TITLE,

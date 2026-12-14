@@ -83,6 +83,13 @@
     <string name="no_videos_found">No videos found</string>
     <string name="music">Music</string>
     <string name="songs">Songs</string>
+    <string name="favorites">Favorites</string>
+    <string name="add_to_favorites">Add to favorites</string>
+    <string name="remove_from_favorites">Remove from favorites</string>
+    <string name="favorite_added_at">Added to favorites</string>
+    <string name="no_favorite_music">No favorite music yet</string>
+    <string name="favorite_music_empty_hint">Long-press a song in the Music tab and choose “Add to favorites”.</string>
+    <string name="search_favorite_music">Search favorite music</string>
     <string name="no_music_found">No music found</string>
     <string name="images">Images</string>
     <string name="no_images_found">No images found. Add an image folder in Settings.</string>

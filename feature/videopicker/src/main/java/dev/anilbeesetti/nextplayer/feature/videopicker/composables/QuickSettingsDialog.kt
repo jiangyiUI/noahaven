@@ -66,6 +66,8 @@ fun QuickSettingsDialog(
     shelfMode: Boolean = false,
     /** 书籍浏览 tab：不显示「路径」字段开关（书籍条目用不到）。 */
     bookMode: Boolean = false,
+    /** 喜欢页：纯歌曲列表，不显示浏览模式，排序只保留标题/加入时间/位置。 */
+    favoriteMode: Boolean = false,
 ) {
     var preferences by remember { mutableStateOf(value = applicationPreferences) }
 
@@ -77,7 +79,7 @@ fun QuickSettingsDialog(
             Column(
                 modifier = Modifier.verticalScroll(state = rememberScrollState()),
             ) {
-                if (!shelfMode) {
+                if (!shelfMode && !favoriteMode) {
                     DialogSectionTitle(text = stringResource(R.string.media_view_mode))
                     SingleChoiceSegmentedButtonRow(
                         modifier = Modifier.fillMaxWidth(),
@@ -209,6 +211,11 @@ fun QuickSettingsDialog(
                     onLayoutModeChange = { preferences = preferences.copy(mediaLayoutMode = it) },
                     showLayout = !imageMode,
                     dateLabel = if (shelfMode) R.string.date_modified else R.string.date,
+                    addedAtLabelRes = if (favoriteMode) {
+                        R.string.favorite_added_at
+                    } else {
+                        R.string.date_added
+                    },
                     // 书架「默认」排序：下方胶囊切换最近操作 / 最近阅读。
                     shelfLastViewedMode = shelfMode,
                     onSortChange = {
@@ -218,6 +225,11 @@ fun QuickSettingsDialog(
                         )
                     },
                     sortOptions = when {
+                        favoriteMode -> listOf(
+                            Sort.By.TITLE,
+                            Sort.By.SHELF_ADDED,
+                            Sort.By.PATH,
+                        )
                         shelfMode -> listOf(
                             Sort.By.LAST_VIEWED,
                             Sort.By.TITLE,

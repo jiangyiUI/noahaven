@@ -14,8 +14,11 @@ import org.koin.core.parameter.parametersOf
 @Serializable
 data object MusicSearchRoute : NavKey
 
-fun NavBackStack<NavKey>.navigateToMusicSearch() {
-    add(element = MusicSearchRoute)
+@Serializable
+data object FavoriteMusicSearchRoute : NavKey
+
+fun NavBackStack<NavKey>.navigateToMusicSearch(favoriteOnly: Boolean = false) {
+    add(element = if (favoriteOnly) FavoriteMusicSearchRoute else MusicSearchRoute)
 }
 
 /**
@@ -38,15 +41,39 @@ fun EntryProviderScope<NavKey>.musicSearchEntry(
     onOpenFolder: (String) -> Unit,
 ) {
     entry<MusicSearchRoute> {
-        val output = MusicSearchViewModel.Output(
-            navigateUp = onNavigateUp,
-            playAudios = onPlayAudios,
-            openFolder = onOpenFolder,
+        MusicSearchEntryContent(
+            favoriteOnly = false,
+            onNavigateUp = onNavigateUp,
+            onPlayAudios = onPlayAudios,
+            onOpenFolder = onOpenFolder,
         )
-        val viewModel = koinViewModel<MusicSearchViewModel>(
-            parameters = { parametersOf(output) },
-        )
-        SideEffect { viewModel.output = output }
-        MusicSearchScreen(viewModel = viewModel, onPlayAudios = onPlayAudios)
     }
+    entry<FavoriteMusicSearchRoute> {
+        MusicSearchEntryContent(
+            favoriteOnly = true,
+            onNavigateUp = onNavigateUp,
+            onPlayAudios = onPlayAudios,
+            onOpenFolder = onOpenFolder,
+        )
+    }
+}
+
+@androidx.compose.runtime.Composable
+private fun MusicSearchEntryContent(
+    favoriteOnly: Boolean,
+    onNavigateUp: () -> Unit,
+    onPlayAudios: (playlist: List<Uri>, startUri: Uri) -> Unit,
+    onOpenFolder: (String) -> Unit,
+) {
+    val output = MusicSearchViewModel.Output(
+        navigateUp = onNavigateUp,
+        playAudios = onPlayAudios,
+        openFolder = onOpenFolder,
+        favoriteOnly = favoriteOnly,
+    )
+    val viewModel = koinViewModel<MusicSearchViewModel>(
+        parameters = { parametersOf(output) },
+    )
+    SideEffect { viewModel.output = output }
+    MusicSearchScreen(viewModel = viewModel, onPlayAudios = onPlayAudios)
 }

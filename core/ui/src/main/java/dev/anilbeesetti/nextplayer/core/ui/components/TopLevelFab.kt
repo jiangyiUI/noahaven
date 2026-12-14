@@ -36,6 +36,12 @@ data class TopLevelFabSecondary(
 val LocalTopLevelFabSetter = compositionLocalOf<(String, TopLevelFabState?) -> Unit> { { _, _ -> } }
 val LocalTopLevelBottomBarVisibleSetter = compositionLocalOf<(Boolean) -> Unit> { {} }
 
+/** 当前底部导航选中的顶层路由；用于区分进入下级页面与切换到其他顶部 Tab。 */
+val LocalCurrentTopLevelRoute = compositionLocalOf<Any?> { null }
+
+/** 当前顶层返回栈栈顶路由；null 表示未提供。 */
+val LocalCurrentTopLevelStackRoute = compositionLocalOf<Any?> { null }
+
 @Composable
 fun BindTopLevelBottomBarVisible(visible: Boolean) {
     val setter = LocalTopLevelBottomBarVisibleSetter.current

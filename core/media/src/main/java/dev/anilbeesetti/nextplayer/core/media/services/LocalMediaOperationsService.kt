@@ -431,14 +431,21 @@ class LocalMediaOperationsService(
             if (name == null) return@forEachIndexed
 
             if (mode == TransferMode.MOVE) {
-                when (
-                    moveWithinVolume(
-                        source = source,
-                        destinationDir = destinationDir,
-                    )
-                ) {
-                    DirectMoveResult.MOVED -> {
+                val moveResult = moveWithinVolume(
+                    source = source,
+                    destinationDir = destinationDir,
+                )
+                when (moveResult) {
+                    is DirectMoveResult.MOVED -> {
                         succeeded++
+                        if (moveResult.destinationPath != null) {
+                            movedFiles.add(
+                                MovedFile(
+                                    sourceUri = source,
+                                    destinationPath = moveResult.destinationPath,
+                                ),
+                            )
+                        }
                         emit(TransferEvent.Progress(progress = progress(copied = currentTotal)))
                         overallCopied += currentTotal
                         return@forEachIndexed
@@ -509,7 +516,11 @@ class LocalMediaOperationsService(
         return File(filePath).parent == folderPath
     }
 
-    private enum class DirectMoveResult { MOVED, FALLBACK, FAILED }
+    private sealed interface DirectMoveResult {
+        data class MOVED(val destinationPath: String? = null) : DirectMoveResult
+        data object FALLBACK : DirectMoveResult
+        data object FAILED : DirectMoveResult
+    }
 
     private data class StorageFolder(val volume: String, val relativePath: String)
     private data class MediaStoreLocation(val folder: StorageFolder, val path: String)
@@ -589,12 +600,13 @@ class LocalMediaOperationsService(
                     },
                 )
                 if (updated) {
-                    DirectMoveResult.MOVED
+                    DirectMoveResult.MOVED(mediaStoreLocation(uri = source)?.path)
                 } else {
                     // A provider failure can happen after the file has already moved.
                     val after = mediaStoreLocation(uri = source)
                     when {
-                        after?.folder == target && File(after.path).isFile -> DirectMoveResult.MOVED
+                        after?.folder == target && File(after.path).isFile ->
+                            DirectMoveResult.MOVED(after.path)
                         after == before && File(before.path).isFile -> DirectMoveResult.FALLBACK
                         else -> DirectMoveResult.FAILED
                     }
@@ -661,10 +673,10 @@ class LocalMediaOperationsService(
                     },
                 )
             ) {
-                return DirectMoveResult.MOVED
+                return DirectMoveResult.MOVED(destination.path)
             }
             val storedPath = runCatching { context.getPath(uri = uri) }.getOrNull()
-            if (storedPath == destination.path) return DirectMoveResult.MOVED
+            if (storedPath == destination.path) return DirectMoveResult.MOVED(destination.path)
             if (storedPath != source.path) return DirectMoveResult.FAILED
             // Roll back only into a path reserved by this move, never over another file.
             if (!source.createNewFile()) return DirectMoveResult.FAILED

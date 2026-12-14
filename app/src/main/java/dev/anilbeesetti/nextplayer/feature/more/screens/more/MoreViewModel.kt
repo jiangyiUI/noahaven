@@ -7,6 +7,7 @@ import dev.anilbeesetti.nextplayer.core.media.index.ComicFileIndex
 import dev.anilbeesetti.nextplayer.core.model.ApplicationPreferences
 import dev.anilbeesetti.nextplayer.core.model.ComicFile
 import dev.anilbeesetti.nextplayer.core.model.ComicProgress
+import dev.anilbeesetti.nextplayer.core.model.MusicPlaybackSource
 import dev.anilbeesetti.nextplayer.core.model.Video
 import dev.anilbeesetti.nextplayer.core.ui.base.DataState
 import dev.anilbeesetti.nextplayer.core.ui.base.MviViewModel
@@ -69,7 +70,16 @@ class MoreViewModel(
 
     override fun onAction(action: MoreAction) {
         when (action) {
-            is MoreAction.PlayVideo -> output.playVideo(action.video)
+            is MoreAction.PlayVideo -> {
+                if (action.video.isAudio) {
+                    viewModelScope.launch {
+                        preferencesRepository.setLastMusicPlaybackSource(
+                            MusicPlaybackSource.LIBRARY,
+                        )
+                    }
+                }
+                output.playVideo(action.video)
+            }
 
             is MoreAction.PlayUri -> output.playUri(action.uri)
 

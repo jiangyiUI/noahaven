@@ -14,6 +14,8 @@ import dev.anilbeesetti.nextplayer.core.media.services.AudioMediaService
 import dev.anilbeesetti.nextplayer.core.model.ApplicationPreferences
 import dev.anilbeesetti.nextplayer.core.model.AudioFile
 import dev.anilbeesetti.nextplayer.core.model.Folder
+import dev.anilbeesetti.nextplayer.core.model.MediaViewMode
+import dev.anilbeesetti.nextplayer.core.model.MusicPlaybackSource
 import dev.anilbeesetti.nextplayer.core.ui.base.MviViewModel
 import java.io.File
 import kotlinx.coroutines.CoroutineDispatcher
@@ -48,16 +50,19 @@ class MusicSearchViewModel(
         val navigateUp: () -> Unit,
         val playAudios: (playlist: List<Uri>, startUri: Uri) -> Unit,
         val openFolder: (String) -> Unit,
+        val favoriteOnly: Boolean = false,
     )
 
-    private val stateInternal = MutableStateFlow(value = MusicSearchUiState())
+    private val stateInternal = MutableStateFlow(
+        value = MusicSearchUiState(favoriteOnly = output.favoriteOnly),
+    )
     override val state: StateFlow<MusicSearchUiState> = stateInternal.asStateFlow()
 
     private val searchQuery = MutableStateFlow(value = "")
 
     init {
         collectSearchHistory()
-        collectPopularFolders()
+        if (!output.favoriteOnly) collectPopularFolders()
         collectPreferences()
         collectSearchResults()
     }
@@ -95,7 +100,20 @@ class MusicSearchViewModel(
     private fun collectPreferences() {
         viewModelScope.launch {
             preferencesRepository.applicationPreferences.collect { prefs ->
-                stateInternal.update { it.copy(preferences = prefs.toMusicPreferences()) }
+                stateInternal.update {
+                    it.copy(
+                        preferences = if (output.favoriteOnly) {
+                            prefs.copy(
+                                mediaViewMode = MediaViewMode.VIDEOS,
+                                mediaLayoutMode = prefs.musicFavoriteLayoutMode,
+                                sortBy = prefs.musicFavoriteSortBy,
+                                sortOrder = prefs.musicFavoriteSortOrder,
+                            )
+                        } else {
+                            prefs.toMusicPreferences()
+                        },
+                    )
+                }
             }
         }
     }
@@ -131,26 +149,33 @@ class MusicSearchViewModel(
             preferencesRepository.applicationPreferences,
             mediaRepository.observeWatchedUris(),
         ) { entries, preferences, watchedUris ->
-            val audios = entries.filterAudios(preferences = preferences).map { audio ->
-                audio.copy(watched = audio.uriString in watchedUris)
-            }
+            val audios = entries
+                .let { if (output.favoriteOnly) it else it.filterAudios(preferences) }
+                .filter { audio ->
+                    !output.favoriteOnly || audio.path in preferences.musicFavorites
+                }
+                .map { audio -> audio.copy(watched = audio.uriString in watchedUris) }
             val matcher = SearchMatcher(query = normalizedQuery)
-            val folders = audios.groupBy { it.parentPath }
-                .map { (path, folderAudios) ->
-                    summarize(
-                        path = path,
-                        audios = folderAudios,
-                    )
-                }
-                .mapNotNull { folder ->
-                    val score = matcher.calculateScore(
-                        folder.name,
-                        folder.path,
-                    )
-                    if (score > 0) folder to score else null
-                }
-                .sortedByDescending { it.second }
-                .map { it.first }
+            val folders = if (output.favoriteOnly) {
+                emptyList()
+            } else {
+                audios.groupBy { it.parentPath }
+                    .map { (path, folderAudios) ->
+                        summarize(
+                            path = path,
+                            audios = folderAudios,
+                        )
+                    }
+                    .mapNotNull { folder ->
+                        val score = matcher.calculateScore(
+                            folder.name,
+                            folder.path,
+                        )
+                        if (score > 0) folder to score else null
+                    }
+                    .sortedByDescending { it.second }
+                    .map { it.first }
+            }
             val matchingAudios = audios.mapNotNull { audio ->
                 val score = matcher.calculateScore(
                     audio.nameWithExtension,
@@ -186,6 +211,15 @@ class MusicSearchViewModel(
         if (startUri !in playlist) return
         // 点播即视为一次有效搜索，写入搜索历史
         addSearchQuery(query = stateInternal.value.query)
+        viewModelScope.launch {
+            preferencesRepository.setLastMusicPlaybackSource(
+                if (output.favoriteOnly) {
+                    MusicPlaybackSource.FAVORITES
+                } else {
+                    MusicPlaybackSource.LIBRARY
+                },
+            )
+        }
         output.playAudios(
             playlist,
             startUri,
@@ -305,6 +339,7 @@ data class MusicSearchResults(
 @Stable
 data class MusicSearchUiState(
     val query: String = "",
+    val favoriteOnly: Boolean = false,
     val searchHistory: List<String> = emptyList(),
     val popularFolders: List<Folder> = emptyList(),
     val searchResults: MusicSearchResults = MusicSearchResults(),

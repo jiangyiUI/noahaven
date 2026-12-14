@@ -47,13 +47,16 @@ fun MusicView(
     onAudioClick: (AudioFile) -> Unit,
     onFolderLongClick: (Folder) -> Unit = {},
     onAudioLongClick: (AudioFile) -> Unit = {},
+    showHeaders: Boolean = true,
+    favoritePendingRemovalPaths: Set<String> = emptySet(),
+    onFavoriteBadgeClick: ((AudioFile) -> Unit)? = null,
 ) {
     val context = LocalContext.current
     val isTv = context.isTelevision
     val layoutDirection = LocalLayoutDirection.current
     val folderMinWidth = if (isTv) 160.dp else 90.dp
     val audioMinWidth = if (isTv) 240.dp else 130.dp
-    val showHeaders = preferences.mediaViewMode == MediaViewMode.FOLDER_TREE
+    val showSectionHeaders = showHeaders && preferences.mediaViewMode == MediaViewMode.FOLDER_TREE
     val songsLabel = stringResource(id = R.string.songs)
 
     BoxWithConstraints(modifier = modifier.fillMaxSize()) {
@@ -92,7 +95,7 @@ fun MusicView(
             verticalArrangement = Arrangement.spacedBy(space = itemSpacing),
             horizontalArrangement = Arrangement.spacedBy(space = itemSpacing),
         ) {
-            if (showHeaders && folders.isNotEmpty()) {
+            if (showSectionHeaders && folders.isNotEmpty()) {
                 item(span = { GridItemSpan(currentLineSpan = maxLineSpan) }) {
                     ListSectionTitle(
                         text = stringResource(id = R.string.folders) + " (${folders.size})",
@@ -117,13 +120,13 @@ fun MusicView(
                 )
             }
 
-            if (showHeaders && folders.isNotEmpty() && audios.isNotEmpty()) {
+            if (showSectionHeaders && folders.isNotEmpty() && audios.isNotEmpty()) {
                 item(span = { GridItemSpan(currentLineSpan = maxLineSpan) }) {
                     Spacer(modifier = Modifier.size(size = 8.dp))
                 }
             }
 
-            if (showHeaders && audios.isNotEmpty()) {
+            if (showSectionHeaders && audios.isNotEmpty()) {
                 item(span = { GridItemSpan(currentLineSpan = maxLineSpan) }) {
                     ListSectionTitle(
                         text = stringResource(id = R.string.songs) + " (${audios.size})",
@@ -143,6 +146,11 @@ fun MusicView(
                     isFirstItem = index == 0,
                     isLastItem = index == audios.lastIndex,
                     selected = audio.uriString in selectedIds,
+                    showFavoriteBadge = onFavoriteBadgeClick != null,
+                    favoritePendingRemoval = audio.path in favoritePendingRemovalPaths,
+                    onFavoriteBadgeClick = onFavoriteBadgeClick?.let { callback ->
+                        { callback(audio) }
+                    },
                     onClick = { onAudioClick(audio) },
                     onLongClick = { onAudioLongClick(audio) },
                 )
@@ -155,10 +163,13 @@ fun MusicView(
 fun NoMusicFound(
     contentPadding: PaddingValues = PaddingValues(),
     onSetupClick: (() -> Unit)? = null,
+    message: String? = null,
+    description: String? = null,
 ) {
     MediaLibraryEmptyState(
         icon = NextIcons.Audio,
-        message = stringResource(id = R.string.no_music_found),
+        message = message ?: stringResource(id = R.string.no_music_found),
+        description = description,
         contentPadding = contentPadding,
         actionLabel = if (onSetupClick != null) {
             stringResource(R.string.image_folders_setup)

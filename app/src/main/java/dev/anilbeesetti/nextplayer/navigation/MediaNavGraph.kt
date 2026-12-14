@@ -58,7 +58,9 @@ fun EntryProviderScope<NavKey>.musicNavGraph(context: Context, backStack: NavBac
             )
         },
         onSettingsClick = backStack::navigateToSettings,
-        onSearchClick = backStack::navigateToMusicSearch,
+        onSearchClick = { favoriteOnly ->
+            backStack.navigateToMusicSearch(favoriteOnly = favoriteOnly)
+        },
     )
 
     musicSearchEntry(

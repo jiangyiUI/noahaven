@@ -41,6 +41,7 @@ class PlaylistDetailViewModel(
     data class Output(
         val navigateUp: () -> Unit,
         val playPlaylist: (playlistId: Long, startUri: Uri) -> Unit,
+        val markLibraryPlayback: () -> Unit = {},
     )
 
     private val stateInternal = MutableStateFlow(value = PlaylistDetailUiState())
@@ -121,6 +122,7 @@ class PlaylistDetailViewModel(
 
     private fun play(startUri: Uri) {
         markVideoPlayed(startUri.toString())
+        output.markLibraryPlayback()
         output.playPlaylist(
             input.playlistId,
             startUri,

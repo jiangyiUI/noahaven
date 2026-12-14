@@ -23,6 +23,8 @@ import dev.anilbeesetti.nextplayer.core.model.ApplicationPreferences
 import dev.anilbeesetti.nextplayer.core.model.AudioFile
 import dev.anilbeesetti.nextplayer.core.model.Folder
 import dev.anilbeesetti.nextplayer.core.model.MediaViewMode
+import dev.anilbeesetti.nextplayer.core.model.MusicLibraryTab
+import dev.anilbeesetti.nextplayer.core.model.MusicPlaybackSource
 import dev.anilbeesetti.nextplayer.core.model.PlaylistSummary
 import dev.anilbeesetti.nextplayer.core.model.Sort
 import dev.anilbeesetti.nextplayer.core.model.Video
@@ -35,10 +37,13 @@ import kotlinx.coroutines.Job
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.SharingStarted
 import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.catch
 import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.flow.flowOn
+import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.flow.stateIn
+import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
 import org.koin.core.annotation.KoinViewModel
 import org.koin.core.annotation.Named
@@ -59,7 +64,7 @@ class MusicViewModel(
     data class Output(
         val playAudios: (List<Uri>, Uri) -> Unit,
         val openSettings: () -> Unit,
-        val openSearch: () -> Unit,
+        val openSearch: (favoriteOnly: Boolean) -> Unit,
     )
 
     internal var output: Output = Output(
@@ -73,6 +78,7 @@ class MusicViewModel(
     // 记录进入过的目录，返回时回到上一个访问的目录而不是父目录
     private val folderHistory = mutableListOf<String?>()
     private val audiosInternal = MutableStateFlow<Result<List<AudioFile>>?>(null)
+    private val allAudiosInternal = MutableStateFlow<List<AudioFile>>(emptyList())
     private val refreshing = MutableStateFlow(value = false)
 
     // 历史里最近播放的音频，用于「继续播放」；历史被清空时自动变为 null
@@ -101,6 +107,64 @@ class MusicViewModel(
         }
     }
 
+    private val allAudiosWithProgress = combine(
+        allAudiosInternal,
+        playbackPositions,
+        watchedUris,
+    ) { audios, positions, watched ->
+        audios.map { audio ->
+            audio.copy(
+                playbackPosition = positions[audio.uriString],
+                watched = audio.uriString in watched,
+            )
+        }
+    }
+
+    /** 喜欢页跨目录展示，不受当前目录和音乐库排除文件夹影响。 */
+    val favoriteAudios: StateFlow<List<AudioFile>> = combine(
+        allAudiosWithProgress,
+        preferencesRepository.applicationPreferences,
+    ) { audios, preferences ->
+        val favorites = preferences.musicFavorites
+        val sort = Sort(
+            by = preferences.musicFavoriteSortBy,
+            order = preferences.musicFavoriteSortOrder,
+        )
+        val comparator = when (sort.by) {
+            Sort.By.TITLE -> compareBy<AudioFile> { it.displayName.lowercase() }
+                .thenBy { it.path.lowercase() }
+
+            Sort.By.PATH -> compareBy { it.path.lowercase() }
+            Sort.By.SHELF_ADDED -> compareBy<AudioFile> { favorites[it.path] ?: 0L }
+                .thenBy { it.displayName.lowercase() }
+
+            else -> compareBy<AudioFile> { favorites[it.path] ?: 0L }
+                .thenBy { it.displayName.lowercase() }
+        }.let { if (sort.order == Sort.Order.DESCENDING) it.reversed() else it }
+        audios.filter { it.path in favorites }.sortedWith(comparator)
+    }.flowOn(defaultDispatcher).stateIn(
+        scope = viewModelScope,
+        started = SharingStarted.WhileSubscribed(5_000),
+        initialValue = emptyList(),
+    )
+
+    val favoritePreferences: StateFlow<ApplicationPreferences> =
+        preferencesRepository.applicationPreferences.map { it.toFavoritePreferences() }
+            .stateIn(
+                scope = viewModelScope,
+                started = SharingStarted.WhileSubscribed(5_000),
+                initialValue = ApplicationPreferences().toFavoritePreferences(),
+            )
+
+    val tabOrder: StateFlow<List<MusicLibraryTab>> =
+        preferencesRepository.applicationPreferences.map {
+            MusicLibraryTab.sanitize(it.musicLibraryTabOrder)
+        }.stateIn(
+            scope = viewModelScope,
+            started = SharingStarted.WhileSubscribed(5_000),
+            initialValue = MusicLibraryTab.defaultOrder,
+        )
+
     val playlists: StateFlow<List<PlaylistSummary>> = playlistRepository.observePlaylists()
         .stateIn(
             scope = viewModelScope,
@@ -110,6 +174,10 @@ class MusicViewModel(
 
     val addToPlaylistState = MutableStateFlow(value = AddToPlaylistState())
     val transferFlowState = MutableStateFlow<TransferFlowState>(value = TransferFlowState.Idle)
+
+    // 喜欢页里点灰的歌曲暂不删除；再次点亮可撤销，离开喜欢页时统一提交。
+    private val pendingFavoriteRemovals = MutableStateFlow<Set<String>>(emptySet())
+    val pendingFavoriteRemovalPaths: StateFlow<Set<String>> = pendingFavoriteRemovals.asStateFlow()
 
     private var pendingSelection: Set<SelectionItem> = emptySet()
     private var transferJob: Job? = null
@@ -147,6 +215,7 @@ class MusicViewModel(
         // 跟随 MediaStore 变化（含首页下拉触发的整卷扫描）自动更新音乐列表
         viewModelScope.launch(defaultDispatcher) {
             audioMediaService.observeAudios().collect { audios ->
+                allAudiosInternal.value = audios
                 val path = folderPath.value
                 val prefix = path?.trimEnd('/')?.plus(PATH_SEPARATOR)
                 audiosInternal.value = Result.success(
@@ -194,16 +263,23 @@ class MusicViewModel(
                 refresh(force = true)
             }
 
-            MusicAction.OnSearchClick -> output.openSearch()
+            is MusicAction.OnSearchClick -> output.openSearch(action.favoriteOnly)
 
             MusicAction.OnSettingsClick -> output.openSettings()
 
             is MusicAction.OnAudioClick -> {
                 val playlist = state.value.audios.map { it.uriString.toUri() }
                 if (playlist.isEmpty()) return
-                output.playAudios(
+                playAudios(playlist, action.audio.uriString.toUri(), MusicPlaybackSource.LIBRARY)
+            }
+
+            is MusicAction.OnFavoriteAudioClick -> {
+                val playlist = favoriteAudios.value.map { it.uriString.toUri() }
+                if (playlist.isEmpty()) return
+                playAudios(
                     playlist,
                     action.audio.uriString.toUri(),
+                    MusicPlaybackSource.FAVORITES,
                 )
             }
 
@@ -211,17 +287,26 @@ class MusicViewModel(
                 // 有音频播放历史时优先「继续播放」最后一个音频，否则沿用原来的播放全部逻辑
                 val recentAudio = recentlyPlayedAudio.value
                 if (recentAudio != null && File(recentAudio.path).exists()) {
-                    viewModelScope.launch { playRecentAudioWithSiblings(recentAudio) }
+                    viewModelScope.launch { playRecentAudio(recentAudio) }
                     return
                 }
                 val playlist = allAudiosUnderCurrentPath()
                     .sortedWith(state.value.preferences.musicSort().audioComparator())
                     .map { it.uriString.toUri() }
                 playlist.firstOrNull()?.let { first ->
-                    output.playAudios(
-                        playlist,
-                        first,
-                    )
+                    playAudios(playlist, first, MusicPlaybackSource.LIBRARY)
+                }
+            }
+
+            is MusicAction.OnPlayAllFavoritesClick -> {
+                val recentAudio = recentlyPlayedAudio.value
+                if (recentAudio != null && File(recentAudio.path).exists()) {
+                    viewModelScope.launch { playRecentAudio(recentAudio) }
+                    return
+                }
+                val playlist = favoriteAudios.value.map { it.uriString.toUri() }
+                playlist.firstOrNull()?.let { first ->
+                    playAudios(playlist, first, MusicPlaybackSource.FAVORITES)
                 }
             }
 
@@ -232,14 +317,38 @@ class MusicViewModel(
             MusicAction.Refresh -> refreshWithMediaScan()
 
             is MusicAction.PlaySelected -> {
-                val uris = action.items.toAudioUris()
-                uris.firstOrNull()?.let { first ->
-                    output.playAudios(
-                        uris,
-                        first,
-                    )
+                if (action.fromFavorites) {
+                    val selectedIds = action.items.map { it.id }.toSet()
+                    val favorites = favoriteAudios.value
+                    val start = favorites.firstOrNull { it.uriString in selectedIds }
+                        ?: favorites.firstOrNull()
+                    if (start != null) {
+                        playAudios(
+                            favorites.map { it.uriString.toUri() },
+                            start.uriString.toUri(),
+                            MusicPlaybackSource.FAVORITES,
+                        )
+                    }
+                } else {
+                    val uris = action.items.toAudioUris()
+                    uris.firstOrNull()?.let { first ->
+                        playAudios(uris, first, MusicPlaybackSource.LIBRARY)
+                    }
                 }
             }
+
+            is MusicAction.AddToFavorites -> addToFavorites(action.items)
+
+            is MusicAction.ToggleFavoritePendingRemoval -> toggleFavoritePendingRemoval(action.path)
+
+            is MusicAction.SetFavoritePendingRemoval ->
+                setFavoritePendingRemoval(action.paths, action.pending)
+
+            MusicAction.CommitFavoriteRemovals -> commitFavoriteRemovals()
+
+            is MusicAction.UpdateFavoritePreferences -> updateFavoritePreferences(action.preferences)
+
+            is MusicAction.MoveTab -> moveTab(action.fromIndex, action.toIndex)
 
             is MusicAction.ShareSelected -> {
                 val uris = action.items.toAudioUris()
@@ -349,8 +458,70 @@ class MusicViewModel(
         }
     }
 
+    private fun updateFavoritePreferences(preferences: ApplicationPreferences) {
+        viewModelScope.launch {
+            preferencesRepository.updateApplicationPreferences {
+                it.copy(
+                    musicFavoriteLayoutMode = preferences.mediaLayoutMode,
+                    musicFavoriteSortBy = preferences.sortBy,
+                    musicFavoriteSortOrder = preferences.sortOrder,
+                )
+            }
+        }
+    }
+
+    private fun moveTab(fromIndex: Int, toIndex: Int) {
+        viewModelScope.launch {
+            preferencesRepository.updateApplicationPreferences { preferences ->
+                val order = MusicLibraryTab.sanitize(preferences.musicLibraryTabOrder).toMutableList()
+                if (fromIndex !in order.indices || toIndex !in order.indices) {
+                    return@updateApplicationPreferences preferences
+                }
+                order.add(toIndex, order.removeAt(fromIndex))
+                preferences.copy(musicLibraryTabOrder = order)
+            }
+        }
+    }
+
+    private fun addToFavorites(items: Set<SelectionItem>) {
+        val paths = items.filterIsInstance<SelectionItem.Video>().map { it.path }
+        viewModelScope.launch { preferencesRepository.addMusicFavorites(paths) }
+    }
+
+    private fun toggleFavoritePendingRemoval(path: String) {
+        pendingFavoriteRemovals.update { current ->
+            if (path in current) current - path else current + path
+        }
+    }
+
+    private fun setFavoritePendingRemoval(paths: Collection<String>, pending: Boolean) {
+        val pathSet = paths.toSet()
+        if (pathSet.isEmpty()) return
+        pendingFavoriteRemovals.update { current ->
+            if (pending) current + pathSet else current - pathSet
+        }
+    }
+
+    private fun commitFavoriteRemovals() {
+        val paths = pendingFavoriteRemovals.value
+        if (paths.isEmpty()) return
+        pendingFavoriteRemovals.value = emptySet()
+        viewModelScope.launch { preferencesRepository.removeMusicFavorites(paths) }
+    }
+
+    private fun playAudios(
+        playlist: List<Uri>,
+        startUri: Uri,
+        source: MusicPlaybackSource,
+    ) {
+        viewModelScope.launch { preferencesRepository.setLastMusicPlaybackSource(source) }
+        output.playAudios(playlist, startUri)
+    }
+
     private fun transferSelected(items: Set<SelectionItem>, mode: TransferMode) {
-        val uris = items.toAudioUris()
+        val resolvedAudios = items.toAudioFiles()
+        val sourcePathsByUri = resolvedAudios.associate { it.uriString to it.path }
+        val uris = resolvedAudios.map { it.uriString.toUri() }
         if (uris.isEmpty()) return
         viewModelScope.launch {
             val targetFolder = systemService.pickFolder() ?: return@launch
@@ -378,6 +549,13 @@ class MusicViewModel(
                             is TransferEvent.Completed -> {
                                 // 移动后 uri/路径变了，把播放进度和历史记录迁到新位置
                                 event.movedFiles.forEach { moved ->
+                                    sourcePathsByUri[moved.sourceUri.toString()]
+                                        ?.let { oldPath ->
+                                            preferencesRepository.moveMusicFavorite(
+                                                oldPath = oldPath,
+                                                newPath = moved.destinationPath,
+                                            )
+                                        }
                                     val newUri = audioMediaService
                                         .fetchAudios(folderPath = File(moved.destinationPath).parent)
                                         .firstOrNull { it.path == moved.destinationPath }
@@ -404,25 +582,30 @@ class MusicViewModel(
 
     private fun renameAudio(uri: Uri, to: String) {
         viewModelScope.launch {
+            val oldPath = allAudiosInternal.value.firstOrNull {
+                it.uriString == uri.toString()
+            }?.path ?: uri.path?.takeIf { uri.scheme == "file" }
             val renamed = mediaOperationsService.renameMedia(
                 uri = uri,
                 to = to,
             )
-            // MediaStore 条目重命名后 uri 不变；file:// 的路径会变，进度和历史要跟过去
-            if (renamed && uri.scheme == "file") {
-                val oldPath = uri.path ?: return@launch
+            if (renamed && oldPath != null) {
                 // 服务层会补回后缀，这里用同样的最终文件名算新路径
                 val newName = to.withPreservedExtension(File(oldPath).name)
                 val newPath = File(File(oldPath).parentFile, newName).path
-                val newUri = audioMediaService
-                    .fetchAudios(folderPath = File(newPath).parent)
-                    .firstOrNull { it.path == newPath }
-                    ?.uriString
-                    ?: Uri.fromFile(File(newPath)).toString()
-                mediaRepository.movePlaybackState(
-                    fromUri = uri.toString(),
-                    toUri = newUri,
-                )
+                preferencesRepository.moveMusicFavorite(oldPath = oldPath, newPath = newPath)
+                // MediaStore 条目重命名后 uri 不变；file:// 的路径会变，进度和历史要跟过去
+                if (uri.scheme == "file") {
+                    val newUri = audioMediaService
+                        .fetchAudios(folderPath = File(newPath).parent)
+                        .firstOrNull { it.path == newPath }
+                        ?.uriString
+                        ?: Uri.fromFile(File(newPath)).toString()
+                    mediaRepository.movePlaybackState(
+                        fromUri = uri.toString(),
+                        toUri = newUri,
+                    )
+                }
             }
             audioMediaService.requestRefresh(
                 folderPath = folderPath.value,
@@ -439,7 +622,17 @@ class MusicViewModel(
                 uri = Uri.fromFile(File(oldPath)),
                 to = to,
             )
-            if (renamed) refreshWithMediaScan()
+            if (renamed) {
+                val newPath = File(File(oldPath).parentFile, to).path
+                val prefix = oldPath.trimEnd('/') + PATH_SEPARATOR
+                preferencesRepository.applicationPreferences.value.musicFavorites.keys
+                    .filter { it == oldPath || it.startsWith(prefix) }
+                    .forEach { favoritePath ->
+                        val migratedPath = newPath + favoritePath.removePrefix(oldPath)
+                        preferencesRepository.moveMusicFavorite(favoritePath, migratedPath)
+                    }
+                refreshWithMediaScan()
+            }
         }
     }
 
@@ -505,12 +698,34 @@ class MusicViewModel(
             .filterNot { it.isInExcludedFolder(excludeFolders) }
     }
 
+    private suspend fun playRecentAudio(recent: Video) {
+        val source = preferencesRepository.applicationPreferences.value.lastMusicPlaybackSource
+        if (source == MusicPlaybackSource.FAVORITES) {
+            val favorites = favoriteAudios.value
+            val start = favorites.firstOrNull {
+                it.path == recent.path || it.uriString == recent.uriString
+            } ?: favorites.firstOrNull()
+            if (start != null) {
+                playAudios(
+                    favorites.map { it.uriString.toUri() },
+                    start.uriString.toUri(),
+                    MusicPlaybackSource.FAVORITES,
+                )
+                return
+            }
+            val recentUri = recent.uriString.toUri()
+            playAudios(listOf(recentUri), recentUri, MusicPlaybackSource.FAVORITES)
+            return
+        }
+        playRecentAudioWithSiblings(recent)
+    }
+
     /** 「继续播放」从最近播放歌曲所在目录生成队列，只包含直接同级歌曲，不混入子目录。 */
     private suspend fun playRecentAudioWithSiblings(recent: Video) {
         val startUri = recent.uriString.toUri()
         val parentPath = File(recent.path).parent
         if (parentPath == null) {
-            output.playAudios(listOf(startUri), startUri)
+            playAudios(listOf(startUri), startUri, MusicPlaybackSource.LIBRARY)
             return
         }
 
@@ -541,7 +756,7 @@ class MusicViewModel(
             // 媒体扫描暂时漏掉起始文件时仍保留它，避免 startUri 不在播放列表中。
             playlist.add(0, startUri)
         }
-        output.playAudios(playlist, start)
+        playAudios(playlist, start, MusicPlaybackSource.LIBRARY)
     }
 
     private fun Set<SelectionItem>.toAudioUris(): List<Uri> = toAudioFiles().map {
@@ -549,10 +764,13 @@ class MusicViewModel(
     }
 
     private fun Set<SelectionItem>.toAudioFiles(): List<AudioFile> {
-        val all = allAudiosUnderCurrentPath()
+        val all = (allAudiosUnderCurrentPath() + allAudiosInternal.value)
+            .distinctBy { it.uriString }
         return flatMap { item ->
             when (item) {
-                is SelectionItem.Video -> all.filter { it.uriString == item.id }
+                is SelectionItem.Video -> all.filter {
+                    it.uriString == item.id || it.path == item.path
+                }
 
                 is SelectionItem.Folder -> audiosUnder(
                     path = item.path,
@@ -567,6 +785,13 @@ class MusicViewModel(
         mediaLayoutMode = musicLayoutMode,
         sortBy = musicSortBy,
         sortOrder = musicSortOrder,
+    )
+
+    private fun ApplicationPreferences.toFavoritePreferences(): ApplicationPreferences = copy(
+        mediaViewMode = MediaViewMode.VIDEOS,
+        mediaLayoutMode = musicFavoriteLayoutMode,
+        sortBy = musicFavoriteSortBy,
+        sortOrder = musicFavoriteSortOrder,
     )
 
     private fun ApplicationPreferences.musicSort(): Sort = Sort(
@@ -786,12 +1011,26 @@ sealed interface MusicAction {
     data class OnFolderClick(val folderPath: String) : MusicAction
     data object OnNavigateUpClick : MusicAction
     data class OnAudioClick(val audio: AudioFile) : MusicAction
+    data class OnFavoriteAudioClick(val audio: AudioFile) : MusicAction
     data object OnPlayAllClick : MusicAction
+    data object OnPlayAllFavoritesClick : MusicAction
     data class UpdatePreferences(val preferences: ApplicationPreferences) : MusicAction
+    data class UpdateFavoritePreferences(val preferences: ApplicationPreferences) : MusicAction
+    data class MoveTab(val fromIndex: Int, val toIndex: Int) : MusicAction
+    data class AddToFavorites(val items: Set<SelectionItem>) : MusicAction
+    data class ToggleFavoritePendingRemoval(val path: String) : MusicAction
+    data class SetFavoritePendingRemoval(
+        val paths: Collection<String>,
+        val pending: Boolean = true,
+    ) : MusicAction
+    data object CommitFavoriteRemovals : MusicAction
     data object OnPermissionAccepted : MusicAction
-    data object OnSearchClick : MusicAction
+    data class OnSearchClick(val favoriteOnly: Boolean = false) : MusicAction
     data object OnSettingsClick : MusicAction
-    data class PlaySelected(val items: Set<SelectionItem>) : MusicAction
+    data class PlaySelected(
+        val items: Set<SelectionItem>,
+        val fromFavorites: Boolean = false,
+    ) : MusicAction
     data class ShareSelected(val items: Set<SelectionItem>) : MusicAction
     data class CopySelected(val items: Set<SelectionItem>) : MusicAction
     data class MoveSelected(val items: Set<SelectionItem>) : MusicAction

@@ -42,6 +42,13 @@
     <string name="videos">影片</string>
     <string name="music">音樂</string>
     <string name="songs">歌曲</string>
+    <string name="favorites">喜歡</string>
+    <string name="add_to_favorites">加入喜歡</string>
+    <string name="remove_from_favorites">取消喜歡</string>
+    <string name="favorite_added_at">加入時間</string>
+    <string name="no_favorite_music">還沒有喜歡的音樂</string>
+    <string name="favorite_music_empty_hint">在音樂庫長按歌曲，選擇「加入喜歡」即可收藏</string>
+    <string name="search_favorite_music">搜尋喜歡的音樂</string>
     <string name="no_music_found">找不到音樂</string>
     <string name="newest">最新</string>
     <string name="pause_on_headset_disconnect_desc">耳機與裝置中斷連接時暫停播放</string>

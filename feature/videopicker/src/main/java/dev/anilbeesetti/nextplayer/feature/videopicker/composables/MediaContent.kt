@@ -70,6 +70,7 @@ fun MediaLibraryEmptyState(
     icon: ImageVector,
     message: String,
     contentPadding: PaddingValues = PaddingValues(),
+    description: String? = null,
     actionLabel: String? = null,
     onActionClick: (() -> Unit)? = null,
     scrollable: Boolean = false,
@@ -109,6 +110,15 @@ fun MediaLibraryEmptyState(
             textAlign = TextAlign.Center,
             modifier = Modifier.padding(top = 20.dp),
         )
+        if (description != null) {
+            Text(
+                text = description,
+                style = MaterialTheme.typography.bodyMedium,
+                color = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.75f),
+                textAlign = TextAlign.Center,
+                modifier = Modifier.padding(top = 8.dp),
+            )
+        }
         if (actionLabel != null && onActionClick != null) {
             Surface(
                 modifier = Modifier.padding(top = 12.dp),

@@ -181,6 +181,13 @@
     <string name="videos">视频</string>
     <string name="music">音乐</string>
     <string name="songs">歌曲</string>
+    <string name="favorites">喜欢</string>
+    <string name="add_to_favorites">加入喜欢</string>
+    <string name="remove_from_favorites">取消喜欢</string>
+    <string name="favorite_added_at">加入时间</string>
+    <string name="no_favorite_music">还没有喜欢的音乐</string>
+    <string name="favorite_music_empty_hint">在音乐库长按歌曲，选择“加入喜欢”即可收藏</string>
+    <string name="search_favorite_music">搜索喜欢的音乐</string>
     <string name="no_music_found">未找到音乐</string>
     <string name="images">图片</string>
     <string name="no_images_found">未找到图片，请先在设置中添加图片文件夹</string>

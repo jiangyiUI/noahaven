@@ -4,6 +4,7 @@ import androidx.lifecycle.viewModelScope
 import dev.anilbeesetti.nextplayer.core.data.repository.MediaRepository
 import dev.anilbeesetti.nextplayer.core.data.repository.PreferencesRepository
 import dev.anilbeesetti.nextplayer.core.model.ApplicationPreferences
+import dev.anilbeesetti.nextplayer.core.model.MusicPlaybackSource
 import dev.anilbeesetti.nextplayer.core.model.Video
 import dev.anilbeesetti.nextplayer.core.ui.base.DataState
 import dev.anilbeesetti.nextplayer.core.ui.base.MviViewModel
@@ -49,7 +50,16 @@ class HistoryViewModel(
         when (action) {
             is HistoryAction.NavigateUp -> output.navigateUp()
 
-            is HistoryAction.PlayVideo -> output.playVideo(action.video)
+            is HistoryAction.PlayVideo -> {
+                if (action.video.isAudio) {
+                    viewModelScope.launch {
+                        preferencesRepository.setLastMusicPlaybackSource(
+                            MusicPlaybackSource.LIBRARY,
+                        )
+                    }
+                }
+                output.playVideo(action.video)
+            }
 
             is HistoryAction.ToggleSelection -> toggleSelection(uriString = action.uriString)
 

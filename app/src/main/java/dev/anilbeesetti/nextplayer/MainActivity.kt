@@ -68,6 +68,8 @@ import dev.anilbeesetti.nextplayer.core.data.repository.PreferencesRepository
 import dev.anilbeesetti.nextplayer.core.model.AppTheme
 import dev.anilbeesetti.nextplayer.core.model.MediaLibraryTab
 import dev.anilbeesetti.nextplayer.core.model.ThemeConfig
+import dev.anilbeesetti.nextplayer.core.ui.components.LocalCurrentTopLevelRoute
+import dev.anilbeesetti.nextplayer.core.ui.components.LocalCurrentTopLevelStackRoute
 import dev.anilbeesetti.nextplayer.core.ui.components.LocalNavigationBottomPadding
 import dev.anilbeesetti.nextplayer.core.ui.components.LocalTopLevelBottomBarVisibleSetter
 import dev.anilbeesetti.nextplayer.core.ui.components.LocalTopLevelFabSetter
@@ -282,6 +284,9 @@ class MainActivity : FragmentActivity() {
                         CompositionLocalProvider(
                             LocalNavigationBottomPadding provides
                                 layoutPaddingValues.calculateBottomPadding(),
+                            LocalCurrentTopLevelRoute provides navState.topLevelRoute,
+                            LocalCurrentTopLevelStackRoute provides
+                                navState.currentStack.lastOrNull(),
                             LocalTopLevelBottomBarVisibleSetter provides
                                 { showTopLevelBottomBar = it },
                             LocalTopLevelFabSetter provides { key, state ->

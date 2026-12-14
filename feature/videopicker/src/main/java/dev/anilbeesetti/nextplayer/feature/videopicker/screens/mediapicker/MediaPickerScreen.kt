@@ -1231,6 +1231,10 @@ fun SelectionActionsSheet(
     showAddSubGroupAction: Boolean = false,
     showMoveGroupAction: Boolean = false,
     showCopyGroupAction: Boolean = false,
+    /** 音乐库的“加入喜欢”动作；喜欢页使用取消喜欢文案。 */
+    showFavoriteAction: Boolean = false,
+    favoriteLabelRes: Int = R.string.add_to_favorites,
+    onFavoriteAction: () -> Unit = {},
     onPlayAction: () -> Unit,
     onAddToPlaylistAction: () -> Unit,
     onAddToShelfAction: () -> Unit = {},
@@ -1317,6 +1321,14 @@ fun SelectionActionsSheet(
                         imageVector = NextIcons.PlaylistAdd,
                         title = stringResource(R.string.add_to_playlist),
                         onClick = onAddToPlaylistAction,
+                    )
+                }
+                if (showFavoriteAction) {
+                    SelectionAction(
+                        isTv = isTv,
+                        imageVector = NextIcons.Favorite,
+                        title = stringResource(favoriteLabelRes),
+                        onClick = onFavoriteAction,
                     )
                 }
                 if (showAddToShelfAction) {
