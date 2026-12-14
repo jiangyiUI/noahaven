@@ -1,6 +1,7 @@
 package dev.anilbeesetti.nextplayer.feature.videopicker.screens.search
 
 import android.net.Uri
+import androidx.activity.compose.BackHandler
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
@@ -75,9 +76,15 @@ import dev.anilbeesetti.nextplayer.core.ui.extensions.plus
 import dev.anilbeesetti.nextplayer.core.ui.theme.NextPlayerTheme
 import dev.anilbeesetti.nextplayer.feature.videopicker.composables.FolderItem
 import dev.anilbeesetti.nextplayer.feature.videopicker.composables.MediaView
+import dev.anilbeesetti.nextplayer.feature.videopicker.state.SelectionManager
+import dev.anilbeesetti.nextplayer.feature.videopicker.state.toSelectedFolder
+import dev.anilbeesetti.nextplayer.feature.videopicker.state.toSelectedVideo
 
 @Composable
-fun SearchScreen(viewModel: SearchViewModel) {
+fun SearchScreen(
+    viewModel: SearchViewModel,
+    onPlayVideos: (List<Uri>) -> Unit = {},
+) {
     val state by viewModel.state.collectAsStateWithLifecycle(
         minActiveState = Lifecycle.State.RESUMED,
     )
@@ -85,23 +92,43 @@ fun SearchScreen(viewModel: SearchViewModel) {
     SearchScreenContent(
         state = state,
         onAction = viewModel::onAction,
+        onPlayVideos = onPlayVideos,
     )
 }
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
-internal fun SearchScreenContent(state: SearchUiState, onAction: (SearchUiEvent) -> Unit) {
+internal fun SearchScreenContent(
+    state: SearchUiState,
+    onAction: (SearchUiEvent) -> Unit,
+    onPlayVideos: (List<Uri>) -> Unit = {},
+) {
     val focusRequester = remember { FocusRequester() }
     val keyboardController = LocalSoftwareKeyboardController.current
     var isSearchFocused by remember { mutableStateOf(value = false) }
+    val selection = rememberSearchSelectionController(
+        type = SearchMediaType.VIDEO,
+        onPlayVideos = onPlayVideos,
+    )
+    val selectionManager = selection.selectionManager
+    val selectableItems = remember(state.searchResults) {
+        (state.searchResults.folders.map { it.toSelectedFolder() } +
+            state.searchResults.videos.map { it.toSelectedVideo() }).toSet()
+    }
+    BackHandler(enabled = selectionManager.isInSelectionMode) {
+        selectionManager.exitSelectionMode()
+    }
 
     LaunchedEffect(key1 = Unit) { focusRequester.requestFocus() }
 
     Scaffold(
         topBar = {
-            NextTopAppBar(
-                title = {
-                    NextOutlinedTextField(
+            if (selectionManager.isInSelectionMode) {
+                SearchSelectionTopBar(selection, selectableItems)
+            } else {
+                NextTopAppBar(
+                    title = {
+                        NextOutlinedTextField(
                         value = state.query,
                         onValueChange = { onAction(SearchUiEvent.OnQueryChange(query = it)) },
                         modifier = Modifier
@@ -161,8 +188,10 @@ internal fun SearchScreenContent(state: SearchUiState, onAction: (SearchUiEvent)
                         )
                     }
                 },
-            )
+                )
+            }
         },
+        bottomBar = { SearchSelectionBottomBar(selection) },
         containerColor = MaterialTheme.colorScheme.surfaceContainer,
     ) { scaffoldPadding ->
         Column(
@@ -212,11 +241,13 @@ internal fun SearchScreenContent(state: SearchUiState, onAction: (SearchUiEvent)
                         contentPadding = updatedScaffoldPadding,
                         onFolderClick = { onAction(SearchUiEvent.OpenFolder(path = it)) },
                         onVideoClick = { onAction(SearchUiEvent.PlayVideo(uri = it)) },
+                        selectionManager = selectionManager,
                     )
                 }
             }
         }
     }
+    SearchSelectionDialogs(selection)
 }
 
 @Composable
@@ -377,6 +408,7 @@ private fun SearchResultsContent(
     contentPadding: PaddingValues = PaddingValues(),
     onFolderClick: (String) -> Unit,
     onVideoClick: (Uri) -> Unit,
+    selectionManager: SelectionManager,
 ) {
     val focusState = rememberRestorableFocusState()
     AnimatedVisibility(
@@ -432,6 +464,7 @@ private fun SearchResultsContent(
                 onVideoClick = onVideoClick,
                 showHeaders = true,
                 contentPadding = contentPadding,
+                selectionManager = selectionManager,
             )
         }
     }

@@ -18,6 +18,7 @@ import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
+import kotlinx.coroutines.withContext
 import org.koin.core.annotation.Named
 import org.koin.core.annotation.Single
 
@@ -64,6 +65,10 @@ class RoomMediaFileIndex(
                 },
             )
         }
+    }
+
+    override suspend fun refreshNow(folderPath: String?) = withContext(Dispatchers.IO) {
+        refresh(folderPath = folderPath, minIntervalMillis = 0L)
     }
 
     override fun removePaths(paths: Collection<String>) {

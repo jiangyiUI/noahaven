@@ -23,6 +23,14 @@ interface MediaFileIndex {
      */
     fun requestRefresh(folderPath: String?)
 
+    /**
+     * 立即扫描并等待索引更新，跳过自动刷新的节流。
+     * 供下拉刷新、从第三方应用返回等需要马上看到文件变化的场景使用。
+     */
+    suspend fun refreshNow(folderPath: String?) {
+        requestRefresh(folderPath)
+    }
+
     /** 文件已被删除，立即从索引里移除这些路径，让列表马上更新。 */
     fun removePaths(paths: Collection<String>)
 

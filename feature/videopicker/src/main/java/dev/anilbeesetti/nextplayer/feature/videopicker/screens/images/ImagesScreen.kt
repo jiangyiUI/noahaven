@@ -567,7 +567,7 @@ internal fun ImagesScreenContent(
 }
 
 @Composable
-private fun ImageInfoDialog(image: ImageFile, onDismiss: () -> Unit) {
+internal fun ImageInfoDialog(image: ImageFile, onDismiss: () -> Unit) {
     NextDialog(
         onDismissRequest = onDismiss,
         title = {

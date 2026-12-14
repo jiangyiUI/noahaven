@@ -184,9 +184,9 @@ internal fun MusicScreenContent(
     val allSelectedWatched = selectionManager.selectionItems.isNotEmpty() &&
         selectionManager.selectionItems.all { it is SelectionItem.Video && it.watched }
     val toggleWatchedLabelRes = if (allSelectedWatched) {
-        R.string.media_mark_unwatched
+        R.string.media_mark_unlistened
     } else {
-        R.string.media_mark_watched
+        R.string.media_mark_listened
     }
 
     Scaffold(

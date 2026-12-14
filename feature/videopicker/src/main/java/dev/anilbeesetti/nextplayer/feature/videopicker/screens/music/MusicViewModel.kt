@@ -211,11 +211,7 @@ class MusicViewModel(
                 // 有音频播放历史时优先「继续播放」最后一个音频，否则沿用原来的播放全部逻辑
                 val recentAudio = recentlyPlayedAudio.value
                 if (recentAudio != null && File(recentAudio.path).exists()) {
-                    val uri = recentAudio.uriString.toUri()
-                    output.playAudios(
-                        listOf(uri),
-                        uri,
-                    )
+                    viewModelScope.launch { playRecentAudioWithSiblings(recentAudio) }
                     return
                 }
                 val playlist = allAudiosUnderCurrentPath()
@@ -507,6 +503,45 @@ class MusicViewModel(
         val excludeFolders = preferencesRepository.applicationPreferences.value.excludeAudioFolders
         return audiosInternal.value?.getOrElse { emptyList() }.orEmpty()
             .filterNot { it.isInExcludedFolder(excludeFolders) }
+    }
+
+    /** 「继续播放」从最近播放歌曲所在目录生成队列，只包含直接同级歌曲，不混入子目录。 */
+    private suspend fun playRecentAudioWithSiblings(recent: Video) {
+        val startUri = recent.uriString.toUri()
+        val parentPath = File(recent.path).parent
+        if (parentPath == null) {
+            output.playAudios(listOf(startUri), startUri)
+            return
+        }
+
+        val preferences = preferencesRepository.applicationPreferences.value
+        val excludeFolders = preferences.excludeAudioFolders
+        fun List<AudioFile>.visibleSiblings() = filter { audio ->
+            audio.parentPath == parentPath && !audio.isInExcludedFolder(excludeFolders)
+        }
+
+        var siblings = allAudiosUnderCurrentPath().visibleSiblings()
+        if (siblings.none { it.path == recent.path || it.uriString == recent.uriString }) {
+            siblings = runCatching { audioMediaService.fetchAudios(parentPath) }
+                .getOrDefault(emptyList())
+                .visibleSiblings()
+        }
+
+        val sortedSiblings = siblings
+            .distinctBy { it.path }
+            .sortedWith(preferences.toMusicPreferences().musicSort().audioComparator())
+        val matchedStart = sortedSiblings.firstOrNull {
+            it.path == recent.path || it.uriString == recent.uriString
+        }
+        val start = matchedStart?.uriString?.toUri() ?: startUri
+        val playlist = sortedSiblings.map { it.uriString.toUri() }.toMutableList()
+        if (playlist.isEmpty()) {
+            playlist += startUri
+        } else if (start !in playlist) {
+            // 媒体扫描暂时漏掉起始文件时仍保留它，避免 startUri 不在播放列表中。
+            playlist.add(0, startUri)
+        }
+        output.playAudios(playlist, start)
     }
 
     private fun Set<SelectionItem>.toAudioUris(): List<Uri> = toAudioFiles().map {

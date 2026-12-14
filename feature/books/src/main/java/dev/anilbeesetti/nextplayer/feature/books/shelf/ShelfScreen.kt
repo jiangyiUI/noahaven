@@ -106,7 +106,7 @@ private data class GroupPickerRequest(
 private enum class GroupTargetMode { MOVE }
 
 private data class GroupTargetRequest(
-    val group: BookShelfGroup,
+    val groups: List<BookShelfGroup>,
     val mode: GroupTargetMode,
 )
 
@@ -138,9 +138,8 @@ fun ShelfScreen(
     val contentFocusRequester = remember { FocusRequester() }
     var showQuickSettingsDialog by rememberSaveable { mutableStateOf(false) }
     var showDeleteConfirmation by rememberSaveable { mutableStateOf(false) }
-    var groupMenuTarget by remember { mutableStateOf<BookShelfGroup?>(null) }
     var renameGroupTarget by remember { mutableStateOf<BookShelfGroup?>(null) }
-    var deleteGroupTarget by remember { mutableStateOf<BookShelfGroup?>(null) }
+    var deleteGroupTargets by remember { mutableStateOf<List<BookShelfGroup>>(emptyList()) }
     var reorderGroupTarget by remember { mutableStateOf<BookShelfGroup?>(null) }
     var groupPickerRequest by remember { mutableStateOf<GroupPickerRequest?>(null) }
     var showNewGroupDialog by rememberSaveable { mutableStateOf(false) }
@@ -148,7 +147,7 @@ fun ShelfScreen(
     var subGroupParent by remember { mutableStateOf<BookShelfGroup?>(null) }
     var groupTargetRequest by remember { mutableStateOf<GroupTargetRequest?>(null) }
 
-    val groupMenuOpen = groupMenuTarget != null
+    val groupMenuOpen = selectionManager.selectionItems.any { it is SelectionItem.Folder }
     val selectMode = selectionManager.isInSelectionMode
 
     // 分组长按底栏 + 多选底栏 + 进入分组（与浏览 tab 进文件夹一致）都要隐藏顶级底栏
@@ -165,9 +164,20 @@ fun ShelfScreen(
         )
     }
 
-    // 多选时顶栏操作
+    // 当前层级可见的分组；首页为顶级分组，进入分组后为其子分组。
+    val visibleGroups = if (state.navigatedGroupId == null) {
+        state.groups.filter { it.parentId == null && !it.isUngrouped }
+    } else {
+        state.groups.filter { it.parentId == state.navigatedGroupId }
+    }
+    val selectedGroups = selectionManager.selectionItems
+        .filterIsInstance<SelectionItem.Folder>()
+        .mapNotNull { item -> visibleGroups.firstOrNull { "shelf_group_${it.id}" == item.path } }
+    val singleSelectedGroup = selectedGroups.singleOrNull()
+
+    // 多选时顶栏操作：分组与书籍分开选择，全选数量对应正在选择的类型。
     val selectedItemsSize = selectionManager.selectionItems.size
-    val totalItemsSize = state.books.size
+    val totalItemsSize = if (groupMenuOpen) visibleGroups.size else state.books.size
     val singleSelectedBook = selectionManager.selectionItems
         .singleOrNull()
         ?.let { it as? SelectionItem.Video }
@@ -179,16 +189,29 @@ fun ShelfScreen(
         selectedShelfBooks.all { it.book.finished }
     val toggleFinishedLabelRes =
         if (allSelectedFinished) R.string.book_shelf_mark_unread else R.string.book_shelf_mark_read
+    val allVisibleSelected = totalItemsSize > 0 && selectedItemsSize == totalItemsSize
 
-    // BackHandler 优先级：多选退出 > 分组菜单关闭 > 分组返回
+    fun toggleGroupSelection(group: BookShelfGroup) {
+        if (selectionManager.selectionItems.any { it is SelectionItem.Video }) {
+            selectionManager.clearSelection()
+        }
+        selectionManager.toggleSelection(
+            SelectionItem.Folder(name = group.name, path = "shelf_group_${group.id}"),
+        )
+    }
+
+    fun toggleBookSelection(book: ShelfBook) {
+        if (selectionManager.selectionItems.any { it is SelectionItem.Folder }) {
+            selectionManager.clearSelection()
+        }
+        selectionManager.toggleSelection(book.book.toSelectionItem())
+    }
+
     BackHandler(enabled = selectMode) {
         selectionManager.exitSelectionMode()
     }
-    BackHandler(enabled = groupMenuOpen) {
-        groupMenuTarget = null
-    }
     val canGoBack = state.navigatedGroupId != null
-    BackHandler(enabled = canGoBack && !selectMode && !groupMenuOpen) {
+    BackHandler(enabled = canGoBack && !selectMode) {
         viewModel.onBack()
     }
 
@@ -252,25 +275,34 @@ fun ShelfScreen(
                     if (selectMode) {
                         FilledTonalIconButton(
                             onClick = {
-                                if (selectedItemsSize != totalItemsSize) {
+                                if (allVisibleSelected) {
+                                    selectionManager.exitSelectionMode()
+                                } else if (groupMenuOpen) {
+                                    selectionManager.selectAll(
+                                        visibleGroups.map { group ->
+                                            SelectionItem.Folder(
+                                                name = group.name,
+                                                path = "shelf_group_${group.id}",
+                                            )
+                                        },
+                                    )
+                                } else {
                                     selectionManager.selectAll(
                                         state.books.map { it.book.toSelectionItem() },
                                     )
-                                } else {
-                                    selectionManager.clearSelection()
                                 }
                             },
                         ) {
                             Icon(
-                                imageVector = if (selectedItemsSize != totalItemsSize) {
-                                    NextIcons.SelectAll
-                                } else {
+                                imageVector = if (allVisibleSelected) {
                                     NextIcons.DeselectAll
-                                },
-                                contentDescription = if (selectedItemsSize != totalItemsSize) {
-                                    stringResource(R.string.select_all)
                                 } else {
+                                    NextIcons.SelectAll
+                                },
+                                contentDescription = if (allVisibleSelected) {
                                     stringResource(R.string.deselect_all)
+                                } else {
+                                    stringResource(R.string.select_all)
                                 },
                             )
                         }
@@ -299,8 +331,61 @@ fun ShelfScreen(
         },
         bottomBar = {
             when {
+                groupMenuOpen -> {
+                    // 分组支持多选；重命名、排序、建子分组和移动子树仅用于单个分组。
+                    SelectionActionsSheet(
+                        show = selectedGroups.isNotEmpty(),
+                        contentFocusRequester = contentFocusRequester,
+                        showDeleteAction = true,
+                        showRenameAction = singleSelectedGroup != null,
+                        showReorderAction = singleSelectedGroup != null,
+                        showAddSubGroupAction = singleSelectedGroup != null,
+                        showMoveGroupAction = true,
+                        showCopyGroupAction = false,
+                        showCopyAction = false,
+                        showMoveAction = false,
+                        showPlayAction = false,
+                        showAddToPlaylistAction = false,
+                        showAddToShelfAction = false,
+                        showShareAction = false,
+                        showInfoAction = false,
+                        showHideAction = false,
+                        onDeleteAction = {
+                            deleteGroupTargets = selectedGroups
+                            selectionManager.exitSelectionMode()
+                        },
+                        onRenameAction = {
+                            singleSelectedGroup?.let { renameGroupTarget = it }
+                            selectionManager.exitSelectionMode()
+                        },
+                        onReorderAction = {
+                            singleSelectedGroup?.let { reorderGroupTarget = it }
+                            selectionManager.exitSelectionMode()
+                        },
+                        onAddSubGroupAction = {
+                            singleSelectedGroup?.let { subGroupParent = it }
+                            selectionManager.exitSelectionMode()
+                        },
+                        onMoveGroupAction = {
+                            if (selectedGroups.isNotEmpty()) {
+                                groupTargetRequest =
+                                    GroupTargetRequest(selectedGroups, GroupTargetMode.MOVE)
+                            }
+                            selectionManager.exitSelectionMode()
+                        },
+                        onCopyGroupAction = {},
+                        onCopyAction = {},
+                        onMoveAction = {},
+                        onPlayAction = {},
+                        onAddToPlaylistAction = {},
+                        onShareAction = {},
+                        onInfoAction = {},
+                        onHideAction = {},
+                    )
+                }
+
                 selectMode -> {
-                    // 多选底栏：清除/标记已读未读/移动，只有单选时才能重命名（已去重，无复制）
+                    // 书籍多选底栏：清除/标记已读未读/移动，只有单选时才能重命名。
                     SelectionActionsSheet(
                         show = selectedItemsSize > 0,
                         contentFocusRequester = contentFocusRequester,
@@ -342,60 +427,6 @@ fun ShelfScreen(
                         onHideAction = {},
                     )
                 }
-
-                groupMenuOpen -> {
-                    // 分组长按底栏：未分组不可删除/重命名/排序/建子分组/移动（已去重，无复制）
-                    val target = groupMenuTarget
-                    val isUngrouped = target?.isUngrouped == true
-                    SelectionActionsSheet(
-                        show = true,
-                        contentFocusRequester = contentFocusRequester,
-                        showDeleteAction = !isUngrouped,
-                        showRenameAction = !isUngrouped,
-                        showReorderAction = !isUngrouped,
-                        showAddSubGroupAction = !isUngrouped,
-                        showMoveGroupAction = !isUngrouped,
-                        showCopyGroupAction = false,
-                        showCopyAction = false,
-                        showMoveAction = false,
-                        showPlayAction = false,
-                        showAddToPlaylistAction = false,
-                        showAddToShelfAction = false,
-                        showShareAction = false,
-                        showInfoAction = false,
-                        showHideAction = false,
-                        onDeleteAction = {
-                            target?.let { deleteGroupTarget = it }
-                            groupMenuTarget = null
-                        },
-                        onRenameAction = {
-                            target?.let { renameGroupTarget = it }
-                            groupMenuTarget = null
-                        },
-                        onReorderAction = {
-                            target?.let { reorderGroupTarget = it }
-                            groupMenuTarget = null
-                        },
-                        onAddSubGroupAction = {
-                            target?.let { subGroupParent = it }
-                            groupMenuTarget = null
-                        },
-                        onMoveGroupAction = {
-                            target?.let {
-                                groupTargetRequest = GroupTargetRequest(it, GroupTargetMode.MOVE)
-                            }
-                            groupMenuTarget = null
-                        },
-                        onCopyGroupAction = {},
-                        onCopyAction = {},
-                        onMoveAction = {},
-                        onPlayAction = {},
-                        onAddToPlaylistAction = {},
-                        onShareAction = {},
-                        onInfoAction = {},
-                        onHideAction = {},
-                    )
-                }
             }
         },
         containerColor = MaterialTheme.colorScheme.surfaceContainer,
@@ -420,12 +451,10 @@ fun ShelfScreen(
                 removedCount = state.removedCount,
                 onSelect = { status ->
                     selectionManager.exitSelectionMode()
-                    groupMenuTarget = null
                     viewModel.onStatusSelected(status)
                 },
                 onCreateGroup = {
                     selectionManager.exitSelectionMode()
-                    groupMenuTarget = null
                     showNewGroupDialog = true
                 },
             )
@@ -434,12 +463,6 @@ fun ShelfScreen(
             val scrollBottomSafe = if (isHome) 0.dp else run {
                 val navBar = WindowInsets.navigationBars.asPaddingValues().calculateBottomPadding()
                 navBar + 24.dp
-            }
-            // 可见分组文件夹：首页=顶级（排除未分组）；进入分组=该分组的子分组
-            val visibleGroups = if (isHome) {
-                state.groups.filter { it.parentId == null && !it.isUngrouped }
-            } else {
-                state.groups.filter { it.parentId == state.navigatedGroupId }
             }
             val folderList = visibleGroups.map { group ->
                 group.toFolder(
@@ -480,18 +503,14 @@ fun ShelfScreen(
                                         onBookClick = { book ->
                                             val shelfBook = displayBooks.firstOrNull { it.book.path == book.path }
                                             if (selectMode) {
-                                                shelfBook?.let {
-                                                    selectionManager.toggleSelection(it.book.toSelectionItem())
-                                                }
+                                                shelfBook?.let(::toggleBookSelection)
                                             } else {
                                                 viewModel.output.openBook(book.path)
                                             }
                                         },
                                         onBookLongClick = { book ->
                                             val shelfBook = displayBooks.firstOrNull { it.book.path == book.path }
-                                            if (shelfBook != null) {
-                                                selectionManager.toggleSelection(shelfBook.book.toSelectionItem())
-                                            }
+                                            shelfBook?.let(::toggleBookSelection)
                                         },
                                     )
                                     Box(modifier = Modifier.padding(bottom = scrollBottomSafe)) {
@@ -529,31 +548,33 @@ fun ShelfScreen(
                                         showFolderSectionHeader = false,
                                         showBookSectionHeader = true,
                                         onFolderClick = { path ->
-                                            selectionManager.exitSelectionMode()
-                                            groupMenuTarget = null
-                                            folderPathToId[path]?.let(viewModel::onGroupClick)
+                                            val group = folderPathToId[path]?.let { id ->
+                                                visibleGroups.firstOrNull { it.id == id }
+                                            }
+                                            if (group != null) {
+                                                if (selectMode) {
+                                                    toggleGroupSelection(group)
+                                                } else {
+                                                    viewModel.onGroupClick(group.id)
+                                                }
+                                            }
                                         },
                                         onFolderLongClick = { folder ->
                                             folderPathToId[folder.path]?.let { id ->
-                                                state.groups.firstOrNull { it.id == id }
-                                                    ?.let { groupMenuTarget = it }
-                                            }
+                                                visibleGroups.firstOrNull { it.id == id }
+                                            }?.let(::toggleGroupSelection)
                                         },
                                         onBookClick = { book ->
                                             val shelfBook = displayBooks.firstOrNull { it.book.path == book.path }
                                             if (selectMode) {
-                                                shelfBook?.let {
-                                                    selectionManager.toggleSelection(it.book.toSelectionItem())
-                                                }
+                                                shelfBook?.let(::toggleBookSelection)
                                             } else {
                                                 viewModel.output.openBook(book.path)
                                             }
                                         },
                                         onBookLongClick = { book ->
                                             val shelfBook = displayBooks.firstOrNull { it.book.path == book.path }
-                                            if (shelfBook != null) {
-                                                selectionManager.toggleSelection(shelfBook.book.toSelectionItem())
-                                            }
+                                            shelfBook?.let(::toggleBookSelection)
                                         },
                                     )
                                     Box(modifier = Modifier.padding(bottom = scrollBottomSafe)) {
@@ -671,12 +692,14 @@ fun ShelfScreen(
         )
     }
 
-    deleteGroupTarget?.let { group ->
+    if (deleteGroupTargets.isNotEmpty()) {
+        val targets = deleteGroupTargets
+        val groupCount = targets.sumOf { viewModel.deleteImpact(it.id).first }
+        val bookCount = targets.sumOf { viewModel.deleteImpact(it.id).second }
         AlertDialog(
-            onDismissRequest = { deleteGroupTarget = null },
+            onDismissRequest = { deleteGroupTargets = emptyList() },
             title = { Text(text = stringResource(R.string.book_shelf_delete_group)) },
             text = {
-                val (groupCount, bookCount) = viewModel.deleteImpact(group.id)
                 Text(
                     text = stringResource(
                         R.string.book_shelf_delete_group_recursive_message,
@@ -688,15 +711,15 @@ fun ShelfScreen(
             confirmButton = {
                 TextButton(
                     onClick = {
-                        viewModel.deleteGroup(group.id)
-                        deleteGroupTarget = null
+                        targets.forEach { viewModel.deleteGroup(it.id) }
+                        deleteGroupTargets = emptyList()
                     },
                 ) {
                     Text(text = stringResource(R.string.delete))
                 }
             },
             dismissButton = {
-                TextButton(onClick = { deleteGroupTarget = null }) {
+                TextButton(onClick = { deleteGroupTargets = emptyList() }) {
                     Text(text = stringResource(R.string.cancel))
                 }
             },
@@ -730,17 +753,17 @@ fun ShelfScreen(
         )
     }
 
-    // 移动分组子树 → 选目标父分组（含「根目录」，排除自身/子孙）
+    // 移动分组子树 → 选目标父分组（含「根目录」，排除所有待移动分组及其子孙）
     groupTargetRequest?.let { request ->
         GroupTargetPickerDialog(
             groups = state.groups,
             ungroupedId = state.ungroupedId,
-            sourceGroupId = request.group.id,
+            sourceGroupIds = request.groups.map { it.id },
             title = stringResource(R.string.book_shelf_move_group_to),
             onDismiss = { groupTargetRequest = null },
             onConfirm = { targetParentId ->
-                viewModel.moveGroupSubtreeTo(
-                    groupId = request.group.id,
+                viewModel.moveGroupSubtreesTo(
+                    groupIds = request.groups.map { it.id },
                     targetParentId = targetParentId,
                 )
                 groupTargetRequest = null
@@ -994,22 +1017,27 @@ private fun GroupOrderDialog(
 
 /**
  * 移动/复制分组子树时选目标父分组：顶部是「顶级」，下面按层级缩进列出各分组；
- * 自身与自身子孙不可选（避免循环），「未分组」不出现在列表里（不允许有子分组）。
+ * 所有待移动分组自身及其子孙不可选（避免循环），「未分组」不出现在列表里（不允许有子分组）。
  */
 @Composable
 private fun GroupTargetPickerDialog(
     groups: List<BookShelfGroup>,
     ungroupedId: Long?,
-    sourceGroupId: Long,
+    sourceGroupIds: List<Long>,
     title: String,
     onDismiss: () -> Unit,
     onConfirm: (targetParentId: Long?) -> Unit,
 ) {
-    // 自身 + 子孙不能作为目标（避免循环）
-    val blocked = subtreeGroupIds(groups, rootId = sourceGroupId, includeSelf = true)
+    // 所有待移动分组自身及子孙都不能作为目标（避免循环）
+    val blocked = remember(groups, sourceGroupIds) {
+        sourceGroupIds.fold(emptySet<Long>()) { blocked, groupId ->
+            blocked + subtreeGroupIds(groups, rootId = groupId, includeSelf = true)
+        }
+    }
     // 「顶级」用一个不可能与真实 id 冲突的哨兵值表示
     val topLevelSentinel = Long.MIN_VALUE
-    var selectedId by rememberSaveable(sourceGroupId) { mutableStateOf(topLevelSentinel) }
+    val sourceIdsKey = sourceGroupIds.sorted().joinToString(separator = ",")
+    var selectedId by rememberSaveable(sourceIdsKey) { mutableStateOf(topLevelSentinel) }
     val ordered = remember(groups, ungroupedId) { groupsInDisplayOrder(groups, ungroupedId) }
     NextDialog(
         onDismissRequest = onDismiss,

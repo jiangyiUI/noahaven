@@ -223,9 +223,14 @@ class ShelfViewModel(
         viewModelScope.launch { repository.moveGroupTo(groupId = groupId, targetIndex = targetIndex) }
     }
 
-    /** 移动整个分组子树到目标父分组下，targetParentId=null 表示移到顶级。 */
-    fun moveGroupSubtreeTo(groupId: Long, targetParentId: Long?) {
-        viewModelScope.launch { repository.moveGroupSubtree(groupId = groupId, newParentId = targetParentId) }
+    /** 移动所选分组子树到目标父分组下，targetParentId=null 表示移到顶级。 */
+    fun moveGroupSubtreesTo(groupIds: Collection<Long>, targetParentId: Long?) {
+        if (groupIds.isEmpty()) return
+        viewModelScope.launch {
+            groupIds.distinct().forEach { groupId ->
+                repository.moveGroupSubtree(groupId = groupId, newParentId = targetParentId)
+            }
+        }
     }
 
     /** 删除确认弹窗要用：子树含多少个分组、多少本（去重）书。 */

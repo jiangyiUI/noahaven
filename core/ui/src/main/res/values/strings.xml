@@ -4,7 +4,7 @@
     <string name="settings_export_description">Save settings and app data to a ZIP file</string>
     <string name="settings_import">Import settings</string>
     <string name="settings_import_description">Restore settings and app data from a ZIP file</string>
-    <string name="settings_export_confirmation">Export settings, book shelf, reading progress, watch history, and saved passwords to a ZIP file.</string>
+    <string name="settings_export_confirmation">Export settings, book shelf, reading progress, playback history, and saved passwords to a ZIP file.</string>
     <string name="settings_export_include_credentials">Include network connections and credentials</string>
     <string name="settings_export_credentials_warning">The ZIP file is not encrypted. It may contain passwords and SSH private keys. Keep it safe.</string>
     <string name="settings_import_confirmation">Settings in this file will overwrite your current settings. Missing, deprecated, unknown or invalid items will be ignored. Network connections and credentials will also be imported if included.</string>
@@ -413,6 +413,8 @@
     <string name="delete_items">Delete %1$d items?</string>
     <string name="delete_one_audio">Delete 1 audio?</string>
     <string name="delete_audios">Delete %1$d audios?</string>
+    <string name="delete_one_book">Delete 1 book?</string>
+    <string name="delete_books">Delete %1$d books?</string>
     <string name="delete_item_info">This action cannot be undone. The selected item will be permanently deleted</string>
     <string name="delete_items_info">This action cannot be undone. The selected items will be permanently deleted</string>
     <string name="gestures">Gestures</string>
@@ -461,18 +463,18 @@
     <string name="recent_searches">Recent searches</string>
     <string name="popular_folders">Popular folders</string>
     <string name="clear_history">Clear history</string>
-    <string name="turn_off_watch_history">Turn off watch history</string>
-    <string name="turn_on_watch_history">Turn on watch history</string>
-    <string name="turn_off_watch_history_confirmation">Turning off watch history will clear your watch history and stop recording videos you watch.</string>
-    <string name="turn_on_watch_history_confirmation">Start recording videos you watch in your watch history?</string>
-    <string name="watch_history_turned_off">Watch history is turned off</string>
-    <string name="no_watch_history">No watch history</string>
-    <string name="watch_history">Watch history</string>
-    <string name="watch_history_desc">Keep a record of videos you watch</string>
-    <string name="network_watch_history">Network watch history</string>
-    <string name="network_watch_history_desc">Include video played over the network in watch history.</string>
+    <string name="turn_off_watch_history">Turn off playback history</string>
+    <string name="turn_on_watch_history">Turn on playback history</string>
+    <string name="turn_off_watch_history_confirmation">Turning off playback history will clear your playback history and stop recording media you play.</string>
+    <string name="turn_on_watch_history_confirmation">Start recording videos and music you play in your playback history?</string>
+    <string name="watch_history_turned_off">Playback history is turned off</string>
+    <string name="no_watch_history">No playback history</string>
+    <string name="watch_history">Playback history</string>
+    <string name="watch_history_desc">Keep a record of videos and music you play</string>
+    <string name="network_watch_history">Network playback history</string>
+    <string name="network_watch_history_desc">Include media played over the network in playback history.</string>
     <string name="clear_all">Clear all</string>
-    <string name="clear_history_confirmation">Remove all watched videos from history?</string>
+    <string name="clear_history_confirmation">Remove all entries from playback history?</string>
     <string name="no_results_found">No results found</string>
     <string name="search_results">Search results</string>
     <string name="now_playing">Now playing</string>
@@ -709,10 +711,10 @@
     <string name="watched_marks_section">Playback completion</string>
     <string name="watched_marks_enabled">Show completion badges</string>
     <string name="watched_marks_enabled_sub">Show completion badges and title effects. Completion is still recorded when hidden.</string>
-    <string name="watched_marks_video_threshold">Video completion threshold</string>
+    <string name="watched_marks_video_threshold">Video and music completion threshold</string>
     <string name="watched_marks_comic_threshold">Comic completion threshold</string>
     <string name="watched_marks_book_threshold">Book completion threshold</string>
-    <string name="watched_badge_content_desc">Watched</string>
+    <string name="watched_badge_content_desc">Completed</string>
 
     <!-- Books -->
     <string name="books">Books</string>
@@ -763,6 +765,8 @@
     <string name="book_shelf_mark_unread">Mark as unread</string>
     <string name="media_mark_watched">Mark as watched</string>
     <string name="media_mark_unwatched">Mark as unwatched</string>
+    <string name="media_mark_listened">Mark as listened</string>
+    <string name="media_mark_unlistened">Mark as unlistened</string>
     <string name="book_shelf_empty_unread">No unread books</string>
     <string name="book_shelf_empty_reading">No books in progress</string>
     <string name="book_shelf_empty_finished">No finished books</string>

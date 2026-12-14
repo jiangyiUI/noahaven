@@ -74,6 +74,13 @@ import dev.anilbeesetti.nextplayer.core.ui.extensions.plus
 import dev.anilbeesetti.nextplayer.feature.videopicker.composables.ComicPasswordDialog
 import dev.anilbeesetti.nextplayer.feature.videopicker.composables.ComicPasswordUnsupportedDialog
 import dev.anilbeesetti.nextplayer.feature.videopicker.composables.FolderItem
+import dev.anilbeesetti.nextplayer.feature.videopicker.screens.search.SearchMediaType
+import dev.anilbeesetti.nextplayer.feature.videopicker.screens.search.SearchSelectionBottomBar
+import dev.anilbeesetti.nextplayer.feature.videopicker.screens.search.SearchSelectionDialogs
+import dev.anilbeesetti.nextplayer.feature.videopicker.screens.search.SearchSelectionTopBar
+import dev.anilbeesetti.nextplayer.feature.videopicker.screens.search.rememberSearchSelectionController
+import dev.anilbeesetti.nextplayer.feature.videopicker.screens.search.toSearchSelectionItem
+import dev.anilbeesetti.nextplayer.feature.videopicker.state.toSelectedFolder
 import kotlinx.coroutines.launch
 
 /**
@@ -192,14 +199,26 @@ internal fun ComicSearchScreenContent(
 ) {
     val focusRequester = remember { FocusRequester() }
     val keyboardController = LocalSoftwareKeyboardController.current
+    val selection = rememberSearchSelectionController(SearchMediaType.COMIC)
+    val selectionManager = selection.selectionManager
+    val selectableItems = remember(state.searchResults) {
+        (state.searchResults.folders.map { it.toSelectedFolder() } +
+            state.searchResults.comics.map { it.toSearchSelectionItem() }).toSet()
+    }
+    BackHandler(enabled = selectionManager.isInSelectionMode) {
+        selectionManager.exitSelectionMode()
+    }
 
     LaunchedEffect(key1 = Unit) { focusRequester.requestFocus() }
 
     Scaffold(
         topBar = {
-            NextTopAppBar(
-                title = {
-                    NextOutlinedTextField(
+            if (selectionManager.isInSelectionMode) {
+                SearchSelectionTopBar(selection, selectableItems)
+            } else {
+                NextTopAppBar(
+                    title = {
+                        NextOutlinedTextField(
                         value = state.query,
                         onValueChange = { onAction(ComicSearchUiEvent.OnQueryChange(query = it)) },
                         modifier = Modifier
@@ -258,8 +277,10 @@ internal fun ComicSearchScreenContent(
                         )
                     }
                 },
-            )
+                )
+            }
         },
+        bottomBar = { SearchSelectionBottomBar(selection) },
         containerColor = MaterialTheme.colorScheme.surfaceContainer,
     ) { scaffoldPadding ->
         Column(
@@ -305,13 +326,30 @@ internal fun ComicSearchScreenContent(
                         preferences = state.preferences,
                         isSearching = state.isSearching,
                         contentPadding = updatedScaffoldPadding,
-                        onFolderClick = { onAction(ComicSearchUiEvent.OpenFolder(path = it)) },
-                        onComicClick = onComicClick,
+                        onFolderClick = { path ->
+                            if (selectionManager.isInSelectionMode) {
+                                state.searchResults.folders.find { it.path == path }
+                                    ?.let { selectionManager.toggleSelection(it.toSelectedFolder()) }
+                            } else {
+                                onAction(ComicSearchUiEvent.OpenFolder(path))
+                            }
+                        },
+                        onComicClick = { comic ->
+                            if (selectionManager.isInSelectionMode) {
+                                selectionManager.toggleSelection(comic.toSearchSelectionItem())
+                            } else {
+                                onComicClick(comic)
+                            }
+                        },
+                        onFolderLongClick = { selectionManager.toggleSelection(it.toSelectedFolder()) },
+                        onComicLongClick = { selectionManager.toggleSelection(it.toSearchSelectionItem()) },
+                        selectedIds = selectionManager.selectionItems.map { it.id }.toSet(),
                     )
                 }
             }
         }
     }
+    SearchSelectionDialogs(selection)
 }
 
 @Composable
@@ -473,6 +511,9 @@ private fun SearchResultsContent(
     contentPadding: PaddingValues = PaddingValues(),
     onFolderClick: (String) -> Unit,
     onComicClick: (ComicFile) -> Unit,
+    onFolderLongClick: (Folder) -> Unit,
+    onComicLongClick: (ComicFile) -> Unit,
+    selectedIds: Set<String>,
 ) {
     AnimatedVisibility(
         visible = isSearching,
@@ -521,6 +562,9 @@ private fun SearchResultsContent(
                 contentPadding = contentPadding,
                 onFolderClick = onFolderClick,
                 onComicClick = onComicClick,
+                onFolderLongClick = onFolderLongClick,
+                onComicLongClick = onComicLongClick,
+                selectedIds = selectedIds,
             )
         }
     }

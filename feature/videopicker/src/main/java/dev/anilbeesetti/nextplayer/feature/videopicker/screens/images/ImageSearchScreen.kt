@@ -1,5 +1,6 @@
 package dev.anilbeesetti.nextplayer.feature.videopicker.screens.images
 
+import androidx.activity.compose.BackHandler
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
@@ -56,6 +57,7 @@ import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import dev.anilbeesetti.nextplayer.core.model.ApplicationPreferences
 import dev.anilbeesetti.nextplayer.core.model.Folder
+import dev.anilbeesetti.nextplayer.core.model.ImageFile
 import dev.anilbeesetti.nextplayer.core.model.MediaLayoutMode
 import dev.anilbeesetti.nextplayer.core.model.MediaViewMode
 import dev.anilbeesetti.nextplayer.core.ui.R
@@ -69,6 +71,13 @@ import dev.anilbeesetti.nextplayer.core.ui.extensions.copy
 import dev.anilbeesetti.nextplayer.core.ui.extensions.plus
 import dev.anilbeesetti.nextplayer.feature.videopicker.composables.FolderItem
 import dev.anilbeesetti.nextplayer.feature.videopicker.composables.ImageView
+import dev.anilbeesetti.nextplayer.feature.videopicker.screens.search.SearchMediaType
+import dev.anilbeesetti.nextplayer.feature.videopicker.screens.search.SearchSelectionBottomBar
+import dev.anilbeesetti.nextplayer.feature.videopicker.screens.search.SearchSelectionDialogs
+import dev.anilbeesetti.nextplayer.feature.videopicker.screens.search.SearchSelectionTopBar
+import dev.anilbeesetti.nextplayer.feature.videopicker.screens.search.rememberSearchSelectionController
+import dev.anilbeesetti.nextplayer.feature.videopicker.screens.search.toSearchSelectionItem
+import dev.anilbeesetti.nextplayer.feature.videopicker.state.toSelectedFolder
 
 @Composable
 fun ImageSearchScreen(viewModel: ImageSearchViewModel) {
@@ -91,14 +100,26 @@ internal fun ImageSearchScreenContent(
     val focusRequester = remember { FocusRequester() }
     val keyboardController = LocalSoftwareKeyboardController.current
     var viewerImagePath by rememberSaveable { mutableStateOf<String?>(value = null) }
+    val selection = rememberSearchSelectionController(SearchMediaType.IMAGE)
+    val selectionManager = selection.selectionManager
+    val selectableItems = remember(state.searchResults) {
+        (state.searchResults.folders.map { it.toSelectedFolder() } +
+            state.searchResults.images.map { it.toSearchSelectionItem() }).toSet()
+    }
+    BackHandler(enabled = selectionManager.isInSelectionMode) {
+        selectionManager.exitSelectionMode()
+    }
 
     LaunchedEffect(key1 = Unit) { focusRequester.requestFocus() }
 
     Scaffold(
         topBar = {
-            NextTopAppBar(
-                title = {
-                    NextOutlinedTextField(
+            if (selectionManager.isInSelectionMode) {
+                SearchSelectionTopBar(selection, selectableItems)
+            } else {
+                NextTopAppBar(
+                    title = {
+                        NextOutlinedTextField(
                         value = state.query,
                         onValueChange = { onAction(ImageSearchUiEvent.OnQueryChange(query = it)) },
                         modifier = Modifier
@@ -157,8 +178,10 @@ internal fun ImageSearchScreenContent(
                         )
                     }
                 },
-            )
+                )
+            }
         },
+        bottomBar = { SearchSelectionBottomBar(selection) },
         containerColor = MaterialTheme.colorScheme.surfaceContainer,
     ) { scaffoldPadding ->
         Column(
@@ -204,17 +227,33 @@ internal fun ImageSearchScreenContent(
                         preferences = state.preferences,
                         isSearching = state.isSearching,
                         contentPadding = updatedScaffoldPadding,
-                        onFolderClick = { onAction(ImageSearchUiEvent.OpenFolder(path = it)) },
-                        onImageClick = { path ->
-                            // 打开查看器时把当前查询写入搜索历史
-                            onAction(ImageSearchUiEvent.OnSearch(state.query))
-                            viewerImagePath = path
+                        onFolderClick = { path ->
+                            if (selectionManager.isInSelectionMode) {
+                                state.searchResults.folders.find { it.path == path }
+                                    ?.let { selectionManager.toggleSelection(it.toSelectedFolder()) }
+                            } else {
+                                onAction(ImageSearchUiEvent.OpenFolder(path))
+                            }
                         },
+                        onImageClick = { image ->
+                            if (selectionManager.isInSelectionMode) {
+                                selectionManager.toggleSelection(image.toSearchSelectionItem())
+                            } else {
+                                // 打开查看器时把当前查询写入搜索历史
+                                onAction(ImageSearchUiEvent.OnSearch(state.query))
+                                viewerImagePath = image.path
+                            }
+                        },
+                        onFolderLongClick = { selectionManager.toggleSelection(it.toSelectedFolder()) },
+                        onImageLongClick = { selectionManager.toggleSelection(it.toSearchSelectionItem()) },
+                        selectedIds = selectionManager.selectionItems.map { it.id }.toSet(),
                     )
                 }
             }
         }
     }
+
+    SearchSelectionDialogs(selection)
 
     viewerImagePath?.let { path ->
         ImageViewer(
@@ -384,7 +423,10 @@ private fun SearchResultsContent(
     isSearching: Boolean,
     contentPadding: PaddingValues = PaddingValues(),
     onFolderClick: (String) -> Unit,
-    onImageClick: (String) -> Unit,
+    onImageClick: (ImageFile) -> Unit,
+    onFolderLongClick: (Folder) -> Unit,
+    onImageLongClick: (ImageFile) -> Unit,
+    selectedIds: Set<String>,
 ) {
     AnimatedVisibility(
         visible = isSearching,
@@ -432,7 +474,10 @@ private fun SearchResultsContent(
                 preferences = preferences.copy(mediaViewMode = MediaViewMode.FOLDER_TREE),
                 contentPadding = contentPadding,
                 onFolderClick = onFolderClick,
-                onImageClick = { image -> onImageClick(image.path) },
+                onImageClick = onImageClick,
+                onFolderLongClick = onFolderLongClick,
+                onImageLongClick = onImageLongClick,
+                selectedIds = selectedIds,
             )
         }
     }

@@ -6,6 +6,7 @@ import androidx.core.net.toUri
 import androidx.lifecycle.viewModelScope
 import dev.anilbeesetti.nextplayer.core.common.di.DiQualifiers
 import dev.anilbeesetti.nextplayer.core.common.extensions.prettyName
+import dev.anilbeesetti.nextplayer.core.data.repository.MediaRepository
 import dev.anilbeesetti.nextplayer.core.data.repository.PreferencesRepository
 import dev.anilbeesetti.nextplayer.core.data.repository.SearchHistoryRepository
 import dev.anilbeesetti.nextplayer.core.domain.SearchMatcher
@@ -36,6 +37,7 @@ import org.koin.core.annotation.Named
 @KoinViewModel
 class MusicSearchViewModel(
     private val audioMediaService: AudioMediaService,
+    private val mediaRepository: MediaRepository,
     private val searchHistoryRepository: SearchHistoryRepository,
     private val preferencesRepository: PreferencesRepository,
     @Named(DiQualifiers.DEFAULT_DISPATCHER) private val defaultDispatcher: CoroutineDispatcher,
@@ -127,8 +129,11 @@ class MusicSearchViewModel(
         return combine(
             audioMediaService.observeAudios(),
             preferencesRepository.applicationPreferences,
-        ) { entries, preferences ->
-            val audios = entries.filterAudios(preferences = preferences)
+            mediaRepository.observeWatchedUris(),
+        ) { entries, preferences, watchedUris ->
+            val audios = entries.filterAudios(preferences = preferences).map { audio ->
+                audio.copy(watched = audio.uriString in watchedUris)
+            }
             val matcher = SearchMatcher(query = normalizedQuery)
             val folders = audios.groupBy { it.parentPath }
                 .map { (path, folderAudios) ->

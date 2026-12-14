@@ -250,6 +250,8 @@
     <string name="delete_one_folder">刪除 1 個資料夾？</string>
     <string name="delete_folders">刪除 %1$d 個資料夾？</string>
     <string name="delete_items">刪除 %1$d 個項目？</string>
+    <string name="delete_one_book">刪除 1 本書？</string>
+    <string name="delete_books">刪除 %1$d 本書？</string>
     <string name="delete_item_info">將會永久刪除選取項目，這個動作無法復原</string>
     <string name="delete_items_info">將會永久刪除選取項目，這個動作無法復原</string>
     <string name="gestures">手勢</string>
@@ -519,7 +521,18 @@
     <string name="trash_empty_description">您移至垃圾桶的影片將會顯示在這裡。\n您可將其復原或永久刪除。</string>
     <string name="pick_file">選擇檔案</string>
     <string name="clear_all">全部清除</string>
-    <string name="clear_history_confirmation">刪除所有觀看記錄？</string>
+    <string name="clear_history_confirmation">刪除所有播放記錄？</string>
+    <string name="settings_export_confirmation">將設定、書架、閱讀進度、播放記錄和已儲存密碼匯出至 ZIP 檔案</string>
+    <string name="turn_off_watch_history">關閉播放記錄</string>
+    <string name="turn_on_watch_history">開啟播放記錄</string>
+    <string name="turn_off_watch_history_confirmation">關閉播放記錄會清除播放記錄並停止記錄播放過的影片和音樂</string>
+    <string name="turn_on_watch_history_confirmation">開始在播放記錄中記錄播放過的影片和音樂嗎？</string>
+    <string name="watch_history_turned_off">已關閉播放記錄</string>
+    <string name="no_watch_history">沒有播放記錄</string>
+    <string name="watch_history">播放記錄</string>
+    <string name="watch_history_desc">記錄播放過的影片和音樂</string>
+    <string name="network_watch_history">網路播放記錄</string>
+    <string name="network_watch_history_desc">在播放記錄中包括透過網路播放的媒體</string>
     <string name="open_vault_description">存取您隱藏的影片</string>
     <string name="ftp_sftp">FTP / SFTP</string>
     <string name="use_sftp">使用 SFTP</string>
@@ -538,13 +551,13 @@
     <plurals name="new_videos_count">
         <item quantity="other">%1$d 部新影片</item>
     </plurals>
-    <string name="watched_marks_section">觀看完成標記</string>
+    <string name="watched_marks_section">完成標記</string>
     <string name="watched_marks_enabled">顯示完成標記</string>
-    <string name="watched_marks_enabled_sub">顯示完成角標和標題效果；關閉後仍會記錄觀看完成狀態</string>
-    <string name="watched_marks_video_threshold">影片完成閾值</string>
+    <string name="watched_marks_enabled_sub">顯示完成角標和標題效果；關閉後仍會記錄完成狀態</string>
+    <string name="watched_marks_video_threshold">影片／音樂完成閾值</string>
     <string name="watched_marks_comic_threshold">漫畫完成閾值</string>
     <string name="watched_marks_book_threshold">書籍完成閾值</string>
-    <string name="watched_badge_content_desc">已看完</string>
+    <string name="watched_badge_content_desc">已完成</string>
     <string name="update_ignore">忽略此版本</string>
     <string name="update_disable_auto_check">不再提醒</string>
     <string name="update_up_to_date_short">已是最新版本</string>
@@ -601,6 +614,8 @@
     <string name="book_shelf_mark_unread">標記為未讀</string>
     <string name="media_mark_watched">標記為已看</string>
     <string name="media_mark_unwatched">標記為未看</string>
+    <string name="media_mark_listened">標記為已聽</string>
+    <string name="media_mark_unlistened">標記為未聽</string>
     <string name="book_shelf_empty_unread">沒有未讀的書</string>
     <string name="book_shelf_empty_reading">沒有正在閱讀的書</string>
     <string name="book_shelf_empty_finished">沒有已讀完的書</string>

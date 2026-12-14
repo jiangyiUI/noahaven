@@ -21,6 +21,7 @@ fun NavBackStack<NavKey>.navigateToSearch() {
 fun EntryProviderScope<NavKey>.searchEntry(
     onNavigateUp: () -> Unit,
     onPlayVideo: (uri: Uri) -> Unit,
+    onPlayVideos: (List<Uri>) -> Unit,
     onFolderClick: (folderPath: String) -> Unit,
 ) {
     entry<SearchRoute> {
@@ -33,6 +34,6 @@ fun EntryProviderScope<NavKey>.searchEntry(
             parameters = { parametersOf(output) },
         )
         SideEffect { viewModel.output = output }
-        SearchScreen(viewModel = viewModel)
+        SearchScreen(viewModel = viewModel, onPlayVideos = onPlayVideos)
     }
 }

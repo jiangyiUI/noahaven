@@ -47,6 +47,6 @@ fun EntryProviderScope<NavKey>.musicSearchEntry(
             parameters = { parametersOf(output) },
         )
         SideEffect { viewModel.output = output }
-        MusicSearchScreen(viewModel = viewModel)
+        MusicSearchScreen(viewModel = viewModel, onPlayAudios = onPlayAudios)
     }
 }

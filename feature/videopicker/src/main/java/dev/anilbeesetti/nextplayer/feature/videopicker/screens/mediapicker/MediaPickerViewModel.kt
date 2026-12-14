@@ -18,6 +18,7 @@ import dev.anilbeesetti.nextplayer.core.domain.GetRecentlyPlayedVideoUseCase
 import dev.anilbeesetti.nextplayer.core.domain.GetSortedMediaUseCase
 import dev.anilbeesetti.nextplayer.core.domain.GetSortedVideosUseCase
 import dev.anilbeesetti.nextplayer.core.domain.MediaHolder
+import dev.anilbeesetti.nextplayer.core.media.index.MediaFileIndex
 import dev.anilbeesetti.nextplayer.core.media.services.MediaOperationsService
 import dev.anilbeesetti.nextplayer.core.media.services.TransferEvent
 import dev.anilbeesetti.nextplayer.core.media.services.TransferMode
@@ -40,6 +41,7 @@ import java.io.File
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.currentCoroutineContext
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
@@ -51,12 +53,16 @@ import kotlinx.coroutines.launch
 import org.koin.core.annotation.InjectedParam
 import org.koin.core.annotation.KoinViewModel
 
+/** 下拉刷新指示的最短停留时间：扫描太快时也转一下，让用户知道确实刷新过。 */
+private const val MIN_REFRESH_INDICATOR_MS = 500L
+
 @KoinViewModel
 class MediaPickerViewModel(
     private val getSortedMediaUseCase: GetSortedMediaUseCase,
     private val getRecentlyPlayedVideoUseCase: GetRecentlyPlayedVideoUseCase,
     private val getSortedVideosUseCase: GetSortedVideosUseCase,
     private val mediaOperationsService: MediaOperationsService,
+    private val mediaFileIndex: MediaFileIndex,
     private val mediaRepository: MediaRepository,
     private val playlistRepository: PlaylistRepository,
     private val preferencesRepository: PreferencesRepository,
@@ -92,6 +98,9 @@ class MediaPickerViewModel(
     override val state: StateFlow<MediaPickerUiState> = stateInternal.asStateFlow()
 
     private var mediaCollectJob: Job? = null
+    private var refreshJob: Job? = null
+    private var systemMediaScanJob: Job? = null
+    private var refreshGeneration = 0
     private var transferJob: Job? = null
 
     init {
@@ -558,15 +567,35 @@ class MediaPickerViewModel(
     }
 
     private fun refresh(silent: Boolean = false) {
-        viewModelScope.launch {
+        val generation = ++refreshGeneration
+        refreshJob?.cancel()
+        refreshJob = viewModelScope.launch {
             // silent：后台恢复等自动刷新，不显示下拉刷新指示器
             if (!silent) stateInternal.update { it.copy(refreshing = true) }
-            mediaSynchronizer.refresh()
-            if (!silent) stateInternal.update { it.copy(refreshing = false) }
+            val startedAt = System.currentTimeMillis()
+            try {
+                // 直接扫描当前目录并等待索引发布，不能只依赖 MediaStore 的内容通知；
+                // 否则第三方刚保存、尚未被系统收录的视频可能下拉多次都不出现。
+                mediaFileIndex.refreshNow(folderPath = folderPath)
+            } finally {
+                if (!silent && generation == refreshGeneration) {
+                    val elapsed = System.currentTimeMillis() - startedAt
+                    if (elapsed < MIN_REFRESH_INDICATOR_MS) {
+                        delay(MIN_REFRESH_INDICATOR_MS - elapsed)
+                    }
+                }
+                if (generation == refreshGeneration) {
+                    stateInternal.update { it.copy(refreshing = false) }
+                }
+            }
+        }
+        // MediaStore 全卷扫描可能较慢，不阻塞当前目录的发现与列表更新。
+        if (systemMediaScanJob?.isActive != true) {
+            systemMediaScanJob = viewModelScope.launch { mediaSynchronizer.refresh() }
         }
     }
 
-    /** 页面从后台恢复时触发系统媒体扫描，清掉第三方改名/删除后已不存在的视频。 */
+    /** 页面从后台恢复时强制重扫当前目录，及时发现第三方新增、改名或删除的视频。 */
     fun refreshOnResume() {
         if (context.hasAllFilesAccess()) refresh(silent = true)
     }

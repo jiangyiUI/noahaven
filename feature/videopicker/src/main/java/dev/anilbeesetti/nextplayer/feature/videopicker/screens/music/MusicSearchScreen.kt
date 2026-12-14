@@ -1,5 +1,7 @@
 package dev.anilbeesetti.nextplayer.feature.videopicker.screens.music
 
+import android.net.Uri
+import androidx.activity.compose.BackHandler
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
@@ -70,9 +72,19 @@ import dev.anilbeesetti.nextplayer.feature.player.ui.MusicMiniPlayer
 import dev.anilbeesetti.nextplayer.feature.player.ui.MusicMiniPlayerHeight
 import dev.anilbeesetti.nextplayer.feature.videopicker.composables.FolderItem
 import dev.anilbeesetti.nextplayer.feature.videopicker.composables.MusicView
+import dev.anilbeesetti.nextplayer.feature.videopicker.screens.search.SearchMediaType
+import dev.anilbeesetti.nextplayer.feature.videopicker.screens.search.SearchSelectionBottomBar
+import dev.anilbeesetti.nextplayer.feature.videopicker.screens.search.SearchSelectionDialogs
+import dev.anilbeesetti.nextplayer.feature.videopicker.screens.search.SearchSelectionTopBar
+import dev.anilbeesetti.nextplayer.feature.videopicker.screens.search.rememberSearchSelectionController
+import dev.anilbeesetti.nextplayer.feature.videopicker.screens.search.toSearchSelectionItem
+import dev.anilbeesetti.nextplayer.feature.videopicker.state.toSelectedFolder
 
 @Composable
-fun MusicSearchScreen(viewModel: MusicSearchViewModel) {
+fun MusicSearchScreen(
+    viewModel: MusicSearchViewModel,
+    onPlayAudios: (List<Uri>, Uri) -> Unit = { _, _ -> },
+) {
     val state by viewModel.state.collectAsStateWithLifecycle(
         minActiveState = Lifecycle.State.RESUMED,
     )
@@ -80,6 +92,7 @@ fun MusicSearchScreen(viewModel: MusicSearchViewModel) {
     MusicSearchScreenContent(
         state = state,
         onAction = viewModel::onAction,
+        onPlayAudios = onPlayAudios,
     )
 }
 
@@ -88,18 +101,31 @@ fun MusicSearchScreen(viewModel: MusicSearchViewModel) {
 internal fun MusicSearchScreenContent(
     state: MusicSearchUiState,
     onAction: (MusicSearchUiEvent) -> Unit,
+    onPlayAudios: (List<Uri>, Uri) -> Unit = { _, _ -> },
 ) {
     val focusRequester = remember { FocusRequester() }
     val keyboardController = LocalSoftwareKeyboardController.current
     val musicSessionActive by MusicPlaybackSession.active.collectAsStateWithLifecycle()
+    val selection = rememberSearchSelectionController(SearchMediaType.AUDIO, onPlayAudios = onPlayAudios)
+    val selectionManager = selection.selectionManager
+    val selectableItems = remember(state.searchResults) {
+        (state.searchResults.folders.map { it.toSelectedFolder() } +
+            state.searchResults.audios.map { it.toSearchSelectionItem() }).toSet()
+    }
+    BackHandler(enabled = selectionManager.isInSelectionMode) {
+        selectionManager.exitSelectionMode()
+    }
 
     LaunchedEffect(key1 = Unit) { focusRequester.requestFocus() }
 
     Scaffold(
         topBar = {
-            NextTopAppBar(
-                title = {
-                    NextOutlinedTextField(
+            if (selectionManager.isInSelectionMode) {
+                SearchSelectionTopBar(selection, selectableItems)
+            } else {
+                NextTopAppBar(
+                    title = {
+                        NextOutlinedTextField(
                         value = state.query,
                         onValueChange = { onAction(MusicSearchUiEvent.OnQueryChange(query = it)) },
                         modifier = Modifier
@@ -158,8 +184,10 @@ internal fun MusicSearchScreenContent(
                         )
                     }
                 },
-            )
+                )
+            }
         },
+        bottomBar = { SearchSelectionBottomBar(selection) },
         containerColor = MaterialTheme.colorScheme.surfaceContainer,
     ) { scaffoldPadding ->
         Column(
@@ -185,7 +213,11 @@ internal fun MusicSearchScreenContent(
                     top = 0.dp,
                     start = 0.dp,
                     bottom = scaffoldPadding.calculateBottomPadding() +
-                        if (musicSessionActive) MusicMiniPlayerHeight + 20.dp else 0.dp,
+                        if (musicSessionActive && !selectionManager.isInSelectionMode) {
+                            MusicMiniPlayerHeight + 20.dp
+                        } else {
+                            0.dp
+                        },
                 )
                 if (state.query.isBlank()) {
                     SuggestionsContent(
@@ -207,11 +239,27 @@ internal fun MusicSearchScreenContent(
                         state = state,
                         isSearching = state.isSearching,
                         contentPadding = updatedScaffoldPadding,
-                        onFolderClick = { onAction(MusicSearchUiEvent.OpenFolder(path = it)) },
-                        onAudioClick = { onAction(MusicSearchUiEvent.PlayAudio(audio = it)) },
+                        onFolderClick = { path ->
+                            if (selectionManager.isInSelectionMode) {
+                                state.searchResults.folders.find { it.path == path }
+                                    ?.let { selectionManager.toggleSelection(it.toSelectedFolder()) }
+                            } else {
+                                onAction(MusicSearchUiEvent.OpenFolder(path))
+                            }
+                        },
+                        onAudioClick = { audio ->
+                            if (selectionManager.isInSelectionMode) {
+                                selectionManager.toggleSelection(audio.toSearchSelectionItem())
+                            } else {
+                                onAction(MusicSearchUiEvent.PlayAudio(audio))
+                            }
+                        },
+                        onFolderLongClick = { selectionManager.toggleSelection(it.toSelectedFolder()) },
+                        onAudioLongClick = { selectionManager.toggleSelection(it.toSearchSelectionItem()) },
+                        selectedIds = selectionManager.selectionItems.map { it.id }.toSet(),
                     )
                 }
-                if (musicSessionActive) {
+                if (musicSessionActive && !selectionManager.isInSelectionMode) {
                     MusicMiniPlayer(
                         modifier = Modifier
                             .align(Alignment.BottomCenter)
@@ -224,6 +272,7 @@ internal fun MusicSearchScreenContent(
             }
         }
     }
+    SearchSelectionDialogs(selection)
 }
 
 @Composable
@@ -385,6 +434,9 @@ private fun SearchResultsContent(
     contentPadding: PaddingValues = PaddingValues(),
     onFolderClick: (String) -> Unit,
     onAudioClick: (AudioFile) -> Unit,
+    onFolderLongClick: (Folder) -> Unit,
+    onAudioLongClick: (AudioFile) -> Unit,
+    selectedIds: Set<String>,
 ) {
     AnimatedVisibility(
         visible = isSearching,
@@ -433,6 +485,9 @@ private fun SearchResultsContent(
                 contentPadding = contentPadding,
                 onFolderClick = onFolderClick,
                 onAudioClick = onAudioClick,
+                onFolderLongClick = onFolderLongClick,
+                onAudioLongClick = onAudioLongClick,
+                selectedIds = selectedIds,
             )
         }
     }

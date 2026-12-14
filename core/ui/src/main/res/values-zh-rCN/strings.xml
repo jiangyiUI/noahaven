@@ -4,7 +4,7 @@
     <string name="settings_export_description">将设置和应用数据保存到 ZIP 文件</string>
     <string name="settings_import">导入设置</string>
     <string name="settings_import_description">从 ZIP 文件恢复设置和应用数据</string>
-    <string name="settings_export_confirmation">将设置、书架、阅读进度、观看记录和已保存密码导出到 ZIP 文件</string>
+    <string name="settings_export_confirmation">将设置、书架、阅读进度、播放历史和已保存密码导出到 ZIP 文件</string>
     <string name="settings_export_include_credentials">包括网络连接和凭据</string>
     <string name="settings_export_credentials_warning">ZIP 文件未经加密，可能包含密码和 SSH 私钥，请妥善保管</string>
     <string name="settings_import_confirmation">此文件中的设置会覆盖当前设置。缺失、废弃、未知或无效的项目会被忽略。若文件包括网络连接和凭据，则也会将后两者导入。</string>
@@ -376,6 +376,8 @@
     <string name="delete_items">删除 %1$d 个项目吗？</string>
     <string name="delete_one_audio">删除 1 个音频吗？</string>
     <string name="delete_audios">删除 %1$d 个音频吗？</string>
+    <string name="delete_one_book">删除 1 本书吗？</string>
+    <string name="delete_books">删除 %1$d 本书吗？</string>
     <string name="delete_item_info">此操作无法撤销。所选项目会被永久删除。</string>
     <string name="delete_items_info">此操作无法撤销。所选项目会被永久删除。</string>
     <string name="gestures">手势</string>
@@ -650,7 +652,7 @@
     <string name="move_to_trash_info">所选项目会被移动到回收站</string>
     <string name="pick_file">选择文件</string>
     <string name="clear_all">全部清除</string>
-    <string name="clear_history_confirmation">从历史移除所有观看过的视频吗？</string>
+    <string name="clear_history_confirmation">从历史中移除所有播放记录吗？</string>
     <string name="trash_empty_description">您移动到回收站的视频会在此显示。您可以将其恢复或永久删除。</string>
     <string name="trash_empty_title">回收站为空</string>
     <string name="open_audio">打开本地音频</string>
@@ -666,16 +668,16 @@
     <plurals name="days_count">
         <item quantity="other">%1$d 天</item>
     </plurals>
-    <string name="turn_off_watch_history">关闭观看历史</string>
-    <string name="turn_on_watch_history">开启观看历史</string>
-    <string name="turn_off_watch_history_confirmation">关闭观看历史会清除观看历史并停止记录看过的视频</string>
-    <string name="turn_on_watch_history_confirmation">开始在观看历史中记录看过的视频吗？</string>
-    <string name="watch_history_turned_off">已关闭观看历史</string>
-    <string name="no_watch_history">没有观看历史</string>
-    <string name="watch_history">观看历史</string>
-    <string name="watch_history_desc">记录看过的视频</string>
-    <string name="network_watch_history">网络观看历史</string>
-    <string name="network_watch_history_desc">在观看历史中包括通过网络播放的视频</string>
+    <string name="turn_off_watch_history">关闭播放历史</string>
+    <string name="turn_on_watch_history">开启播放历史</string>
+    <string name="turn_off_watch_history_confirmation">关闭播放历史会清除播放历史并停止记录播放过的视频和音乐</string>
+    <string name="turn_on_watch_history_confirmation">开始在播放历史中记录播放过的视频和音乐吗？</string>
+    <string name="watch_history_turned_off">已关闭播放历史</string>
+    <string name="no_watch_history">没有播放历史</string>
+    <string name="watch_history">播放历史</string>
+    <string name="watch_history_desc">记录播放过的视频和音乐</string>
+    <string name="network_watch_history">网络播放历史</string>
+    <string name="network_watch_history_desc">在播放历史中包括通过网络播放的媒体</string>
     <string name="tunneled_playback">隧道式播放</string>
     <string name="tunneled_playback_description">设备和媒体支持时使用隧道式播放。可能改善 Android 电视上杜比视界和 HDR10+ 的播放效果。仅应用于新的播放会话。</string>
     <string name="add_to_home_screen">添加到主屏幕</string>
@@ -683,13 +685,13 @@
     <string name="github_sponsors">GitHub Sponsors</string>
     <string name="reset_subtitle_position">重置字幕位置</string>
     <string name="reset_subtitle_position_desc">播放时上下拖动字幕可移动它们</string>
-    <string name="watched_marks_section">观看完成标记</string>
+    <string name="watched_marks_section">完成标记</string>
     <string name="watched_marks_enabled">显示完成标记</string>
-    <string name="watched_marks_enabled_sub">显示完成角标和标题效果；关闭后仍会记录观看完成状态</string>
-    <string name="watched_marks_video_threshold">视频完成阈值</string>
+    <string name="watched_marks_enabled_sub">显示完成角标和标题效果；关闭后仍会记录完成状态</string>
+    <string name="watched_marks_video_threshold">视频／音乐完成阈值</string>
     <string name="watched_marks_comic_threshold">漫画完成阈值</string>
     <string name="watched_marks_book_threshold">书籍完成阈值</string>
-    <string name="watched_badge_content_desc">已看完</string>
+    <string name="watched_badge_content_desc">已完成</string>
 
     <!-- Books -->
     <string name="books">书籍</string>
@@ -740,6 +742,8 @@
     <string name="book_shelf_mark_unread">标记为未读</string>
     <string name="media_mark_watched">标记为已看</string>
     <string name="media_mark_unwatched">标记为未看</string>
+    <string name="media_mark_listened">标记为已听</string>
+    <string name="media_mark_unlistened">标记为未听</string>
     <string name="book_shelf_empty_unread">没有未读的书</string>
     <string name="book_shelf_empty_reading">没有正在阅读的书</string>
     <string name="book_shelf_empty_finished">没有已读完的书</string>

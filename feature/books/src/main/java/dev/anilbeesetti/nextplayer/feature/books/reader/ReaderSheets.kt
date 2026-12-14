@@ -250,9 +250,10 @@ private fun ReaderChapterList(
         -1
     }
     val listState = rememberLazyListState()
-    // 目录打开 / 当前章变化 / 切换排序时，瞬间定位到当前章那一行。
+    // 只在目录首次打开和切换排序时定位当前章。删除前面的章节后，当前章的下标会前移，
+    // 若监听 currentDisplayIndex 会把正在连续删除章节的列表强行拉回阅读位置。
     // 故意用 scrollToItem 而不是 animateScrollToItem：上千章的列表动画滚动会非常慢且卡顿。
-    LaunchedEffect(currentDisplayIndex) {
+    LaunchedEffect(descending) {
         if (currentDisplayIndex >= 0) {
             listState.scrollToItem(currentDisplayIndex)
         }

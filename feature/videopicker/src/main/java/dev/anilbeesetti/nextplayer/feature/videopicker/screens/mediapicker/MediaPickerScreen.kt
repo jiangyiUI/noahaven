@@ -743,6 +743,7 @@ fun DeleteConfirmationDialog(
     selectionItems: Set<SelectionItem>,
     isAudio: Boolean = false,
     comicMode: Boolean = false,
+    bookMode: Boolean = false,
     /** 仅从书架移除记录（不删除磁盘文件）：切换为对应的标题/描述/确认按钮文案。 */
     removalFromShelf: Boolean = false,
     onConfirm: () -> Unit,
@@ -757,6 +758,11 @@ fun DeleteConfirmationDialog(
             Text(
                 text = when {
                     removalFromShelf -> stringResource(R.string.book_shelf_remove)
+                    bookMode -> when (selectionItems.size) {
+                        1 -> stringResource(R.string.delete_one_book)
+                        else -> stringResource(R.string.delete_books, selectionItems.size)
+                    }
+
                     comicMode -> stringResource(
                         R.string.delete_items,
                         selectionItems.size,
@@ -830,7 +836,7 @@ fun DeleteConfirmationDialog(
 }
 
 @Composable
-private fun HideFlowDialogs(
+internal fun HideFlowDialogs(
     hideFlow: HideFlowState,
     onConfirmHide: () -> Unit,
     onSetPinAndHide: (String) -> Unit,

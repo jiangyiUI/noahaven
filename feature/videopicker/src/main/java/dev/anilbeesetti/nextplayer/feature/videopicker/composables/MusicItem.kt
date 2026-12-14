@@ -215,6 +215,15 @@ private fun MusicListItem(
             Text(
                 text = audio.displayName,
                 style = MaterialTheme.typography.titleMedium.copy(lineBreak = LineBreak.Simple),
+                color = when {
+                    preferences.enableWatchedMarks && audio.watched ->
+                        MaterialTheme.colorScheme.onSurface.copy(alpha = 0.6f)
+
+                    isRecentlyPlayed && preferences.markLastPlayedMedia ->
+                        MaterialTheme.colorScheme.primary
+
+                    else -> ListItemDefaults.segmentedColors().contentColor
+                },
             )
         },
         supportingContent = if (metadata.isNotEmpty() || details.isNotEmpty()) {
@@ -342,10 +351,14 @@ private fun MusicGridItem(
                         maxLines = 2,
                         overflow = TextOverflow.Ellipsis,
                         textAlign = TextAlign.Center,
-                        color = if (isRecentlyPlayed && preferences.markLastPlayedMedia) {
-                            MaterialTheme.colorScheme.primary
-                        } else {
-                            ListItemDefaults.colors().contentColor
+                        color = when {
+                            preferences.enableWatchedMarks && audio.watched ->
+                                MaterialTheme.colorScheme.onSurface.copy(alpha = 0.6f)
+
+                            isRecentlyPlayed && preferences.markLastPlayedMedia ->
+                                MaterialTheme.colorScheme.primary
+
+                            else -> ListItemDefaults.colors().contentColor
                         },
                     )
                 }
