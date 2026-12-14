@@ -56,7 +56,57 @@ class PlayerViewModel(
                 stateInternal.update { it.copy(playerPreferences = prefs) }
             }
         }
+        viewModelScope.launch {
+            preferencesRepository.applicationPreferences.collect { prefs ->
+                stateInternal.update { it.copy(applicationPreferences = prefs) }
+            }
+        }
     }
+
+    fun toggleMusicFavorite(path: String) {
+        if (path.isBlank()) return
+        viewModelScope.launch {
+            preferencesRepository.updateApplicationPreferences { preferences ->
+                val favorites = preferences.musicFavorites.toMutableMap()
+                if (path in favorites) {
+                    favorites.remove(path)
+                } else {
+                    favorites.putIfAbsent(path, System.currentTimeMillis())
+                }
+                preferences.copy(musicFavorites = favorites)
+            }
+        }
+    }
+
+    fun setMusicLyricsTextSize(sizeSp: Int) {
+        val coerced = sizeSp.coerceIn(MIN_MUSIC_LYRICS_TEXT_SIZE_SP, MAX_MUSIC_LYRICS_TEXT_SIZE_SP)
+        viewModelScope.launch {
+            preferencesRepository.updateApplicationPreferences { preferences ->
+                if (preferences.musicLyricsTextSizeSp == coerced) {
+                    preferences
+                } else {
+                    preferences.copy(musicLyricsTextSizeSp = coerced)
+                }
+            }
+        }
+    }
+
+    fun setMusicLyricsDelay(songKey: String, delayMs: Long) {
+        if (songKey.isBlank()) return
+        viewModelScope.launch {
+            preferencesRepository.updateApplicationPreferences { preferences ->
+                val delays = preferences.musicLyricsDelayMs.toMutableMap()
+                if (delayMs == 0L) delays.remove(songKey) else delays[songKey] = delayMs
+                preferences.copy(musicLyricsDelayMs = delays)
+            }
+        }
+    }
+
+    suspend fun findMediaPath(uri: String): String? = runCatching {
+        mediaRepository.getVideoByUri(uri)?.path?.takeIf { it.isNotBlank() }
+    }.getOrNull()
+
+    suspend fun getSongMediaInfo(uri: String) = mediaRepository.getMediaInfo(uri)
 
     override fun onAction(action: PlayerAction) {
         when (action) {
@@ -209,6 +259,8 @@ class PlayerViewModel(
 @Stable
 data class PlayerUiState(
     val playerPreferences: PlayerPreferences = PlayerPreferences(),
+    val applicationPreferences: dev.anilbeesetti.nextplayer.core.model.ApplicationPreferences =
+        dev.anilbeesetti.nextplayer.core.model.ApplicationPreferences(),
     /** 仅当前 PlayerViewModel 生命周期有效；重新进入播放器恢复 100%，不写入偏好或备份。 */
     val subtitleScalePercent: Int = DEFAULT_SESSION_SUBTITLE_SCALE_PERCENT,
     val playWhenReady: Boolean = true,
@@ -218,6 +270,8 @@ data class PlayerUiState(
 const val DEFAULT_SESSION_SUBTITLE_SCALE_PERCENT = 100
 const val MIN_SESSION_SUBTITLE_SCALE_PERCENT = 50
 const val MAX_SESSION_SUBTITLE_SCALE_PERCENT = 300
+const val MIN_MUSIC_LYRICS_TEXT_SIZE_SP = 14
+const val MAX_MUSIC_LYRICS_TEXT_SIZE_SP = 32
 
 sealed interface PlayerAction {
     data object NavigateUp : PlayerAction

@@ -11,6 +11,7 @@ import androidx.compose.material3.MaterialTheme
 import androidx.compose.runtime.Composable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
@@ -25,14 +26,21 @@ import dev.anilbeesetti.nextplayer.core.ui.R
 
 @OptIn(UnstableApi::class)
 @Composable
-fun PlaybackSpeedButton(player: Player?, onClick: () -> Unit, modifier: Modifier = Modifier) {
+fun PlaybackSpeedButton(
+    player: Player?,
+    onClick: () -> Unit,
+    modifier: Modifier = Modifier,
+    contentColor: Color = Color.White,
+    containerColor: Color = PlayerButtonBlackAlpha,
+) {
     val state = rememberPlaybackSpeedState(player = player)
     val description = stringResource(R.string.select_playback_speed)
     PlayerButton(
         modifier = modifier.semantics { contentDescription = description },
         enabled = state.isEnabled,
         onClick = onClick,
-        containerColor = PlayerButtonBlackAlpha,
+        containerColor = containerColor,
+        contentColor = contentColor,
         contentPadding = PaddingValues(4.dp),
     ) {
         Box(

@@ -897,4 +897,23 @@
     <string name="playback_stats_fps">%1$.2f fps</string>
     <string name="playback_stats_hz">%1$d Hz</string>
     <string name="playback_stats_seconds">%1$.1f s</string>
+    <!-- Music now playing and lyrics -->
+    <string name="music_details">Song details</string>
+    <string name="music_minimize">Minimize player</string>
+    <string name="music_back">Back</string>
+    <string name="music_unknown_artist">Unknown artist</string>
+    <string name="music_artist">Artist</string>
+    <string name="music_album">Album</string>
+    <string name="music_no_lyrics">No timed lyrics found.\nPlace a same-name lyrics file next to the song, or choose one with the lyrics button.</string>
+    <string name="music_lyrics_settings">Lyrics settings</string>
+    <string name="music_lyrics_text_size">Lyrics text size</string>
+    <string name="music_lyrics_text_size_value">%1$d sp</string>
+    <string name="music_select_lyrics_file">Select lyrics file</string>
+    <string name="music_lyrics_delay_description">Delay applies only to this song\'s lyrics timeline. Positive values show lyrics earlier; negative values later.</string>
+    <string name="music_channels_mono">Mono</string>
+    <string name="music_channels_stereo">Stereo</string>
+    <string name="music_channels_count">%1$d channels</string>
+    <string name="music_playback_mode">Playback mode: shuffle, repeat one, repeat all</string>
+    <string name="music_favorite_removed">Undo this removal? (%1$ds)</string>
+    <string name="undo">Undo</string>
 </resources>

@@ -4,6 +4,7 @@ import androidx.annotation.OptIn
 import androidx.compose.material3.Icon
 import androidx.compose.runtime.Composable
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.painter.Painter
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.res.stringResource
@@ -15,13 +16,19 @@ import dev.anilbeesetti.nextplayer.feature.player.LocalControlsVisibilityState
 
 @OptIn(UnstableApi::class)
 @Composable
-fun LoopButton(modifier: Modifier = Modifier, player: Player?) {
+fun LoopButton(
+    modifier: Modifier = Modifier,
+    player: Player?,
+    contentColor: Color = Color.White,
+    activeTint: Color = contentColor,
+) {
     val state = rememberRepeatButtonState(player = player)
     val controlsVisibilityState = LocalControlsVisibilityState.current
 
     PlayerButton(
         modifier = modifier,
         enabled = state.isEnabled,
+        contentColor = contentColor,
         onClick = {
             state.onClick()
             controlsVisibilityState?.showControls()
@@ -30,6 +37,7 @@ fun LoopButton(modifier: Modifier = Modifier, player: Player?) {
         Icon(
             painter = repeatModeIconPainter(state.repeatModeState),
             contentDescription = repeatModeContentDescription(state.repeatModeState),
+            tint = if (state.repeatModeState != Player.REPEAT_MODE_OFF) activeTint else contentColor,
         )
     }
 }

@@ -26,11 +26,14 @@ import androidx.compose.material3.Text
 import androidx.compose.material3.surfaceColorAtElevation
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.produceState
 import androidx.compose.runtime.remember
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.hapticfeedback.HapticFeedbackType
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalConfiguration
@@ -51,6 +54,7 @@ import coil3.compose.AsyncImage
 import coil3.request.ImageRequest
 import coil3.request.crossfade
 import dev.anilbeesetti.nextplayer.core.common.Utils
+import dev.anilbeesetti.nextplayer.core.media.services.AudioArtwork
 import dev.anilbeesetti.nextplayer.core.ui.R
 import dev.anilbeesetti.nextplayer.core.ui.components.NextSegmentedListItem
 import dev.anilbeesetti.nextplayer.core.ui.designsystem.NextIcons
@@ -63,6 +67,18 @@ import sh.calvin.reorderable.rememberReorderableLazyListState
 @OptIn(UnstableApi::class)
 @Composable
 fun BoxScope.PlaylistView(modifier: Modifier = Modifier, show: Boolean, player: Player) {
+    OverlayView(
+        modifier = modifier,
+        show = show,
+        title = stringResource(R.string.now_playing),
+    ) {
+        PlaylistContent(player = player, show = show)
+    }
+}
+
+@OptIn(UnstableApi::class)
+@Composable
+internal fun PlaylistContent(player: Player, show: Boolean = true, isMusic: Boolean = false) {
     val hapticFeedback = LocalHapticFeedback.current
     val playlistState = rememberPlaylistState(player = player)
     val lazyListState = rememberLazyListState()
@@ -85,17 +101,12 @@ fun BoxScope.PlaylistView(modifier: Modifier = Modifier, show: Boolean, player: 
         }
     }
 
-    OverlayView(
-        modifier = modifier,
-        show = show,
-        title = stringResource(R.string.now_playing),
-    ) {
         if (playlistState.mediaItemCount == 0) {
             // Empty state
             EmptyPlaylistView()
         } else {
             LazyColumn(
-                modifier = Modifier.fillMaxSize(),
+                modifier = Modifier.fillMaxWidth(),
                 state = lazyListState,
                 contentPadding = PaddingValues(8.dp),
                 verticalArrangement = Arrangement.spacedBy(0.dp),
@@ -116,6 +127,7 @@ fun BoxScope.PlaylistView(modifier: Modifier = Modifier, show: Boolean, player: 
                             isLastItem = index == playlistState.mediaItemCount - 1,
                             isCurrentItem = isCurrentItem,
                             canDelete = playlistState.mediaItemCount > 1,
+                            isMusic = isMusic,
                             onClick = { playlistState.seekToItem(index = index) },
                             onDelete = { playlistState.removeItem(index = index) },
                         )
@@ -123,7 +135,6 @@ fun BoxScope.PlaylistView(modifier: Modifier = Modifier, show: Boolean, player: 
                 }
             }
         }
-    }
 }
 
 @kotlin.OptIn(ExperimentalMaterial3ExpressiveApi::class)
@@ -134,6 +145,7 @@ private fun ReorderableCollectionItemScope.PlaylistItemView(
     isLastItem: Boolean = false,
     isCurrentItem: Boolean,
     canDelete: Boolean,
+    isMusic: Boolean = false,
     onClick: () -> Unit,
     onDelete: () -> Unit,
 ) {
@@ -183,16 +195,16 @@ private fun ReorderableCollectionItemScope.PlaylistItemView(
                     },
                 )
 
+                val thumbnailWidth = min(
+                    100.dp,
+                    b = LocalConfiguration.current.screenWidthDp.dp * 0.3f,
+                )
                 ThumbnailView(
                     mediaItem = mediaItem,
-                    modifier = Modifier
-                        .width(
-                            width = min(
-                                100.dp,
-                                b =
-                                    LocalConfiguration.current.screenWidthDp.dp * 0.3f,
-                            ),
-                        ),
+                    isMusic = isMusic,
+                    modifier = Modifier.width(
+                        width = if (isMusic) thumbnailWidth / 2 else thumbnailWidth,
+                    ),
                 )
             }
         },
@@ -221,38 +233,63 @@ private fun ReorderableCollectionItemScope.PlaylistItemView(
 }
 
 @Composable
-private fun ThumbnailView(modifier: Modifier = Modifier, mediaItem: MediaItem) {
+private fun ThumbnailView(
+    modifier: Modifier = Modifier,
+    mediaItem: MediaItem,
+    isMusic: Boolean = false,
+) {
     val context = LocalContext.current
+    val artworkPath = mediaItem.localConfiguration?.uri?.toString() ?: mediaItem.mediaId
+    val artwork by produceState<android.graphics.Bitmap?>(
+        initialValue = null,
+        key1 = artworkPath,
+    ) {
+        if (isMusic) {
+            value = AudioArtwork.load(context, artworkPath, maxSizePx = 256)
+        }
+    }
     Box(
         modifier = modifier
             .clip(MaterialTheme.shapes.small)
             .background(MaterialTheme.colorScheme.surfaceColorAtElevation(1.dp))
-            .aspectRatio(ratio = 16f / 10f),
+            .aspectRatio(ratio = if (isMusic) 1f else 16f / 10f),
     ) {
         // Fallback icon
         Icon(
-            imageVector = NextIcons.Video,
+            imageVector = if (isMusic) NextIcons.Audio else NextIcons.Video,
             contentDescription = null,
-            tint = MaterialTheme.colorScheme.surfaceColorAtElevation(100.dp),
+            tint = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.55f),
             modifier = Modifier
                 .align(Alignment.Center)
-                .fillMaxSize(fraction = 0.5f),
+                .fillMaxSize(fraction = if (isMusic) 0.4f else 0.5f),
         )
 
-        // Thumbnail image
-        AsyncImage(
-            model = ImageRequest.Builder(context = context)
-                .data(mediaItem.mediaId)
-                .crossfade(enable = true)
-                .build(),
-            contentDescription = null,
-            alignment = Alignment.Center,
-            contentScale = ContentScale.Crop,
-            modifier = Modifier.fillMaxSize(),
-        )
+        if (isMusic) {
+            artwork?.let { bitmap ->
+                androidx.compose.foundation.Image(
+                    bitmap = bitmap.asImageBitmap(),
+                    contentDescription = null,
+                    alignment = Alignment.Center,
+                    contentScale = ContentScale.Crop,
+                    modifier = Modifier.fillMaxSize(),
+                )
+            }
+        } else {
+            // Video thumbnail image
+            AsyncImage(
+                model = ImageRequest.Builder(context = context)
+                    .data(mediaItem.mediaId)
+                    .crossfade(enable = true)
+                    .build(),
+                contentDescription = null,
+                alignment = Alignment.Center,
+                contentScale = ContentScale.Crop,
+                modifier = Modifier.fillMaxSize(),
+            )
+        }
 
         // Duration overlay
-        mediaItem.mediaMetadata.durationMs?.let { durationMs ->
+        if (!isMusic) mediaItem.mediaMetadata.durationMs?.let { durationMs ->
             if (durationMs > 0) {
                 Text(
                     text = Utils.formatDurationMillis(millis = durationMs),

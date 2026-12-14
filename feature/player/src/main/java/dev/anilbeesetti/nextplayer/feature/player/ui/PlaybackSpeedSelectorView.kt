@@ -22,11 +22,13 @@ import androidx.compose.material3.IconButton
 import androidx.compose.material3.LocalContentColor
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Slider
+import androidx.compose.material3.SliderDefaults
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.hapticfeedback.HapticFeedbackType
 import androidx.compose.ui.platform.LocalHapticFeedback
 import androidx.compose.ui.res.painterResource
@@ -49,14 +51,20 @@ fun BoxScope.PlaybackSpeedSelectorView(
     show: Boolean,
     player: Player,
 ) {
-    val hapticFeedback = LocalHapticFeedback.current
-    val playbackParametersState = rememberPlaybackParametersState(player = player)
-
     OverlayView(
         modifier = modifier,
         show = show,
         title = stringResource(R.string.select_playback_speed),
     ) {
+        PlaybackSpeedContent(player = player)
+    }
+}
+
+@OptIn(UnstableApi::class)
+@Composable
+internal fun PlaybackSpeedContent(player: Player) {
+    val hapticFeedback = LocalHapticFeedback.current
+    val playbackParametersState = rememberPlaybackParametersState(player = player)
         Column(
             modifier = Modifier
                 .verticalScroll(state = rememberScrollState())
@@ -113,6 +121,12 @@ fun BoxScope.PlaybackSpeedSelectorView(
                     value = playbackParametersState.speed,
                     valueRange = minValue..maxValue,
                     steps = steps,
+                    colors = SliderDefaults.colors(
+                        activeTickColor = Color.Transparent,
+                        inactiveTickColor = Color.Transparent,
+                        disabledActiveTickColor = Color.Transparent,
+                        disabledInactiveTickColor = Color.Transparent,
+                    ),
                     onValueChange = {
                         hapticFeedback.performHapticFeedback(HapticFeedbackType.TextHandleMove)
                         playbackParametersState.setPlaybackSpeed(speed = it)
@@ -199,5 +213,4 @@ fun BoxScope.PlaybackSpeedSelectorView(
                 )
             }
         }
-    }
 }

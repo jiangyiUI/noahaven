@@ -34,6 +34,7 @@ import dev.anilbeesetti.nextplayer.feature.videopicker.state.SelectionItem
 import java.io.File
 import kotlinx.coroutines.CoroutineDispatcher
 import kotlinx.coroutines.Job
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.SharingStarted
 import kotlinx.coroutines.flow.StateFlow
@@ -120,11 +121,22 @@ class MusicViewModel(
         }
     }
 
+    // 取消喜欢后立即从列表隐藏；5 秒撤销窗口结束或离开喜欢页时才写入正式删除。
+    private val pendingFavoriteRemovals = MutableStateFlow<Set<String>>(emptySet())
+    val pendingFavoriteRemovalPaths: StateFlow<Set<String>> = pendingFavoriteRemovals.asStateFlow()
+    private val favoriteRemovalMessageInternal = MutableStateFlow<FavoriteRemovalMessage?>(null)
+    val favoriteRemovalMessage: StateFlow<FavoriteRemovalMessage?> =
+        favoriteRemovalMessageInternal.asStateFlow()
+    private val favoriteRemovalJobs = mutableMapOf<String, Job>()
+    private val favoriteRemovalBatches = mutableMapOf<Long, Set<String>>()
+    private var favoriteRemovalMessageId = 0L
+
     /** 喜欢页跨目录展示，不受当前目录和音乐库排除文件夹影响。 */
     val favoriteAudios: StateFlow<List<AudioFile>> = combine(
         allAudiosWithProgress,
         preferencesRepository.applicationPreferences,
-    ) { audios, preferences ->
+        pendingFavoriteRemovals,
+    ) { audios, preferences, pendingRemovals ->
         val favorites = preferences.musicFavorites
         val sort = Sort(
             by = preferences.musicFavoriteSortBy,
@@ -141,7 +153,8 @@ class MusicViewModel(
             else -> compareBy<AudioFile> { favorites[it.path] ?: 0L }
                 .thenBy { it.displayName.lowercase() }
         }.let { if (sort.order == Sort.Order.DESCENDING) it.reversed() else it }
-        audios.filter { it.path in favorites }.sortedWith(comparator)
+        audios.filter { it.path in favorites && it.path !in pendingRemovals }
+            .sortedWith(comparator)
     }.flowOn(defaultDispatcher).stateIn(
         scope = viewModelScope,
         started = SharingStarted.WhileSubscribed(5_000),
@@ -174,10 +187,6 @@ class MusicViewModel(
 
     val addToPlaylistState = MutableStateFlow(value = AddToPlaylistState())
     val transferFlowState = MutableStateFlow<TransferFlowState>(value = TransferFlowState.Idle)
-
-    // 喜欢页里点灰的歌曲暂不删除；再次点亮可撤销，离开喜欢页时统一提交。
-    private val pendingFavoriteRemovals = MutableStateFlow<Set<String>>(emptySet())
-    val pendingFavoriteRemovalPaths: StateFlow<Set<String>> = pendingFavoriteRemovals.asStateFlow()
 
     private var pendingSelection: Set<SelectionItem> = emptySet()
     private var transferJob: Job? = null
@@ -346,6 +355,12 @@ class MusicViewModel(
 
             MusicAction.CommitFavoriteRemovals -> commitFavoriteRemovals()
 
+            is MusicAction.UndoFavoriteRemoval -> undoFavoriteRemoval(action.messageId)
+
+            MusicAction.DismissFavoriteRemovalMessage -> {
+                favoriteRemovalMessageInternal.value = null
+            }
+
             is MusicAction.UpdateFavoritePreferences -> updateFavoritePreferences(action.preferences)
 
             is MusicAction.MoveTab -> moveTab(action.fromIndex, action.toIndex)
@@ -489,23 +504,87 @@ class MusicViewModel(
     }
 
     private fun toggleFavoritePendingRemoval(path: String) {
-        pendingFavoriteRemovals.update { current ->
-            if (path in current) current - path else current + path
+        if (path in pendingFavoriteRemovals.value) {
+            restoreFavoriteRemovals(setOf(path))
+        } else {
+            requestFavoriteRemovals(listOf(path))
         }
     }
 
     private fun setFavoritePendingRemoval(paths: Collection<String>, pending: Boolean) {
-        val pathSet = paths.toSet()
+        val pathSet = paths.filter { it.isNotBlank() }.toSet()
         if (pathSet.isEmpty()) return
-        pendingFavoriteRemovals.update { current ->
-            if (pending) current + pathSet else current - pathSet
+        if (pending) {
+            requestFavoriteRemovals(pathSet)
+        } else {
+            restoreFavoriteRemovals(pathSet)
         }
+    }
+
+    private fun requestFavoriteRemovals(paths: Collection<String>) {
+        val pathSet = paths.toSet()
+        pendingFavoriteRemovals.update { it + pathSet }
+        val message = FavoriteRemovalMessage(
+            id = ++favoriteRemovalMessageId,
+            paths = pathSet,
+            expiresAtMillis = System.currentTimeMillis() + FAVORITE_REMOVAL_UNDO_TIMEOUT_MS,
+        )
+        favoriteRemovalBatches[message.id] = pathSet
+        favoriteRemovalMessageInternal.value = message
+        pathSet.forEach { path ->
+            favoriteRemovalJobs.remove(path)?.cancel()
+            favoriteRemovalJobs[path] = viewModelScope.launch {
+                delay(FAVORITE_REMOVAL_UNDO_TIMEOUT_MS)
+                favoriteRemovalJobs.remove(path)
+                preferencesRepository.removeMusicFavorites(listOf(path))
+                pendingFavoriteRemovals.update { it - path }
+                favoriteRemovalMessageInternal.update { current ->
+                    if (current?.id != message.id) {
+                        current
+                    } else {
+                        val remainingPaths = current.paths - path
+                        if (remainingPaths.isEmpty()) {
+                            null
+                        } else {
+                            current.copy(paths = remainingPaths)
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    private fun restoreFavoriteRemovals(paths: Set<String>, messageId: Long? = null) {
+        paths.forEach { path ->
+            favoriteRemovalJobs.remove(path)?.cancel()
+        }
+        pendingFavoriteRemovals.update { it - paths }
+        if (messageId != null) favoriteRemovalBatches.remove(messageId)
+        favoriteRemovalMessageInternal.update { current ->
+            if (current == null || messageId != null && current.id != messageId) {
+                current
+            } else {
+                val remainingPaths = current.paths - paths
+                if (remainingPaths.isEmpty()) null else current.copy(paths = remainingPaths)
+            }
+        }
+    }
+
+    private fun undoFavoriteRemoval(messageId: Long) {
+        val paths = favoriteRemovalBatches[messageId] ?: return
+        restoreFavoriteRemovals(paths, messageId)
     }
 
     private fun commitFavoriteRemovals() {
         val paths = pendingFavoriteRemovals.value
-        if (paths.isEmpty()) return
+        if (paths.isEmpty()) {
+            favoriteRemovalMessageInternal.value = null
+            return
+        }
+        favoriteRemovalJobs.values.forEach(Job::cancel)
+        favoriteRemovalJobs.clear()
         pendingFavoriteRemovals.value = emptySet()
+        favoriteRemovalMessageInternal.value = null
         viewModelScope.launch { preferencesRepository.removeMusicFavorites(paths) }
     }
 
@@ -1002,8 +1081,15 @@ class MusicViewModel(
 
     private companion object {
         const val PATH_SEPARATOR = "/"
+        const val FAVORITE_REMOVAL_UNDO_TIMEOUT_MS = 5_000L
     }
 }
+
+data class FavoriteRemovalMessage(
+    val id: Long,
+    val paths: Set<String>,
+    val expiresAtMillis: Long,
+)
 
 private data class MusicTree(val folders: List<Folder>, val directAudios: List<AudioFile>)
 
@@ -1024,6 +1110,8 @@ sealed interface MusicAction {
         val pending: Boolean = true,
     ) : MusicAction
     data object CommitFavoriteRemovals : MusicAction
+    data class UndoFavoriteRemoval(val messageId: Long) : MusicAction
+    data object DismissFavoriteRemovalMessage : MusicAction
     data object OnPermissionAccepted : MusicAction
     data class OnSearchClick(val favoriteOnly: Boolean = false) : MusicAction
     data object OnSettingsClick : MusicAction

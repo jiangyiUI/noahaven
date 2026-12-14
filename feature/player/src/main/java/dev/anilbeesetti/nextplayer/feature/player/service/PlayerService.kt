@@ -144,6 +144,7 @@ class PlayerService : MediaSessionService() {
     private var pendingMediaItemsRequest:
         ListenableFuture<MediaSession.MediaItemsWithStartPosition>? = null
     private var pendingAudioSelection: Pair<String, Uri>? = null
+    private var pendingMusicLyricsSelection: Pair<String, Uri>? = null
 
     private var loudnessEnhancer: LoudnessEnhancer? = null
     private var currentVolumeGain: Int = 0
@@ -401,6 +402,24 @@ class PlayerService : MediaSessionService() {
                         )
                     }
                 }
+                val restoreSavedSubtitle = pendingMusicLyricsSelection == null
+                val pendingLyrics = pendingMusicLyricsSelection
+                pendingMusicLyricsSelection = null
+                if (pendingLyrics != null &&
+                    pendingLyrics.first == player.currentMediaItem?.mediaId &&
+                    player.mediaMetadata.isMusicSession
+                ) {
+                    val lyricTrackIndex = tracks.groups.filter {
+                        it.type == C.TRACK_TYPE_TEXT
+                    }.indexOfFirst { group ->
+                        (0 until group.length).any { trackIndex ->
+                            group.getTrackFormat(trackIndex).id == pendingLyrics.second.toString()
+                        }
+                    }
+                    if (lyricTrackIndex >= 0) {
+                        player.switchTrack(C.TRACK_TYPE_TEXT, lyricTrackIndex)
+                    }
+                }
                 if (!playerPreferences.rememberSelections) return
                 mediaSession?.player?.mediaMetadata?.audioTrackIndex?.takeIf {
                     pending == null
@@ -410,12 +429,14 @@ class PlayerService : MediaSessionService() {
                         trackIndex = it,
                     )
                 }
-                mediaSession?.player?.mediaMetadata?.subtitleTrackIndex?.let {
-                    mediaSession?.player?.switchTrack(
-                        C.TRACK_TYPE_TEXT,
-                        trackIndex = it,
-                    )
-                }
+                mediaSession?.player?.mediaMetadata?.subtitleTrackIndex
+                    ?.takeIf { restoreSavedSubtitle }
+                    ?.let {
+                        mediaSession?.player?.switchTrack(
+                            C.TRACK_TYPE_TEXT,
+                            trackIndex = it,
+                        )
+                    }
             }
         }
 
@@ -716,6 +737,9 @@ class PlayerService : MediaSessionService() {
                             uri = currentMediaItem.mediaId,
                             subtitleUri = subtitleUri,
                         )
+                        if (player.mediaMetadata.isMusicSession) {
+                            pendingMusicLyricsSelection = currentMediaItem.mediaId to subtitleUri
+                        }
                         player.addAdditionalSubtitleConfiguration(subtitle = newSubConfiguration)
                     }
                     return@future SessionResult(SessionResult.RESULT_SUCCESS)

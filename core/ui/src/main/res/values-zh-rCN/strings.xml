@@ -834,4 +834,23 @@
     <string name="reader_justify_text">两端对齐</string>
     <string name="reader_untitled_chapter">未命名章节</string>
     <string name="reader_chapter_delete">从目录移除</string>
+    <!-- 音乐正在播放与歌词 -->
+    <string name="music_details">详细信息</string>
+    <string name="music_minimize">收起播放器</string>
+    <string name="music_back">返回</string>
+    <string name="music_unknown_artist">未知艺术家</string>
+    <string name="music_artist">艺术家</string>
+    <string name="music_album">专辑</string>
+    <string name="music_no_lyrics">暂无同步歌词。\n可将与歌曲同名的歌词文件放在歌曲同目录，或通过歌词按钮选择文件。</string>
+    <string name="music_lyrics_settings">歌词设置</string>
+    <string name="music_lyrics_text_size">歌词文字大小</string>
+    <string name="music_lyrics_text_size_value">%1$d sp</string>
+    <string name="music_select_lyrics_file">选择歌词文件</string>
+    <string name="music_lyrics_delay_description">延迟仅作用于当前歌曲的歌词时间轴。正值提前显示，负值延后显示。</string>
+    <string name="music_channels_mono">单声道</string>
+    <string name="music_channels_stereo">立体声</string>
+    <string name="music_channels_count">%1$d 声道</string>
+    <string name="music_playback_mode">播放模式：随机、单曲循环、列表循环</string>
+    <string name="music_favorite_removed">是否撤销操作（%1$ds）</string>
+    <string name="undo">撤销</string>
 </resources>

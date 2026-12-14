@@ -102,11 +102,12 @@ fun MusicScreen(viewModel: MusicViewModel) {
     val favoriteAudios by viewModel.favoriteAudios.collectAsStateWithLifecycle()
     val favoritePreferences by viewModel.favoritePreferences.collectAsStateWithLifecycle()
     val pendingFavoriteRemovals by viewModel.pendingFavoriteRemovalPaths.collectAsStateWithLifecycle()
+    val favoriteRemovalMessage by viewModel.favoriteRemovalMessage.collectAsStateWithLifecycle()
     val tabOrder by viewModel.tabOrder.collectAsStateWithLifecycle()
     val context = LocalContext.current
     var hasStorageAccess by remember { mutableStateOf(context.hasAllFilesAccess()) }
     var wasStorageAccessGranted by remember { mutableStateOf(hasStorageAccess) }
-    var selectedTabName by rememberSaveable { mutableStateOf(MusicLibraryTab.LIBRARY.name) }
+    var selectedTabName by rememberSaveable { mutableStateOf("") }
     val selectedTab = MusicLibraryTab.entries.firstOrNull { it.name == selectedTabName }
         ?.takeIf { it in tabOrder } ?: tabOrder.first()
     val currentTopLevelRoute = LocalCurrentTopLevelRoute.current
@@ -171,6 +172,7 @@ fun MusicScreen(viewModel: MusicViewModel) {
         favoriteAudios = favoriteAudios,
         favoritePreferences = favoritePreferences,
         pendingFavoriteRemovalPaths = pendingFavoriteRemovals,
+        favoriteRemovalMessage = favoriteRemovalMessage,
         tabOrder = tabOrder,
         selectedTab = selectedTab,
         onTabSelected = { tab ->
@@ -201,6 +203,7 @@ internal fun MusicScreenContent(
     favoriteAudios: List<AudioFile> = emptyList(),
     favoritePreferences: ApplicationPreferences = ApplicationPreferences(),
     pendingFavoriteRemovalPaths: Set<String> = emptySet(),
+    favoriteRemovalMessage: FavoriteRemovalMessage? = null,
     tabOrder: List<MusicLibraryTab> = MusicLibraryTab.defaultOrder,
     selectedTab: MusicLibraryTab = MusicLibraryTab.LIBRARY,
     onTabSelected: (MusicLibraryTab) -> Unit = {},
@@ -532,7 +535,7 @@ internal fun MusicScreenContent(
                             if (showMiniPlayer) MusicMiniPlayerHeight + 20.dp else 0.dp,
                     )
                     if (favoriteMode) {
-                        if (favoriteAudios.isEmpty()) {
+                        if (favoriteAudios.isEmpty() && favoriteRemovalMessage == null) {
                             NoMusicFound(
                                 contentPadding = contentPadding,
                                 message = stringResource(R.string.no_favorite_music),
@@ -549,6 +552,14 @@ internal fun MusicScreenContent(
                                 selectedIds = selectionManager.selectionItems.map { it.id }.toSet(),
                                 showHeaders = false,
                                 favoritePendingRemovalPaths = pendingFavoriteRemovalPaths,
+                                showFavoriteRemovalMessage = favoriteRemovalMessage != null,
+                                favoriteRemovalExpiresAtMillis =
+                                    favoriteRemovalMessage?.expiresAtMillis ?: 0L,
+                                onUndoFavoriteRemoval = {
+                                    favoriteRemovalMessage?.let { message ->
+                                        onAction(MusicAction.UndoFavoriteRemoval(message.id))
+                                    }
+                                },
                                 onFolderClick = {},
                                 onAudioClick = { audio ->
                                     if (selectionManager.isInSelectionMode) {

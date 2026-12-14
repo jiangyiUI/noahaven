@@ -5,7 +5,9 @@ import androidx.annotation.OptIn
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.material3.MaterialTheme
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.compositionLocalOf
 import androidx.compose.runtime.getValue
@@ -44,6 +46,7 @@ import dev.anilbeesetti.nextplayer.feature.player.ui.PlayerErrorDialogs
 import dev.anilbeesetti.nextplayer.feature.player.ui.PlayerGestures
 import dev.anilbeesetti.nextplayer.feature.player.ui.PlayerVerticalGestureIndicators
 import dev.anilbeesetti.nextplayer.feature.player.ui.SubtitleConfiguration
+import dev.anilbeesetti.nextplayer.feature.player.ui.music.MusicPlayerScreen
 import dev.anilbeesetti.nextplayer.feature.player.ui.preview.rememberPreviewPlayer
 import dev.anilbeesetti.nextplayer.feature.player.utils.PlayerApi
 import kotlin.math.roundToInt
@@ -62,6 +65,11 @@ fun MediaPlayerScreen(viewModel: PlayerViewModel, player: Player?, api: PlayerAp
         state = state,
         onAction = viewModel::onAction,
         api = api,
+        onToggleMusicFavorite = viewModel::toggleMusicFavorite,
+        findMediaPath = viewModel::findMediaPath,
+        getMediaInfo = viewModel::getSongMediaInfo,
+        onLyricsTextSizeChanged = viewModel::setMusicLyricsTextSize,
+        onLyricsDelayChanged = viewModel::setMusicLyricsDelay,
     )
 }
 
@@ -72,10 +80,48 @@ internal fun MediaPlayerContent(
     state: PlayerUiState,
     onAction: (PlayerAction) -> Unit,
     api: PlayerApi? = null,
+    onToggleMusicFavorite: (String) -> Unit = {},
+    findMediaPath: suspend (String) -> String? = { null },
+    getMediaInfo: suspend (String) -> dev.anilbeesetti.nextplayer.core.model.MediaInfo? = { null },
+    onLyricsTextSizeChanged: (Int) -> Unit = {},
+    onLyricsDelayChanged: (String, Long) -> Unit = { _, _ -> },
 ) {
     val playerPreferences = state.playerPreferences
     val isPreview = LocalInspectionMode.current
     val audioOnly = api?.audioOnly == true
+    if (player == null) {
+        Box(
+            Modifier
+                .fillMaxSize()
+                .background(if (audioOnly) MaterialTheme.colorScheme.surface else Color.Black),
+        )
+        return
+    }
+    if (audioOnly) {
+        CompositionLocalProvider(
+            LocalUseMaterialYouControls provides playerPreferences.useMaterialYouControls,
+        ) {
+            MusicPlayerScreen(
+                player = player,
+                applicationPreferences = state.applicationPreferences,
+                onToggleFavorite = onToggleMusicFavorite,
+                onBackClick = { onAction(PlayerAction.NavigateUp) },
+                findMediaPath = findMediaPath,
+                getMediaInfo = getMediaInfo,
+                subtitleTextEncoding = playerPreferences.subtitleTextEncoding,
+                seekIncrementMs = playerPreferences.seekIncrement.seconds.inWholeMilliseconds,
+                onLyricsTextSizeChanged = onLyricsTextSizeChanged,
+                onLyricsDelayChanged = onLyricsDelayChanged,
+                onSelectSubtitle = { onAction(PlayerAction.SelectSubtitle) },
+                showMinimizeButton = api?.minimizeOnNavigateUp == true,
+                decoderRecoveryState = state.decoderServiceState.recoveryState,
+                onTryDecoderFallback = { onAction(PlayerAction.TryDecoderFallback) },
+                onExit = { onAction(PlayerAction.NavigateUp) },
+                suppressErrorMessage = api?.suppressErrorMessage == true,
+            )
+        }
+        return
+    }
     // Layout previews have neither a PlayerActivity nor a live video/audio session.
     val volumeState = if (!isPreview) {
         rememberVolumeState(
@@ -84,10 +130,6 @@ internal fun MediaPlayerContent(
         )
     } else {
         null
-    }
-    if (player == null) {
-        Box(Modifier.fillMaxSize().background(Color.Black))
-        return
     }
     val context = LocalContext.current
     val controlsVisibilityState = rememberControlsVisibilityState(

@@ -2,11 +2,14 @@ package dev.anilbeesetti.nextplayer.feature.videopicker.composables
 
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.BoxWithConstraints
+import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.calculateEndPadding
 import androidx.compose.foundation.layout.calculateStartPadding
 import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.lazy.grid.GridCells
@@ -15,8 +18,20 @@ import androidx.compose.foundation.lazy.grid.LazyGridState
 import androidx.compose.foundation.lazy.grid.LazyVerticalGrid
 import androidx.compose.foundation.lazy.grid.itemsIndexed
 import androidx.compose.foundation.lazy.grid.rememberLazyGridState
+import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.Surface
+import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableIntStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.foundation.clickable
+import androidx.compose.foundation.layout.Row
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalLayoutDirection
 import androidx.compose.ui.res.stringResource
@@ -31,6 +46,7 @@ import dev.anilbeesetti.nextplayer.core.model.Video
 import dev.anilbeesetti.nextplayer.core.ui.R
 import dev.anilbeesetti.nextplayer.core.ui.components.ListSectionTitle
 import dev.anilbeesetti.nextplayer.core.ui.designsystem.NextIcons
+import kotlinx.coroutines.delay
 
 @Composable
 fun MusicView(
@@ -49,6 +65,9 @@ fun MusicView(
     onAudioLongClick: (AudioFile) -> Unit = {},
     showHeaders: Boolean = true,
     favoritePendingRemovalPaths: Set<String> = emptySet(),
+    showFavoriteRemovalMessage: Boolean = false,
+    favoriteRemovalExpiresAtMillis: Long = 0L,
+    onUndoFavoriteRemoval: () -> Unit = {},
     onFavoriteBadgeClick: ((AudioFile) -> Unit)? = null,
 ) {
     val context = LocalContext.current
@@ -59,7 +78,23 @@ fun MusicView(
     val showSectionHeaders = showHeaders && preferences.mediaViewMode == MediaViewMode.FOLDER_TREE
     val songsLabel = stringResource(id = R.string.songs)
 
-    BoxWithConstraints(modifier = modifier.fillMaxSize()) {
+    Column(modifier = modifier.fillMaxSize()) {
+        if (showFavoriteRemovalMessage) {
+            FavoriteRemovalUndoBar(
+                expiresAtMillis = favoriteRemovalExpiresAtMillis,
+                onUndo = onUndoFavoriteRemoval,
+                modifier = Modifier.padding(
+                    start = contentPadding.calculateStartPadding(layoutDirection) + 16.dp,
+                    end = contentPadding.calculateEndPadding(layoutDirection) + 16.dp,
+                    top = 8.dp,
+                ),
+            )
+        }
+        BoxWithConstraints(
+            modifier = Modifier
+                .fillMaxWidth()
+                .weight(1f),
+        ) {
         val horizontalPadding = 8.dp
         val itemSpacing = 2.dp
         val maxWidth = this.maxWidth - (horizontalPadding * 2) - itemSpacing
@@ -89,7 +124,8 @@ fun MusicView(
             contentPadding = PaddingValues(
                 start = contentPadding.calculateStartPadding(layoutDirection) + horizontalPadding,
                 end = contentPadding.calculateEndPadding(layoutDirection) + horizontalPadding,
-                top = contentPadding.calculateTopPadding() + 8.dp,
+                top = contentPadding.calculateTopPadding() +
+                    if (showFavoriteRemovalMessage) 0.dp else 8.dp,
                 bottom = contentPadding.calculateBottomPadding() + 8.dp,
             ),
             verticalArrangement = Arrangement.spacedBy(space = itemSpacing),
@@ -155,6 +191,64 @@ fun MusicView(
                     onLongClick = { onAudioLongClick(audio) },
                 )
             }
+        }
+        }
+    }
+}
+
+@Composable
+private fun FavoriteRemovalUndoBar(
+    expiresAtMillis: Long,
+    onUndo: () -> Unit,
+    modifier: Modifier = Modifier,
+) {
+    var remainingSeconds by remember(expiresAtMillis) {
+        mutableIntStateOf(
+            ((expiresAtMillis - System.currentTimeMillis()) / 1000L)
+                .toInt()
+                .coerceIn(0, 5),
+        )
+    }
+    LaunchedEffect(expiresAtMillis) {
+        while (expiresAtMillis > System.currentTimeMillis()) {
+            val remainingMillis = expiresAtMillis - System.currentTimeMillis()
+            remainingSeconds = ((remainingMillis + 999L) / 1000L)
+                .toInt()
+                .coerceIn(0, 5)
+            delay(minOf(200L, remainingMillis))
+        }
+        remainingSeconds = 0
+    }
+    Surface(
+        modifier = modifier
+            .fillMaxWidth()
+            .padding(vertical = 8.dp),
+        shape = CircleShape,
+        color = MaterialTheme.colorScheme.secondaryContainer,
+        contentColor = MaterialTheme.colorScheme.onSecondaryContainer,
+    ) {
+        Row(
+            modifier = Modifier
+                .fillMaxWidth()
+                .height(44.dp)
+                .padding(start = 18.dp, end = 6.dp),
+            verticalAlignment = Alignment.CenterVertically,
+        ) {
+            Text(
+                text = stringResource(R.string.music_favorite_removed, remainingSeconds),
+                style = MaterialTheme.typography.labelLarge,
+                maxLines = 1,
+                modifier = Modifier.weight(1f),
+            )
+            Text(
+                text = stringResource(R.string.undo),
+                style = MaterialTheme.typography.labelLarge,
+                color = MaterialTheme.colorScheme.onSecondaryContainer,
+                maxLines = 1,
+                modifier = Modifier
+                    .clickable(onClick = onUndo)
+                    .padding(horizontal = 12.dp, vertical = 10.dp),
+            )
         }
     }
 }

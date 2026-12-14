@@ -53,6 +53,10 @@ data class ApplicationPreferences(
     val musicFavorites: Map<String, Long> = emptyMap(),
     /** 最近一次音乐播放来源；搜索、历史等其他入口归为音乐库。 */
     val lastMusicPlaybackSource: MusicPlaybackSource = MusicPlaybackSource.LIBRARY,
+    /** 音乐歌词页当前行的基准字号（sp），独立于视频字幕缩放并永久保留。 */
+    val musicLyricsTextSizeSp: Int = 19,
+    /** 每首歌曲的歌词时间轴偏移（毫秒），键为当前 Media3 mediaId。 */
+    val musicLyricsDelayMs: Map<String, Long> = emptyMap(),
 
     // Images tab
     val imageSortBy: Sort.By = Sort.By.TITLE,

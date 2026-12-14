@@ -5,6 +5,7 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.material3.Icon
 import androidx.compose.runtime.Composable
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.unit.dp
@@ -16,13 +17,18 @@ import dev.anilbeesetti.nextplayer.feature.player.LocalControlsVisibilityState
 
 @OptIn(UnstableApi::class)
 @Composable
-internal fun PreviousButton(modifier: Modifier = Modifier, player: Player?) {
+internal fun PreviousButton(
+    modifier: Modifier = Modifier,
+    player: Player?,
+    contentColor: Color = Color.White,
+) {
     val state = rememberPreviousButtonState(player = player)
     val controlsVisibilityState = LocalControlsVisibilityState.current
 
     PlayerButton(
         modifier = modifier.size(48.dp),
         enabled = state.isEnabled,
+        contentColor = contentColor,
         onClick = {
             state.onClick()
             controlsVisibilityState?.showControls()

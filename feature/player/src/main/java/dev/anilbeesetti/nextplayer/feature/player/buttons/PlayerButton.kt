@@ -46,6 +46,7 @@ fun PlayerButton(
     onLongClick: (() -> Unit)? = null,
     containerColor: Color = Color.Transparent,
     contentPadding: PaddingValues = PaddingValues(8.dp),
+    contentColor: Color = Color.White,
     content: @Composable BoxScope.() -> Unit,
 ) {
     val interactionSource = remember { MutableInteractionSource() }
@@ -81,7 +82,7 @@ fun PlayerButton(
         IconButtonDefaults.filledTonalIconButtonColors()
     } else {
         IconButtonDefaults.iconButtonColors(
-            contentColor = Color.White,
+            contentColor = contentColor,
             containerColor = containerColor,
         )
     }
@@ -90,7 +91,7 @@ fun PlayerButton(
         LocalRippleConfiguration.current
     } else {
         RippleConfiguration(
-            color = Color.White,
+            color = contentColor,
             rippleAlpha = RippleAlpha(
                 pressedAlpha = 0.5f,
                 focusedAlpha = 0.5f,

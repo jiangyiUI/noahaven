@@ -22,6 +22,7 @@ import androidx.activity.ComponentActivity
 import androidx.activity.SystemBarStyle
 import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
+import androidx.compose.foundation.isSystemInDarkTheme
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
@@ -301,8 +302,20 @@ class PlayerActivity : ComponentActivity() {
             if (!playerApi.launchInBackground) {
                 val preferences by preferencesRepository.applicationPreferences
                     .collectAsStateWithLifecycle()
+                val darkTheme = if (playerApi.audioOnly) {
+                    when (preferences.themeConfig) {
+                        dev.anilbeesetti.nextplayer.core.model.ThemeConfig.SYSTEM ->
+                            isSystemInDarkTheme()
+                        dev.anilbeesetti.nextplayer.core.model.ThemeConfig.OFF -> false
+                        dev.anilbeesetti.nextplayer.core.model.ThemeConfig.ON -> true
+                    }
+                } else {
+                    true
+                }
                 NextPlayerTheme(
-                    darkTheme = true,
+                    darkTheme = darkTheme,
+                    highContrastDarkTheme = playerApi.audioOnly &&
+                        preferences.useHighContrastDarkTheme,
                     appTheme = preferences.appTheme,
                 ) {
                     MediaPlayerScreen(
