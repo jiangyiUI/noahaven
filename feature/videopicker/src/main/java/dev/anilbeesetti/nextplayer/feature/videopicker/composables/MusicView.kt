@@ -197,7 +197,7 @@ fun MusicView(
 }
 
 @Composable
-private fun FavoriteRemovalUndoBar(
+internal fun FavoriteRemovalUndoBar(
     expiresAtMillis: Long,
     onUndo: () -> Unit,
     modifier: Modifier = Modifier,

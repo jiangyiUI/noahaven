@@ -871,6 +871,7 @@ class MusicViewModel(
         mediaLayoutMode = musicFavoriteLayoutMode,
         sortBy = musicFavoriteSortBy,
         sortOrder = musicFavoriteSortOrder,
+        enableWatchedMarks = false,
     )
 
     private fun ApplicationPreferences.musicSort(): Sort = Sort(

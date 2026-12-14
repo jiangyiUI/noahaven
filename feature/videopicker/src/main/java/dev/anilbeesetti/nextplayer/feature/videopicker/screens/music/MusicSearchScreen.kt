@@ -78,6 +78,7 @@ import dev.anilbeesetti.nextplayer.feature.videopicker.screens.search.SearchSele
 import dev.anilbeesetti.nextplayer.feature.videopicker.screens.search.SearchSelectionTopBar
 import dev.anilbeesetti.nextplayer.feature.videopicker.screens.search.rememberSearchSelectionController
 import dev.anilbeesetti.nextplayer.feature.videopicker.screens.search.toSearchSelectionItem
+import dev.anilbeesetti.nextplayer.feature.videopicker.state.SelectionItem
 import dev.anilbeesetti.nextplayer.feature.videopicker.state.toSelectedFolder
 
 @Composable
@@ -106,7 +107,11 @@ internal fun MusicSearchScreenContent(
     val focusRequester = remember { FocusRequester() }
     val keyboardController = LocalSoftwareKeyboardController.current
     val musicSessionActive by MusicPlaybackSession.active.collectAsStateWithLifecycle()
-    val selection = rememberSearchSelectionController(SearchMediaType.AUDIO, onPlayAudios = onPlayAudios)
+    val selection = rememberSearchSelectionController(
+        type = SearchMediaType.AUDIO,
+        onPlayAudios = onPlayAudios,
+        favoriteOnly = state.favoriteOnly,
+    )
     val selectionManager = selection.selectionManager
     val selectableItems = remember(state.searchResults) {
         (state.searchResults.folders.map { it.toSelectedFolder() } +
@@ -114,6 +119,9 @@ internal fun MusicSearchScreenContent(
     }
     BackHandler(enabled = selectionManager.isInSelectionMode) {
         selectionManager.exitSelectionMode()
+    }
+    BackHandler(enabled = !selectionManager.isInSelectionMode && state.favoriteRemovalMessage != null) {
+        onAction(MusicSearchUiEvent.NavigateUp)
     }
 
     LaunchedEffect(key1 = Unit) { focusRequester.requestFocus() }
@@ -193,7 +201,21 @@ internal fun MusicSearchScreenContent(
                 )
             }
         },
-        bottomBar = { SearchSelectionBottomBar(selection) },
+        bottomBar = {
+            SearchSelectionBottomBar(
+                controller = selection,
+                favoriteOnly = state.favoriteOnly,
+                onFavoriteAction = {
+                    onAction(
+                        MusicSearchUiEvent.RemoveFavoritePaths(
+                            selection.selectionManager.selectionItems
+                                .mapNotNull { (it as? SelectionItem.Video)?.path },
+                        ),
+                    )
+                    selection.selectionManager.exitSelectionMode()
+                },
+            )
+        },
         containerColor = MaterialTheme.colorScheme.surfaceContainer,
     ) { scaffoldPadding ->
         Column(
@@ -245,6 +267,10 @@ internal fun MusicSearchScreenContent(
                         searchResults = state.searchResults,
                         state = state,
                         isSearching = state.isSearching,
+                        favoriteRemovalMessage = state.favoriteRemovalMessage,
+                        onUndoFavoriteRemoval = { messageId ->
+                            onAction(MusicSearchUiEvent.UndoFavoriteRemoval(messageId))
+                        },
                         contentPadding = updatedScaffoldPadding,
                         onFolderClick = { path ->
                             if (selectionManager.isInSelectionMode) {
@@ -445,6 +471,8 @@ private fun SearchResultsContent(
     searchResults: MusicSearchResults,
     state: MusicSearchUiState,
     isSearching: Boolean,
+    favoriteRemovalMessage: FavoriteRemovalMessage?,
+    onUndoFavoriteRemoval: (Long) -> Unit,
     contentPadding: PaddingValues = PaddingValues(),
     onFolderClick: (String) -> Unit,
     onAudioClick: (AudioFile) -> Unit,
@@ -468,7 +496,7 @@ private fun SearchResultsContent(
         enter = fadeIn(),
         exit = fadeOut(),
     ) {
-        if (searchResults.isEmpty) {
+        if (searchResults.isEmpty && favoriteRemovalMessage == null) {
             Box(
                 modifier = Modifier.fillMaxSize().padding(top = 100.dp),
                 contentAlignment = Alignment.TopCenter,
@@ -504,6 +532,12 @@ private fun SearchResultsContent(
                 ),
                 showHeaders = !state.favoriteOnly,
                 contentPadding = contentPadding,
+                showFavoriteRemovalMessage = favoriteRemovalMessage != null,
+                favoriteRemovalExpiresAtMillis =
+                    favoriteRemovalMessage?.expiresAtMillis ?: 0L,
+                onUndoFavoriteRemoval = {
+                    favoriteRemovalMessage?.let { onUndoFavoriteRemoval(it.id) }
+                },
                 onFolderClick = onFolderClick,
                 onAudioClick = onAudioClick,
                 onFolderLongClick = onFolderLongClick,

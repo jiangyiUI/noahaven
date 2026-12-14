@@ -19,8 +19,12 @@ import dev.anilbeesetti.nextplayer.core.model.MusicPlaybackSource
 import dev.anilbeesetti.nextplayer.core.ui.base.MviViewModel
 import java.io.File
 import kotlinx.coroutines.CoroutineDispatcher
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.FlowPreview
+import kotlinx.coroutines.Job
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
@@ -32,6 +36,7 @@ import kotlinx.coroutines.flow.flowOf
 import kotlinx.coroutines.flow.flowOn
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
 import org.koin.core.annotation.InjectedParam
 import org.koin.core.annotation.KoinViewModel
 import org.koin.core.annotation.Named
@@ -43,6 +48,7 @@ class MusicSearchViewModel(
     private val searchHistoryRepository: SearchHistoryRepository,
     private val preferencesRepository: PreferencesRepository,
     @Named(DiQualifiers.DEFAULT_DISPATCHER) private val defaultDispatcher: CoroutineDispatcher,
+    @Named(DiQualifiers.APPLICATION_SCOPE) private val applicationScope: CoroutineScope,
     @InjectedParam internal var output: Output,
 ) : MviViewModel<MusicSearchUiState, MusicSearchUiEvent>() {
 
@@ -59,6 +65,12 @@ class MusicSearchViewModel(
     override val state: StateFlow<MusicSearchUiState> = stateInternal.asStateFlow()
 
     private val searchQuery = MutableStateFlow(value = "")
+    private val favoriteRemovalJobs = mutableMapOf<String, Job>()
+    private val favoriteRemovalBatches = mutableMapOf<Long, Set<String>>()
+    private val pendingFavoriteRemovalPaths = MutableStateFlow<Set<String>>(emptySet())
+    private var unfilteredSearchResults = MusicSearchResults()
+    private var favoriteRemovalMessageId = 0L
+    private var favoriteRemovalCommitJob: Job? = null
 
     init {
         collectSearchHistory()
@@ -108,6 +120,7 @@ class MusicSearchViewModel(
                                 mediaLayoutMode = prefs.musicFavoriteLayoutMode,
                                 sortBy = prefs.musicFavoriteSortBy,
                                 sortOrder = prefs.musicFavoriteSortOrder,
+                                enableWatchedMarks = false,
                             )
                         } else {
                             prefs.toMusicPreferences()
@@ -128,9 +141,12 @@ class MusicSearchViewModel(
                 .debounce(timeoutMillis = SEARCH_DEBOUNCE_MS)
                 .flatMapLatest { query -> search(query = query) }
                 .collect { results ->
+                    unfilteredSearchResults = results
                     stateInternal.update {
                         it.copy(
-                            searchResults = results,
+                            searchResults = results.filterFavoriteRemovals(
+                                pendingFavoriteRemovalPaths.value,
+                            ),
                             isSearching = false,
                         )
                     }
@@ -194,16 +210,118 @@ class MusicSearchViewModel(
 
     override fun onAction(action: MusicSearchUiEvent) {
         when (action) {
-            is MusicSearchUiEvent.NavigateUp -> output.navigateUp()
+            is MusicSearchUiEvent.NavigateUp -> {
+                commitFavoriteRemovals(onComplete = output.navigateUp)
+            }
             is MusicSearchUiEvent.PlayAudio -> playAudio(audio = action.audio)
-            is MusicSearchUiEvent.OpenFolder -> openFolder(path = action.path)
+            is MusicSearchUiEvent.OpenFolder -> {
+                commitFavoriteRemovals { openFolder(path = action.path) }
+            }
             is MusicSearchUiEvent.OnQueryChange -> onQueryChange(query = action.query)
             is MusicSearchUiEvent.OnSearch -> onSearch(query = action.query)
             is MusicSearchUiEvent.OnHistoryItemClick -> onHistoryItemClick(query = action.query)
             is MusicSearchUiEvent.OnRemoveHistoryItem -> removeHistoryItem(query = action.query)
             is MusicSearchUiEvent.OnClearHistory -> clearHistory()
+            is MusicSearchUiEvent.RemoveFavoritePaths -> requestFavoriteRemovals(action.paths)
+            is MusicSearchUiEvent.UndoFavoriteRemoval -> undoFavoriteRemoval(action.messageId)
         }
     }
+
+    private fun requestFavoriteRemovals(paths: Collection<String>) {
+        if (!output.favoriteOnly) return
+        val pathSet = paths.filter { it.isNotBlank() }.toSet()
+        if (pathSet.isEmpty()) return
+        pendingFavoriteRemovalPaths.update { it + pathSet }
+        val message = FavoriteRemovalMessage(
+            id = ++favoriteRemovalMessageId,
+            paths = pathSet,
+            expiresAtMillis = System.currentTimeMillis() + FAVORITE_REMOVAL_UNDO_TIMEOUT_MS,
+        )
+        favoriteRemovalBatches[message.id] = pathSet
+        stateInternal.update { current ->
+            current.copy(
+                searchResults = unfilteredSearchResults.filterFavoriteRemovals(
+                    pendingFavoriteRemovalPaths.value,
+                ),
+                favoriteRemovalMessage = message,
+            )
+        }
+        val messageId = stateInternal.value.favoriteRemovalMessage?.id ?: return
+        pathSet.forEach { path ->
+            favoriteRemovalJobs.remove(path)?.cancel()
+            favoriteRemovalJobs[path] = viewModelScope.launch {
+                delay(FAVORITE_REMOVAL_UNDO_TIMEOUT_MS)
+                favoriteRemovalJobs.remove(path)
+                preferencesRepository.removeMusicFavorites(listOf(path))
+                pendingFavoriteRemovalPaths.update { it - path }
+                favoriteRemovalMessageFinished(messageId, path)
+            }
+        }
+    }
+
+    private fun undoFavoriteRemoval(messageId: Long) {
+        val paths = favoriteRemovalBatches[messageId] ?: return
+        paths.forEach { path -> favoriteRemovalJobs.remove(path)?.cancel() }
+        favoriteRemovalBatches.remove(messageId)
+        pendingFavoriteRemovalPaths.update { it - paths }
+        stateInternal.update { current ->
+            current.copy(
+                searchResults = unfilteredSearchResults.filterFavoriteRemovals(
+                    pendingFavoriteRemovalPaths.value,
+                ),
+                favoriteRemovalMessage = current.favoriteRemovalMessage?.takeIf {
+                    it.id != messageId
+                },
+            )
+        }
+    }
+
+    private fun commitFavoriteRemovals(onComplete: (() -> Unit)? = null) {
+        if (favoriteRemovalCommitJob?.isActive == true) return
+        val paths = pendingFavoriteRemovalPaths.value
+        if (paths.isEmpty()) {
+            onComplete?.invoke()
+            return
+        }
+        favoriteRemovalJobs.values.forEach(Job::cancel)
+        favoriteRemovalJobs.clear()
+        pendingFavoriteRemovalPaths.value = emptySet()
+        favoriteRemovalBatches.clear()
+        stateInternal.update { it.copy(favoriteRemovalMessage = null) }
+        favoriteRemovalCommitJob = applicationScope.launch {
+            runCatching { preferencesRepository.removeMusicFavorites(paths) }
+            if (onComplete != null) {
+                withContext(Dispatchers.Main.immediate) { onComplete() }
+            }
+        }
+    }
+
+    override fun onCleared() {
+        // 直接切换顶部栏目等路径可能不经过搜索页的返回事件，销毁时也要提交撤销窗口内的记录。
+        commitFavoriteRemovals()
+        super.onCleared()
+    }
+
+    private fun favoriteRemovalMessageFinished(messageId: Long, path: String) {
+        stateInternal.update { current ->
+            val message = current.favoriteRemovalMessage?.takeIf { it.id == messageId }
+                ?: return@update current
+            val remainingPaths = message.paths - path
+            if (remainingPaths.isEmpty()) {
+                favoriteRemovalBatches.remove(messageId)
+            } else {
+                favoriteRemovalBatches[messageId] = remainingPaths
+            }
+            current.copy(
+                favoriteRemovalMessage = remainingPaths.takeIf { it.isNotEmpty() }
+                    ?.let { message.copy(paths = it) },
+            )
+        }
+    }
+
+    private fun MusicSearchResults.filterFavoriteRemovals(
+        paths: Set<String>,
+    ): MusicSearchResults = copy(audios = audios.filterNot { it.path in paths })
 
     private fun playAudio(audio: AudioFile) {
         val playlist = stateInternal.value.searchResults.audios.map { it.uriString.toUri() }
@@ -325,6 +443,7 @@ class MusicSearchViewModel(
         const val PATH_SEPARATOR = "/"
         const val SEARCH_DEBOUNCE_MS = 300L
         const val POPULAR_FOLDERS_LIMIT = 5
+        const val FAVORITE_REMOVAL_UNDO_TIMEOUT_MS = 5_000L
     }
 }
 
@@ -345,6 +464,7 @@ data class MusicSearchUiState(
     val searchResults: MusicSearchResults = MusicSearchResults(),
     val isSearching: Boolean = false,
     val preferences: ApplicationPreferences = ApplicationPreferences(),
+    val favoriteRemovalMessage: FavoriteRemovalMessage? = null,
 )
 
 sealed interface MusicSearchUiEvent {
@@ -357,4 +477,6 @@ sealed interface MusicSearchUiEvent {
     data class OnHistoryItemClick(val query: String) : MusicSearchUiEvent
     data class OnRemoveHistoryItem(val query: String) : MusicSearchUiEvent
     data object OnClearHistory : MusicSearchUiEvent
+    data class RemoveFavoritePaths(val paths: Collection<String>) : MusicSearchUiEvent
+    data class UndoFavoriteRemoval(val messageId: Long) : MusicSearchUiEvent
 }

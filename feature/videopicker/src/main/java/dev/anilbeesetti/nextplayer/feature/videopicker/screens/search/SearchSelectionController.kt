@@ -108,6 +108,7 @@ class SearchSelectionController(
     private val onShareBooks: ((List<String>) -> Unit)? = null,
     private val onTransferBooks: ((List<String>, TransferMode) -> Unit)? = null,
     val removalFromShelf: Boolean = false,
+    private val favoriteOnly: Boolean = false,
 ) {
     private data class ResolvedMedia(
         val uri: Uri,
@@ -144,7 +145,11 @@ class SearchSelectionController(
                 SearchMediaType.VIDEO -> onPlayVideos(uris)
                 SearchMediaType.AUDIO -> {
                     preferencesRepository.setLastMusicPlaybackSource(
-                        MusicPlaybackSource.LIBRARY,
+                        if (favoriteOnly) {
+                            MusicPlaybackSource.FAVORITES
+                        } else {
+                            MusicPlaybackSource.LIBRARY
+                        },
                     )
                     onPlayAudios(uris, uris.first())
                 }
@@ -701,6 +706,7 @@ fun rememberSearchSelectionController(
     onShareBooks: ((List<String>) -> Unit)? = null,
     onTransferBooks: ((List<String>, TransferMode) -> Unit)? = null,
     removalFromShelf: Boolean = false,
+    favoriteOnly: Boolean = false,
     selectionManager: SelectionManager = rememberSelectionManager(),
 ): SearchSelectionController {
     val scope = rememberCoroutineScope()
@@ -717,7 +723,7 @@ fun rememberSearchSelectionController(
     val bookFileIndex = koinInject<BookFileIndex>()
     val vaultRepository = koinInject<VaultRepository>()
     val vaultPinRepository = koinInject<VaultPinRepository>()
-    return remember(type, selectionManager) {
+    return remember(type, selectionManager, favoriteOnly) {
         SearchSelectionController(
             type = type,
             selectionManager = selectionManager,
@@ -742,6 +748,7 @@ fun rememberSearchSelectionController(
             onShareBooks = onShareBooks,
             onTransferBooks = onTransferBooks,
             removalFromShelf = removalFromShelf,
+            favoriteOnly = favoriteOnly,
         )
     }
 }
@@ -818,6 +825,8 @@ fun SearchSelectionTopBar(
 @Composable
 fun SearchSelectionBottomBar(
     controller: SearchSelectionController,
+    favoriteOnly: Boolean = false,
+    onFavoriteAction: (() -> Unit)? = null,
     onAddToShelf: ((List<String>) -> Unit)? = null,
     onMoveToGroup: ((List<String>) -> Unit)? = null,
 ) {
@@ -831,26 +840,36 @@ fun SearchSelectionBottomBar(
     SelectionActionsSheet(
         show = manager.isInSelectionMode && items.isNotEmpty(),
         contentFocusRequester = controller.contentFocusRequester,
-        showRenameAction = singleItem != null,
-        showInfoAction = singleItem is SelectionItem.Video &&
+        showRenameAction = !favoriteOnly && singleItem != null,
+        showInfoAction = !favoriteOnly && singleItem is SelectionItem.Video &&
             (controller.type == SearchMediaType.VIDEO || controller.type == SearchMediaType.IMAGE),
-        showHideAction = controller.type == SearchMediaType.VIDEO,
+        showHideAction = !favoriteOnly && controller.type == SearchMediaType.VIDEO,
         showPlayAction = controller.type == SearchMediaType.VIDEO ||
             controller.type == SearchMediaType.AUDIO,
         showAddToPlaylistAction = controller.type == SearchMediaType.VIDEO ||
             controller.type == SearchMediaType.AUDIO,
         showAddToShelfAction = controller.type == SearchMediaType.BOOK &&
             !controller.removalFromShelf && onAddToShelf != null,
-        showShareAction = controller.type == SearchMediaType.VIDEO ||
-            controller.type == SearchMediaType.AUDIO ||
-            (controller.type == SearchMediaType.BOOK && !controller.removalFromShelf) ||
-            (controller.type != SearchMediaType.BOOK && items.any { it is SelectionItem.Video }),
-        showCopyAction = controller.type != SearchMediaType.BOOK ||
-            !controller.removalFromShelf,
-        showMoveAction = controller.type != SearchMediaType.BOOK ||
-            if (controller.removalFromShelf) onMoveToGroup != null else true,
-        showToggleFinishedAction = controller.type != SearchMediaType.IMAGE &&
+        showShareAction = !favoriteOnly && (
+            controller.type == SearchMediaType.VIDEO ||
+                controller.type == SearchMediaType.AUDIO ||
+                (controller.type == SearchMediaType.BOOK && !controller.removalFromShelf) ||
+                (controller.type != SearchMediaType.BOOK && items.any { it is SelectionItem.Video })
+            ),
+        showCopyAction = !favoriteOnly && (
+            controller.type != SearchMediaType.BOOK ||
+                !controller.removalFromShelf
+            ),
+        showMoveAction = !favoriteOnly && (
+            controller.type != SearchMediaType.BOOK ||
+                if (controller.removalFromShelf) onMoveToGroup != null else true
+            ),
+        showToggleFinishedAction = !favoriteOnly &&
+            controller.type != SearchMediaType.IMAGE &&
             controller.type != SearchMediaType.BOOK,
+        showDeleteAction = !favoriteOnly,
+        showFavoriteAction = favoriteOnly && onFavoriteAction != null,
+        favoriteLabelRes = R.string.remove_from_favorites,
         deleteLabelRes = if (controller.removalFromShelf) {
             R.string.book_shelf_clear
         } else {
@@ -865,6 +884,7 @@ fun SearchSelectionBottomBar(
             else -> R.string.media_mark_watched
         },
         onToggleFinishedAction = { controller.setSelectedWatched(!allWatched) },
+        onFavoriteAction = { onFavoriteAction?.invoke() },
         onPlayAction = controller::playSelected,
         onAddToPlaylistAction = controller::showAddToPlaylist,
         onRenameAction = controller::startRename,
