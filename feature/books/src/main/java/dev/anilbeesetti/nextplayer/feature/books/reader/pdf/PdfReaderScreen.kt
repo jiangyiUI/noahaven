@@ -67,17 +67,27 @@ import dev.anilbeesetti.nextplayer.feature.books.reader.ReaderPageTurn
 import dev.anilbeesetti.nextplayer.feature.books.reader.ReaderTheme
 import dev.anilbeesetti.nextplayer.feature.books.reader.ReaderThemeEditorSheet
 import kotlin.math.roundToInt
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.distinctUntilChanged
+import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.withTimeoutOrNull
 
 @Composable
 internal fun PdfReaderScreen(viewModel: PdfReaderViewModel) {
     val state by viewModel.state.collectAsStateWithLifecycle()
     val context = LocalContext.current
     val activity = remember(context) { context.findActivity() }
+    val density = LocalDensity.current
+    val navBarBottomPx = WindowInsets.navigationBars.getBottom(density)
+    val currentNavBarBottomPx = rememberUpdatedState(navBarBottomPx)
+    val initialNavBarBottom = remember(density) {
+        with(density) { navBarBottomPx.toDp() }
+    }
     val settings = state.settings
     val theme = if (LocalDarkTheme.current) settings.darkTheme else settings.lightTheme
     val scope = androidx.compose.runtime.rememberCoroutineScope()
+    var isExiting by remember { mutableStateOf(false) }
     var barsVisible by remember { mutableStateOf(false) }
     var showToc by remember { mutableStateOf(false) }
     var showSettings by remember { mutableStateOf(false) }
@@ -87,6 +97,32 @@ internal fun PdfReaderScreen(viewModel: PdfReaderViewModel) {
     val focusRequester = remember { FocusRequester() }
     val imagePicker = rememberLauncherForActivityResult(ActivityResultContracts.GetContent()) { uri ->
         if (uri != null) viewModel.pickThemeImage(uri)
+    }
+
+    fun exitReader() {
+        if (isExiting) return
+        isExiting = true
+        viewModel.saveNow()
+        scope.launch {
+            try {
+                val window = activity?.window
+                window?.clearFlags(WindowManager.LayoutParams.FLAG_FULLSCREEN)
+                window?.decorView?.systemUiVisibility = View.SYSTEM_UI_FLAG_VISIBLE
+                if (initialNavBarBottom > 0.dp) {
+                    val targetBottomPx = with(density) { initialNavBarBottom.roundToPx() }
+                    // 先恢复列表页需要的底部 inset，再返回，避免底栏随后被系统手势条顶起后回落。
+                    withTimeoutOrNull(350) {
+                        snapshotFlow { currentNavBarBottomPx.value }
+                            .first { bottom -> bottom >= targetBottomPx }
+                    }
+                }
+                if (activity?.isFinishing != true) viewModel.navigateUp()
+                // 退出转场期间忽略连点，避免多弹出一层。
+                delay(500)
+            } finally {
+                isExiting = false
+            }
+        }
     }
 
     DisposableEffect(settings.brightness) {
@@ -127,7 +163,7 @@ internal fun PdfReaderScreen(viewModel: PdfReaderViewModel) {
         when {
             showToc -> showToc = false
             showSettings -> showSettings = false
-            else -> viewModel.navigateUp()
+            else -> exitReader()
         }
     }
 
@@ -190,7 +226,7 @@ internal fun PdfReaderScreen(viewModel: PdfReaderViewModel) {
             bookTitle = state.book?.title.orEmpty(),
             chapterTitle = state.chapterTitle,
             bookmarked = state.isBookmarked,
-            onBack = viewModel::navigateUp,
+            onBack = { exitReader() },
             onToggleBookmark = viewModel::toggleBookmark,
         )
         PdfReaderBottomBar(
