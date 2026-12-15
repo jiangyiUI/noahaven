@@ -23,6 +23,20 @@ interface PreferencesRepository {
 
     suspend fun updatePlayerPreferences(transform: suspend (PlayerPreferences) -> PlayerPreferences)
 
+    /** 删除书籍通用进度时，同步清除 PDF 的精确恢复位置和待换算百分比；保留 PDF 书签。 */
+    suspend fun clearPdfReadingPosition(path: String) {
+        updateApplicationPreferences { preferences ->
+            if (path !in preferences.bookPdfPositions && path !in preferences.bookPendingPercent) {
+                preferences
+            } else {
+                preferences.copy(
+                    bookPdfPositions = preferences.bookPdfPositions - path,
+                    bookPendingPercent = preferences.bookPendingPercent - path,
+                )
+            }
+        }
+    }
+
     /** 批量加入喜欢；已存在的路径保留原加入时间。 */
     suspend fun addMusicFavorites(paths: Collection<String>) {
         val validPaths = paths.filter { it.isNotBlank() }.toSet()

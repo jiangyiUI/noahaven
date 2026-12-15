@@ -1,13 +1,31 @@
 package dev.anilbeesetti.nextplayer.feature.books.navigation
 
+import androidx.compose.foundation.background
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.material3.CircularProgressIndicator
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.SideEffect
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalContext
 import androidx.navigation3.runtime.EntryProviderScope
 import androidx.navigation3.runtime.NavBackStack
 import androidx.navigation3.runtime.NavKey
+import dev.anilbeesetti.nextplayer.core.media.index.BookFileIndex
 import dev.anilbeesetti.nextplayer.core.ui.R
 import dev.anilbeesetti.nextplayer.feature.books.reader.ReaderScreen
 import dev.anilbeesetti.nextplayer.feature.books.reader.ReaderViewModel
+import dev.anilbeesetti.nextplayer.feature.books.reader.pdf.PdfModeDetector
+import dev.anilbeesetti.nextplayer.feature.books.reader.pdf.PdfReaderInput
+import dev.anilbeesetti.nextplayer.feature.books.reader.pdf.PdfReaderOutput
+import dev.anilbeesetti.nextplayer.feature.books.reader.pdf.PdfReaderScreen
+import dev.anilbeesetti.nextplayer.feature.books.reader.pdf.PdfReaderViewModel
 import dev.anilbeesetti.nextplayer.feature.books.search.BookSearchScreen
 import dev.anilbeesetti.nextplayer.feature.books.search.BookSearchViewModel
 import dev.anilbeesetti.nextplayer.feature.books.shelf.BookTabsViewModel
@@ -107,12 +125,57 @@ fun EntryProviderScope<NavKey>.bookReaderEntry(
     onNavigateUp: () -> Unit,
 ) {
     entry<BookReaderRoute> { route ->
-        val output = ReaderViewModel.Output(onNavigateUp = onNavigateUp)
-        val viewModel = koinViewModel<ReaderViewModel>(
-            parameters = { parametersOf(route.path, output) },
-        )
-        SideEffect { viewModel.output = output }
-        ReaderScreen(viewModel = viewModel)
+        val context = LocalContext.current
+        val bookFileIndex = org.koin.compose.koinInject<BookFileIndex>()
+        var detection by remember(route.path) {
+            mutableStateOf<PdfModeDetector.Detection?>(null)
+        }
+        var readerGeneration by remember(route.path) { mutableStateOf(0) }
+        LaunchedEffect(route.path) {
+            bookFileIndex.passwordChanges.collect { changedPath ->
+                if (changedPath == route.path) {
+                    detection = null
+                    readerGeneration++
+                }
+            }
+        }
+        LaunchedEffect(route.path, readerGeneration) {
+            val isPdf = route.path.substringAfterLast('.', "").equals("pdf", ignoreCase = true)
+            detection = if (!isPdf) {
+                PdfModeDetector.Detection(false, null)
+            } else {
+                val passwords = bookFileIndex.resolvePasswordCandidates(route.path)
+                PdfModeDetector.detect(context, route.path, passwords)
+            }
+        }
+        val detected = detection
+        when {
+            detected == null -> Box(
+                modifier = Modifier.fillMaxSize().background(Color.Black),
+                contentAlignment = Alignment.Center,
+            ) { CircularProgressIndicator() }
+
+            detected.scanned -> {
+                val output = PdfReaderOutput(navigateUp = onNavigateUp)
+                val input = PdfReaderInput(route.path, detected.password)
+                val viewModel = koinViewModel<PdfReaderViewModel>(
+                    key = "pdf-$readerGeneration",
+                    parameters = { parametersOf(input, output) },
+                )
+                SideEffect { viewModel.output = output }
+                PdfReaderScreen(viewModel = viewModel)
+            }
+
+            else -> {
+                val output = ReaderViewModel.Output(onNavigateUp = onNavigateUp)
+                val viewModel = koinViewModel<ReaderViewModel>(
+                    key = "legacy-$readerGeneration",
+                    parameters = { parametersOf(route.path, output) },
+                )
+                SideEffect { viewModel.output = output }
+                ReaderScreen(viewModel = viewModel)
+            }
+        }
     }
 }
 

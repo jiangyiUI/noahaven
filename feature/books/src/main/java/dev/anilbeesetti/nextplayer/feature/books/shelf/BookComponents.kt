@@ -434,7 +434,7 @@ private fun listColorFor(title: String): Color {
 }
 
 /**
- * 封面：EPUB 用扫描时抽出的缓存图；TXT 或没有封面时按布局显示缺省样式。
+ * 封面：EPUB/PDF 用扫描时抽出的缓存图；TXT 或没有封面时按布局显示缺省样式。
  * 九宫格（NINE_GRID）：shuangdu 风格的垂直渐变 + 书名；
  * 列表（LIST）：纯色背景 + 书籍 icon。
  */
@@ -794,8 +794,15 @@ private fun bookDetails(book: BookFile, preferences: ApplicationPreferences): Li
 @Composable
 fun rememberBookCover(book: BookFile): ImageBitmap? {
     var cover by remember(book.path, book.coverCachePath) { mutableStateOf<ImageBitmap?>(null) }
-    LaunchedEffect(book.path, book.coverCachePath) {
-        if (book.format != BookFormat.EPUB) {
+    // size/dateModified 变化后封面文件可能已被重新生成；key 变化只触发重新解码，
+    // 不立即清空 cover，因此重新生成失败时旧封面仍能继续显示。
+    LaunchedEffect(
+        book.path,
+        book.coverCachePath,
+        book.size,
+        book.dateModified,
+    ) {
+        if (book.format != BookFormat.EPUB && book.format != BookFormat.PDF) {
             cover = null
             return@LaunchedEffect
         }

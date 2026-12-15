@@ -258,6 +258,11 @@ class BookShelfRepository(
             val bookmarks = prefs.bookBookmarks.movingKey(oldPath, newPath) { old, new ->
                 (old + new).distinctBy { it.id }
             }
+            // 新旧路径都有精确位置时保留新路径当前位置；其他书籍的 key 原样保留。
+            val pdfPositions = prefs.bookPdfPositions.movingKey(oldPath, newPath) { _, new -> new }
+            val pdfBookmarks = prefs.bookPdfBookmarks.movingKey(oldPath, newPath) { old, new ->
+                (old + new).distinctBy { it.id }
+            }
             val readChapters = prefs.bookReadChapters.movingKey(oldPath, newPath) { old, new -> old + new }
             val searchHistory = prefs.bookSearchHistory.movingKey(oldPath, newPath) { old, new ->
                 (old + new).distinct()
@@ -268,6 +273,8 @@ class BookShelfRepository(
                 bookLastViewedAt = viewed,
                 bookLastOperationAt = operations,
                 bookBookmarks = bookmarks,
+                bookPdfPositions = pdfPositions,
+                bookPdfBookmarks = pdfBookmarks,
                 bookReadChapters = readChapters,
                 bookSearchHistory = searchHistory,
                 bookPendingPercent = pendingPercent,

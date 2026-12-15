@@ -119,6 +119,10 @@ data class ApplicationPreferences(
     val bookLastOperationAt: Map<String, Long> = emptyMap(),
     /** 每本书的书签列表，key = 书籍绝对路径。 */
     val bookBookmarks: Map<String, List<Bookmark>> = emptyMap(),
+    /** 扫描版 PDF 的精确阅读位置，key = 书籍绝对路径；不参与旧章节/字符进度解释。 */
+    val bookPdfPositions: Map<String, PdfReadingPosition> = emptyMap(),
+    /** PDF 专用书签列表，key = 书籍绝对路径；与旧 [bookBookmarks] 分开持久化。 */
+    val bookPdfBookmarks: Map<String, List<PdfBookmark>> = emptyMap(),
     /** 每本书已读过的章节索引，key = 书籍绝对路径；点开该章或翻页到达即记入。 */
     val bookReadChapters: Map<String, Set<Int>> = emptyMap(),
     /** 每本书的阅读器全文搜索历史，key = 书籍绝对路径，列表按最近使用排序（最新在前）。 */

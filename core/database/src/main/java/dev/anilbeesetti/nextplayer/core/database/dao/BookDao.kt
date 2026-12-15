@@ -51,6 +51,23 @@ interface BookDao {
         finished: Boolean,
     )
 
+    /** 仅供 PDF 等只有全书百分比的阅读器使用，不修改章节索引和字符偏移。 */
+    @Query(
+        """
+        UPDATE book SET
+            percent = :percent,
+            last_opened_at = :openedAt,
+            finished = :finished
+        WHERE path = :path
+        """,
+    )
+    suspend fun updatePercentProgress(
+        path: String,
+        percent: Float,
+        openedAt: Long,
+        finished: Boolean,
+    )
+
     @Query("UPDATE book SET last_opened_at = :openedAt WHERE path = :path")
     suspend fun touch(path: String, openedAt: Long)
 

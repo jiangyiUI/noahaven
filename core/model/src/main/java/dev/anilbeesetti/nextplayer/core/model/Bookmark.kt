@@ -24,3 +24,29 @@ data class Bookmark(
     val previewText: String,
     val createdAt: Long,
 )
+
+/**
+ * 扫描版 PDF 的精确阅读位置，坐标与旧阅读器的章节/字符偏移完全独立。
+ *
+ * @param pageIndex 从 0 开始的物理页码。
+ * @param pageTop 页内顶部位置；具体单位由 PDF 阅读器约定。
+ */
+@Serializable
+data class PdfReadingPosition(
+    val pageIndex: Int = 0,
+    val pageTop: Float = 0f,
+)
+
+/**
+ * PDF 专用书签，按书籍绝对路径存放在 [ApplicationPreferences.bookPdfBookmarks]。
+ * 所有字段都有默认值，保证旧备份或字段不完整的 JSON 可以安全反序列化。
+ */
+@Serializable
+data class PdfBookmark(
+    val id: Long = 0L,
+    val pageIndex: Int = 0,
+    val pageTop: Float = 0f,
+    val percent: Float = 0f,
+    val chapterTitle: String = "",
+    val createdAt: Long = 0L,
+)

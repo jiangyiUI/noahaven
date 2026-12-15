@@ -353,6 +353,7 @@ class BookSearchViewModel(
             )
             paths.forEach { path ->
                 bookFileIndex.deleteProgress(path)
+                preferencesRepository.clearPdfReadingPosition(path)
                 bookFileIndex.deletePassword(path)
             }
             refreshIndex()

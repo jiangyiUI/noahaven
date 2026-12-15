@@ -236,6 +236,7 @@ class BookshelfViewModel(
                 )
                 paths.forEach { path ->
                     bookFileIndex.deleteProgress(path)
+                    preferencesRepository.clearPdfReadingPosition(path)
                     bookFileIndex.deletePassword(path)
                 }
             }

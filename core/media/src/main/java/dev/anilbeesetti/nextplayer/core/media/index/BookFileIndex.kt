@@ -1,11 +1,16 @@
 package dev.anilbeesetti.nextplayer.core.media.index
 
 import dev.anilbeesetti.nextplayer.core.model.BookFile
+import kotlinx.coroutines.flow.SharedFlow
 import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.MutableSharedFlow
 
 /** 书籍白名单索引。与漫画库一致：扫描白名单目录下的 txt/epub/pdf，索引入库。 */
 interface BookFileIndex {
     val entries: StateFlow<List<BookFile>?>
+
+    /** 密码成功保存后的轻量通知，供 PDF 入口重新判定阅读器类型。 */
+    val passwordChanges: SharedFlow<String> get() = EmptyPasswordChanges
 
     fun requestRefresh(
         whitelistRoots: Collection<String>,
@@ -32,6 +37,16 @@ interface BookFileIndex {
         percent: Float,
         finished: Boolean,
     )
+
+    /**
+     * 只保存全书百分比、最近阅读时间和看完标记，不修改旧章节/字符坐标。
+     * 默认空实现用于不支持该能力的测试假实现。
+     */
+    suspend fun savePercentProgress(
+        path: String,
+        percent: Float,
+        finished: Boolean,
+    ) = Unit
 
     /** 标记打开过（即使没翻页也记录最近阅读时间）。 */
     suspend fun touch(path: String)
@@ -68,3 +83,5 @@ interface BookFileIndex {
     /** 重命名/移动后，把密码记录挪到新路径。 */
     suspend fun movePassword(fromPath: String, toPath: String)
 }
+
+private val EmptyPasswordChanges: SharedFlow<String> = MutableSharedFlow()

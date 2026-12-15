@@ -1,6 +1,8 @@
 package dev.anilbeesetti.nextplayer.core.media.index
 
 import android.content.Context
+import android.graphics.Bitmap
+import android.system.Os
 import dev.anilbeesetti.nextplayer.core.common.Utils
 import dev.anilbeesetti.nextplayer.core.common.di.DiQualifiers
 import dev.anilbeesetti.nextplayer.core.database.dao.BookDao
@@ -11,10 +13,12 @@ import dev.anilbeesetti.nextplayer.core.model.BookFile
 import dev.anilbeesetti.nextplayer.core.model.BookFormat
 import java.io.File
 import java.security.MessageDigest
+import java.util.concurrent.ConcurrentHashMap
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.asSharedFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.sync.Mutex
@@ -25,9 +29,9 @@ import org.koin.core.annotation.Single
 
 /**
  * 书籍白名单索引，照漫画库实现：
- * 1. 扫描白名单目录下的 txt/epub，索引持久化到 Room；
- * 2. EPUB 扫描时只读 OPF 元数据（标题/作者/封面），不解正文；
- * 3. 刷新手动保留阅读进度，只有文件本身变化才重读元数据。
+ * 1. 扫描白名单目录下的 txt/epub/pdf，索引持久化到 Room；
+ * 2. EPUB 扫描时只读 OPF 元数据（标题/作者/封面），PDF 只渲染第一页封面，均不解正文；
+ * 3. 刷新手动保留阅读进度，只有文件本身变化才重读元数据/重建封面。
  */
 @Single(binds = [BookFileIndex::class])
 class RoomBookFileIndex(
@@ -42,6 +46,9 @@ class RoomBookFileIndex(
     private val index = HashMap<String, BookFile>()
     private var loaded = false
     private val lastRefreshAt = HashMap<String, Long>()
+    private val pdfCoverFailures = ConcurrentHashMap<String, PdfCoverFailure>()
+    private val _passwordChanges = kotlinx.coroutines.flow.MutableSharedFlow<String>(extraBufferCapacity = 1)
+    override val passwordChanges = _passwordChanges.asSharedFlow()
 
     private val _entries = MutableStateFlow<List<BookFile>?>(null)
     override val entries: StateFlow<List<BookFile>?> = _entries.asStateFlow()
@@ -135,6 +142,37 @@ class RoomBookFileIndex(
                 val updated = existing.copy(
                     chapterIndex = chapterIndex,
                     charOffset = charOffset,
+                    percent = percent,
+                    lastOpenedAt = now,
+                    finished = finished,
+                )
+                if (updated != existing) {
+                    index[path] = updated
+                    publishLocked()
+                }
+            }
+        }
+    }
+
+    override suspend fun savePercentProgress(
+        path: String,
+        percent: Float,
+        finished: Boolean,
+    ) {
+        withContext(Dispatchers.IO) {
+            val now = System.currentTimeMillis()
+            runCatching {
+                dao.updatePercentProgress(
+                    path = path,
+                    percent = percent,
+                    openedAt = now,
+                    finished = finished,
+                )
+            }
+            stateMutex.withLock {
+                val existing = index[path] ?: return@withLock
+                // 刻意不复制 chapterIndex/charOffset：PDF 页码不能写入旧文字阅读坐标。
+                val updated = existing.copy(
                     percent = percent,
                     lastOpenedAt = now,
                     finished = finished,
@@ -273,6 +311,10 @@ class RoomBookFileIndex(
                         fingerprint = fingerprint(path),
                     ),
                 )
+            }.onSuccess {
+                // 之前可能因缺少密码生成封面失败；密码保存后，下次扫描应立即重试。
+                pdfCoverFailures.remove(path)
+                _passwordChanges.tryEmit(path)
             }
         }
     }
@@ -374,13 +416,23 @@ class RoomBookFileIndex(
                         current.displayName != scanned.displayName ||
                         current.noMediaHidden != scanned.noMediaHidden
 
-                    // 文件没变但还没封面（EPUB 上次解析失败/尚无封面缓存），再试一次
-                    val needsCover = scanned.format == BookFormat.EPUB &&
-                        current?.coverCachePath == null
-
+                    val persisted = persistedById[scanned.path]
                     var title = current?.title.orEmpty()
                     var author = current?.author.orEmpty()
                     var coverPath = current?.coverCachePath
+                    if (scanned.format == BookFormat.PDF) {
+                        coverPath = coverPath?.takeIf { it.isNotBlank() }
+                            ?: persisted?.coverPath?.takeIf { it.isNotBlank() }
+                    }
+
+                    // 文件没变但还没封面（上次解析失败/缓存被清理），再试一次。
+                    // PDF 还要确认旧路径指向的文件确实存在，否则系统清缓存后会永远没有封面。
+                    val needsCover = when (scanned.format) {
+                        BookFormat.EPUB -> current?.coverCachePath == null
+                        BookFormat.PDF -> current?.coverCachePath.isNullOrBlank() ||
+                            !isUsableCoverFile(coverPath)
+                        BookFormat.TXT -> false
+                    }
 
                     if ((changed || needsCover) && scanned.format == BookFormat.EPUB) {
                         val metadata = readMetadata(scanned)
@@ -388,11 +440,37 @@ class RoomBookFileIndex(
                         if (changed || author.isBlank()) author = metadata.author
                         if (changed || coverPath == null) coverPath = metadata.coverPath
                     }
+
+                    if (
+                        scanned.format == BookFormat.PDF &&
+                        (changed || needsCover || pdfCoverFailures.containsKey(scanned.path))
+                    ) {
+                        val failure = pdfCoverFailures[scanned.path]
+                        val signatureChanged = failure == null ||
+                            failure.size != scanned.size ||
+                            failure.dateModified != scanned.dateModified
+                        val retryAfterInterval = failure != null &&
+                            now - failure.failedAt >= PDF_COVER_RETRY_INTERVAL_MS
+                        if (changed || failure == null || signatureChanged || retryAfterInterval) {
+                            val password = runCatching { passwordDao.get(scanned.path) }.getOrNull()
+                            val generated = createPdfCover(scanned.path, password)
+                            if (generated != null) {
+                                coverPath = generated
+                                pdfCoverFailures.remove(scanned.path)
+                            } else {
+                                // 失败时不覆盖 coverPath：文件变化前的旧封面仍可继续使用。
+                                pdfCoverFailures[scanned.path] = PdfCoverFailure(
+                                    size = scanned.size,
+                                    dateModified = scanned.dateModified,
+                                    failedAt = now,
+                                )
+                            }
+                        }
+                    }
                     // 所有格式统一用去掉后缀的文件名作为展示标题。
                     // 这样书架和浏览 Tab 里显示的就是文件名，重命名后立刻生效。
                     title = scanned.displayName.substringBeforeLast('.')
 
-                    val persisted = persistedById[scanned.path]
                     val book = BookFile(
                         path = scanned.path,
                         parentPath = scanned.parentPath,
@@ -460,6 +538,44 @@ class RoomBookFileIndex(
         )
     }
 
+    private fun isUsableCoverFile(path: String?): Boolean = runCatching {
+        if (path == null || path.isBlank()) return@runCatching false
+        val file = File(path)
+        file.isFile && file.length() > 0L
+    }.getOrDefault(false)
+
+    private fun createPdfCover(path: String, password: String?): String? = runCatching {
+        val coverFile = File(coversDir, sha1(path) + ".jpg")
+        val temporaryFile = File(coverFile.parentFile, "${coverFile.name}.tmp")
+        val bitmap = PdfComicReader.renderPage(
+            path = path,
+            pageIndex = 0,
+            targetWidthPx = PDF_COVER_WIDTH_PX,
+            password = password,
+        ) ?: return@runCatching null
+
+        try {
+            val compressed = temporaryFile.outputStream().use { output ->
+                bitmap.compress(Bitmap.CompressFormat.JPEG, PDF_COVER_QUALITY, output)
+            }
+            check(compressed && temporaryFile.length() > 0L) {
+                "Unable to encode PDF cover"
+            }
+            // rename 原子替换旧缓存，避免加载方读到写了一半的 JPG。
+            Os.rename(temporaryFile.absolutePath, coverFile.absolutePath)
+            coverFile.absolutePath.takeIf { coverFile.isFile && coverFile.length() > 0L }
+        } finally {
+            if (!bitmap.isRecycled) bitmap.recycle()
+            if (temporaryFile.exists()) temporaryFile.delete()
+        }
+    }.getOrNull()
+
+    private data class PdfCoverFailure(
+        val size: Long,
+        val dateModified: Long,
+        val failedAt: Long,
+    )
+
     private data class ScannedMetadata(
         val title: String,
         val author: String,
@@ -499,6 +615,9 @@ class RoomBookFileIndex(
         const val FOLDER_REFRESH_INTERVAL_MS = 15_000L
         const val FULL_REFRESH_INTERVAL_MS = 60_000L
         const val UPSERT_CHUNK_SIZE = 90
+        const val PDF_COVER_WIDTH_PX = 480
+        const val PDF_COVER_QUALITY = 85
+        const val PDF_COVER_RETRY_INTERVAL_MS = 30 * 60_000L
         /** 文件指纹首尾各读这么多字节（4KB 足够稳定认出同一个文件）。 */
         const val FINGERPRINT_READ_BYTES = 4096
     }

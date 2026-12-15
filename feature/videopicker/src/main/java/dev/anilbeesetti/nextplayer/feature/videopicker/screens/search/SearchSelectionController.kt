@@ -248,6 +248,7 @@ class SearchSelectionController(
             if (type == SearchMediaType.BOOK) {
                 media.forEach {
                     bookFileIndex.deleteProgress(it.path)
+                    preferencesRepository.clearPdfReadingPosition(it.path)
                     bookFileIndex.deletePassword(it.path)
                 }
             }
