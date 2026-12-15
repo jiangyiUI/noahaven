@@ -60,6 +60,7 @@ import dev.anilbeesetti.nextplayer.core.ui.theme.LocalDarkTheme
 import dev.anilbeesetti.nextplayer.feature.books.reader.ReaderPageTurn
 import dev.anilbeesetti.nextplayer.feature.books.reader.ReaderTheme
 import dev.anilbeesetti.nextplayer.feature.books.reader.ReaderThemeEditorSheet
+import kotlin.math.roundToInt
 import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.launch
 
@@ -316,6 +317,36 @@ private fun PdfReaderContent(
                 PdfReaderSystemStatus(
                     state.settings.showTimeBattery,
                     theme.secondaryText.copy(alpha = 0.75f),
+                )
+            }
+        }
+        // 页脚：当前页 / 总页数 + 全书百分比，与旧阅读器一致；始终显示。
+        androidx.compose.foundation.layout.Row(
+            modifier = Modifier
+                .align(Alignment.BottomCenter)
+                .fillMaxWidth()
+                .padding(
+                    start = state.settings.horizontalPaddingDp.dp,
+                    end = state.settings.horizontalPaddingDp.dp,
+                    bottom = 30.dp,
+                )
+                .height(22.dp),
+            verticalAlignment = Alignment.CenterVertically,
+        ) {
+            Text(
+                text = "${state.currentPage + 1} / ${state.pageCount}",
+                color = theme.secondaryText.copy(alpha = 0.75f),
+                fontSize = 11.sp,
+                maxLines = 1,
+                modifier = Modifier.weight(1f),
+            )
+            if (state.pageCount > 0) {
+                Text(
+                    text = "${(state.percent * 100).roundToInt()}%",
+                    color = theme.secondaryText.copy(alpha = 0.75f),
+                    fontSize = 11.sp,
+                    maxLines = 1,
+                    textAlign = androidx.compose.ui.text.style.TextAlign.End,
                 )
             }
         }

@@ -8,6 +8,7 @@ import com.tom_roush.pdfbox.pdmodel.interactive.action.PDActionGoTo
 import com.tom_roush.pdfbox.pdmodel.interactive.documentnavigation.destination.PDPageDestination
 import com.tom_roush.pdfbox.pdmodel.interactive.documentnavigation.destination.PDPageXYZDestination
 import com.tom_roush.pdfbox.pdmodel.interactive.documentnavigation.outline.PDOutlineItem
+import com.tom_roush.pdfbox.pdmodel.graphics.image.PDImageXObject
 import com.tom_roush.pdfbox.rendering.ImageType
 import com.tom_roush.pdfbox.rendering.PDFRenderer
 import com.tom_roush.pdfbox.text.PDFTextStripper
@@ -47,6 +48,9 @@ internal class PdfReaderSession private constructor(
         runCatching {
             PdfComicReader.renderPage(path, pageIndex, targetWidthPx, password)
         }.getOrNull()?.let { return@synchronized it }
+        runCatching { renderFullPageImage(pageIndex, targetWidthPx) }.getOrNull()?.let {
+            return@synchronized it
+        }
         runCatching {
             val page = document.getPage(pageIndex)
             val crop = page.cropBox
@@ -58,18 +62,66 @@ internal class PdfReaderSession private constructor(
             val targetHeight = (pageHeight * scale).roundToInt().coerceAtLeast(1)
             val dpi = (scale * 72f).coerceIn(MIN_RENDER_DPI, MAX_RENDER_DPI)
             val rendered = renderer.renderImageWithDPI(pageIndex, dpi, ImageType.RGB)
-            if (rendered.width == targetWidthPx && rendered.height == targetHeight) {
-                rendered
-            } else {
-                runCatching {
-                    Bitmap.createScaledBitmap(rendered, targetWidthPx, targetHeight, true)
-                }.getOrElse {
-                    rendered
-                }.also { scaled ->
-                    if (scaled !== rendered) rendered.recycle()
-                }
-            }
+            scaleBitmap(rendered, targetWidthPx, targetHeight, recycleSource = true)
         }.getOrNull()
+    }
+
+    /**
+     * 扫描页常由一张整页 JPEG 构成。直接解码该图，绕过部分设备上 PDFBox
+     * 绘制整页表单时出现的空白；小 logo、水印和装饰图不参与候选。
+     */
+    private fun renderFullPageImage(pageIndex: Int, targetWidthPx: Int): Bitmap? {
+        val page = document.getPage(pageIndex)
+        // 旋转页的原图方向可能与页面显示方向不同，交给 renderer 处理旋转。
+        if (page.rotation == 90 || page.rotation == 270) return null
+        val resources = page.resources ?: return null
+        val names = resources.xObjectNames ?: return null
+        val pageAspect = info.pageAspects.getOrNull(pageIndex) ?: return null
+        var best: PDImageXObject? = null
+        var bestPixels = 0L
+        for (name in names) {
+            val candidate = runCatching {
+                val image = resources.getXObject(name) as? PDImageXObject ?: return@runCatching null
+                val width = image.width
+                val height = image.height
+                if (width < MIN_FULL_PAGE_IMAGE_PX || height < MIN_FULL_PAGE_IMAGE_PX) {
+                    null
+                } else {
+                    Triple(image, width, height)
+                }
+            }.getOrNull() ?: continue
+            val (image, width, height) = candidate
+            val imageAspect = width.toFloat() / height.toFloat()
+            if (kotlin.math.abs(imageAspect / pageAspect - 1f) > ASPECT_MATCH_TOLERANCE) continue
+            val pixels = width.toLong() * height
+            if (pixels > bestPixels) {
+                best = image
+                bestPixels = pixels
+            }
+        }
+        val source = best ?: return null
+        var sample = 1
+        while (maxOf(source.width, source.height) / (sample * 2) >= targetWidthPx) sample *= 2
+        val decoded = source.getImage(null, sample) ?: return null
+        val targetHeight = (targetWidthPx / pageAspect).roundToInt().coerceAtLeast(1)
+        // getImage() 持有 SoftReference 缓存，不能在这里 recycle 源 Bitmap。
+        return scaleBitmap(decoded, targetWidthPx, targetHeight, recycleSource = false)
+    }
+
+    private fun scaleBitmap(
+        source: Bitmap,
+        targetWidthPx: Int,
+        targetHeightPx: Int,
+        recycleSource: Boolean,
+    ): Bitmap {
+        if (source.width == targetWidthPx && source.height == targetHeightPx) return source
+        return runCatching {
+            Bitmap.createScaledBitmap(source, targetWidthPx, targetHeightPx, true)
+        }.getOrElse {
+            source
+        }.also { scaled ->
+            if (recycleSource && scaled !== source) source.recycle()
+        }
     }
 
     override fun close() {
@@ -84,6 +136,8 @@ internal class PdfReaderSession private constructor(
         private const val MAX_RENDER_DPI = 300f
         private const val MIN_TEXT_CHARS_PER_SAMPLED_PAGE = 120
         private const val MAX_OUTLINE_ENTRIES = 2_000
+        private const val MIN_FULL_PAGE_IMAGE_PX = 320
+        private const val ASPECT_MATCH_TOLERANCE = 0.08f
 
         fun initialize(context: Context) {
             PDFBoxResourceLoader.init(context.applicationContext)
