@@ -111,8 +111,12 @@ data class ApplicationPreferences(
     val shelfShowExtensionField: Boolean = false,
     val shelfShowPlayedProgressField: Boolean = true,
     val shelfShowThumbnailField: Boolean = true,
-    /** 最后一次阅读的书籍路径，用于底部按钮「继续阅读」。 */
+    /** 最后一次阅读的书籍路径，用于网格最近阅读标记与旧逻辑兼容。 */
     val lastViewedBookPath: String? = null,
+    /** 书架 tab 的「继续阅读」独立记录；为空时兼容回退到 [lastViewedBookPath]。 */
+    val lastViewedShelfBookPath: String? = null,
+    /** 浏览 tab 的「继续阅读」独立记录；为空时兼容回退到 [lastViewedBookPath]。 */
+    val lastViewedBrowseBookPath: String? = null,
     /** 每本书的最近阅读时间戳（System.currentTimeMillis），用于书架按最近阅读排序。 */
     val bookLastViewedAt: Map<String, Long> = emptyMap(),
     /** 阅读之外的书架操作时间（如标记已读、重命名），用于「最近操作」排序。 */

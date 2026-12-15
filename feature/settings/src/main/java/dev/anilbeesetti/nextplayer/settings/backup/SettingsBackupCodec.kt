@@ -73,7 +73,8 @@ internal class SettingsBackupCodec(private val subtitleEncodings: Set<String>) {
             // 不备份最后阅读书籍 / 最近阅读与操作时间
             JsonObject(
                 json.encodeToJsonElement(applicationPreferences).jsonObject -
-                    "lastViewedBookPath" - "bookLastViewedAt" - "bookLastOperationAt",
+                    "lastViewedBookPath" - "lastViewedShelfBookPath" -
+                    "lastViewedBrowseBookPath" - "bookLastViewedAt" - "bookLastOperationAt",
             ),
         )
         put(
@@ -333,7 +334,8 @@ internal class SettingsBackupCodec(private val subtitleEncodings: Set<String>) {
         val number = (value as? JsonPrimitive)?.doubleOrNull
         return when (name) {
             // 不恢复最后阅读书籍 / 最近阅读与操作时间（即便旧备份里带了也跳过）
-            "lastViewedBookPath", "bookLastViewedAt", "bookLastOperationAt" -> false
+            "lastViewedBookPath", "lastViewedShelfBookPath", "lastViewedBrowseBookPath",
+            "bookLastViewedAt", "bookLastOperationAt" -> false
 
             "playerBrightness", "thumbnailFramePosition" -> number != null && number in 0.0..1.0
 

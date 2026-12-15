@@ -17,6 +17,7 @@ import androidx.compose.ui.platform.LocalContext
 import androidx.navigation3.runtime.EntryProviderScope
 import androidx.navigation3.runtime.NavBackStack
 import androidx.navigation3.runtime.NavKey
+import dev.anilbeesetti.nextplayer.core.data.repository.PreferencesRepository
 import dev.anilbeesetti.nextplayer.core.media.index.BookFileIndex
 import dev.anilbeesetti.nextplayer.core.ui.R
 import dev.anilbeesetti.nextplayer.feature.books.reader.ReaderScreen
@@ -47,7 +48,11 @@ data class BookSearchRoute(
 
 /** 阅读页按白名单里的文件绝对路径打开，不再复制到私有目录。 */
 @Serializable
-data class BookReaderRoute(val path: String) : NavKey
+data class BookReaderRoute(
+    val path: String,
+    /** true=书架入口，false=浏览入口，null=旧版本/未知入口。 */
+    val fromShelf: Boolean? = null,
+) : NavKey
 
 fun NavBackStack<NavKey>.navigateToBookshelf() {
     add(element = BookshelfRoute)
@@ -57,12 +62,15 @@ fun NavBackStack<NavKey>.navigateToBookSearch(shelfOnly: Boolean = false) {
     add(element = BookSearchRoute(shelfOnly = shelfOnly))
 }
 
-fun NavBackStack<NavKey>.navigateToBookReader(path: String) {
-    add(element = BookReaderRoute(path = path))
+fun NavBackStack<NavKey>.navigateToBookReader(
+    path: String,
+    fromShelf: Boolean? = null,
+) {
+    add(element = BookReaderRoute(path = path, fromShelf = fromShelf))
 }
 
 fun EntryProviderScope<NavKey>.bookshelfEntry(
-    onOpenBook: (String) -> Unit,
+    onOpenBook: (String, fromShelf: Boolean) -> Unit,
     onOpenSettings: () -> Unit,
     onOpenBookFolders: () -> Unit,
     onOpenSearch: (Boolean) -> Unit,
@@ -75,13 +83,13 @@ fun EntryProviderScope<NavKey>.bookshelfEntry(
         val tabsViewModel = koinViewModel<BookTabsViewModel>()
         SideEffect {
             browseViewModel.output = BookshelfViewModel.Output(
-                openBook = onOpenBook,
+                openBook = { path -> onOpenBook(path, false) },
                 openSettings = onOpenSettings,
                 openBookFolders = onOpenBookFolders,
                 openSearch = { onOpenSearch(false) },
             )
             shelfViewModel.output = ShelfViewModel.Output(
-                openBook = onOpenBook,
+                openBook = { path -> onOpenBook(path, true) },
                 openSettings = onOpenSettings,
                 openSearch = { onOpenSearch(true) },
                 openBookFolders = onOpenBookFolders,
@@ -100,7 +108,7 @@ fun EntryProviderScope<NavKey>.bookshelfEntry(
 fun EntryProviderScope<NavKey>.bookSearchEntry(
     onNavigateUp: () -> Unit,
     onOpenFolder: (String) -> Unit,
-    onOpenBook: (String) -> Unit,
+    onOpenBook: (String, shelfOnly: Boolean) -> Unit,
     onLocateBook: (String) -> Unit = {},
 ) {
     entry<BookSearchRoute> { route ->
@@ -117,7 +125,11 @@ fun EntryProviderScope<NavKey>.bookSearchEntry(
             parameters = { parametersOf(output, route.shelfOnly, shelfRepo) },
         )
         SideEffect { viewModel.output = output }
-        BookSearchScreen(viewModel = viewModel, onOpenBook = onOpenBook, onLocateBook = onLocateBook)
+        BookSearchScreen(
+            viewModel = viewModel,
+            onOpenBook = { path -> onOpenBook(path, route.shelfOnly) },
+            onLocateBook = onLocateBook,
+        )
     }
 }
 
@@ -127,6 +139,26 @@ fun EntryProviderScope<NavKey>.bookReaderEntry(
     entry<BookReaderRoute> { route ->
         val context = LocalContext.current
         val bookFileIndex = org.koin.compose.koinInject<BookFileIndex>()
+        val preferencesRepository = org.koin.compose.koinInject<PreferencesRepository>()
+        LaunchedEffect(route.path, route.fromShelf) {
+            val fromShelf = route.fromShelf ?: return@LaunchedEffect
+            // 记录入口 tab 的最近打开书籍；全局 lastViewedBookPath 仍由阅读器按原时机维护。
+            preferencesRepository.updateApplicationPreferences { prefs ->
+                if (fromShelf) {
+                    if (prefs.lastViewedShelfBookPath == route.path) {
+                        prefs
+                    } else {
+                        prefs.copy(lastViewedShelfBookPath = route.path)
+                    }
+                } else {
+                    if (prefs.lastViewedBrowseBookPath == route.path) {
+                        prefs
+                    } else {
+                        prefs.copy(lastViewedBrowseBookPath = route.path)
+                    }
+                }
+            }
+        }
         var detection by remember(route.path) {
             mutableStateOf<PdfModeDetector.Detection?>(null)
         }

@@ -270,6 +270,16 @@ class BookShelfRepository(
             val pendingPercent = prefs.bookPendingPercent.movingKey(oldPath, newPath) { _, new -> new }
             prefs.copy(
                 lastViewedBookPath = if (prefs.lastViewedBookPath == oldPath) newPath else prefs.lastViewedBookPath,
+                lastViewedShelfBookPath = if (prefs.lastViewedShelfBookPath == oldPath) {
+                    newPath
+                } else {
+                    prefs.lastViewedShelfBookPath
+                },
+                lastViewedBrowseBookPath = if (prefs.lastViewedBrowseBookPath == oldPath) {
+                    newPath
+                } else {
+                    prefs.lastViewedBrowseBookPath
+                },
                 bookLastViewedAt = viewed,
                 bookLastOperationAt = operations,
                 bookBookmarks = bookmarks,

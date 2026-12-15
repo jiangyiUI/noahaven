@@ -66,6 +66,7 @@ data class ShelfUiState(
     val removedCount: Int = 0,
     val preferences: ApplicationPreferences = ApplicationPreferences(),
     val lastViewedBookPath: String? = null,
+    val lastViewedShelfBookPath: String? = null,
     val isLoading: Boolean = true,
     val refreshing: Boolean = false,
 )
@@ -343,7 +344,9 @@ class ShelfViewModel(
             pool.firstOrNull { it.book.path == p && File(it.book.path).exists() }
         }
 
-        val target = existing(state.value.lastViewedBookPath)
+        val target = existing(
+            state.value.lastViewedShelfBookPath ?: state.value.lastViewedBookPath,
+        )
             ?: pool.asSequence()
                 .filter { it.book.lastOpenedAt > 0L && File(it.book.path).exists() }
                 .maxByOrNull { it.book.lastOpenedAt }
@@ -425,6 +428,7 @@ class ShelfViewModel(
             allCount = allBooks.size,
             preferences = preferences.toShelfPreferences(),
             lastViewedBookPath = preferences.lastViewedBookPath,
+            lastViewedShelfBookPath = preferences.lastViewedShelfBookPath,
             isLoading = bookFiles == null,
             refreshing = refreshing,
         )

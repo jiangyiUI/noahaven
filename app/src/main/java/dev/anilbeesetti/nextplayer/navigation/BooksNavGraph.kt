@@ -21,7 +21,9 @@ import dev.anilbeesetti.nextplayer.settings.navigation.navigateToSettings
  */
 fun EntryProviderScope<NavKey>.booksNavGraph(backStack: NavBackStack<NavKey>) {
     bookshelfEntry(
-        onOpenBook = { path -> backStack.navigateToBookReader(path = path) },
+        onOpenBook = { path, fromShelf ->
+            backStack.navigateToBookReader(path = path, fromShelf = fromShelf)
+        },
         onOpenSettings = backStack::navigateToSettings,
         onOpenBookFolders = backStack::navigateToBookFolders,
         onOpenSearch = backStack::navigateToBookSearch,
@@ -33,7 +35,9 @@ fun EntryProviderScope<NavKey>.booksNavGraph(backStack: NavBackStack<NavKey>) {
             PendingBookFolder.request(folderPath = path)
             backStack.removeLastIfNotRoot()
         },
-        onOpenBook = { path -> backStack.navigateToBookReader(path = path) },
+        onOpenBook = { path, shelfOnly ->
+            backStack.navigateToBookReader(path = path, fromShelf = shelfOnly)
+        },
         onLocateBook = { path ->
             // 浏览 tab 搜索点击书籍：写入待定位，pop 回浏览页后由其消费并定位
             PendingBookLocate.request(bookPath = path)

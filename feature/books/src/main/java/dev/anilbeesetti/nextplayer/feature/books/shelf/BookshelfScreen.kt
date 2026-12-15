@@ -180,7 +180,10 @@ internal fun BookshelfScreenContent(
                     fun existing(path: String?): BookFile? = pool.firstOrNull {
                         it.path == path && File(it.path).exists()
                     }
-                    val target = existing(state.preferences.lastViewedBookPath)
+                    val target = existing(
+                        state.preferences.lastViewedBrowseBookPath
+                            ?: state.preferences.lastViewedBookPath,
+                    )
                         ?: existing(state.recentBookPath)
                         ?: pool.first()
                     viewModel.output.openBook(target.path)
