@@ -1,11 +1,16 @@
 package dev.anilbeesetti.nextplayer.feature.videopicker.screens.music
 
+import android.content.ContentResolver
 import android.content.Context
 import android.net.Uri
+import android.provider.BaseColumns
+import android.provider.MediaStore
+import android.webkit.MimeTypeMap
 import androidx.core.net.toUri
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
 import dev.anilbeesetti.nextplayer.core.common.di.DiQualifiers
+import dev.anilbeesetti.nextplayer.core.common.extensions.getPath
 import dev.anilbeesetti.nextplayer.core.common.extensions.hasAllFilesAccess
 import dev.anilbeesetti.nextplayer.core.common.extensions.prettyName
 import dev.anilbeesetti.nextplayer.core.common.service.system.SystemService
@@ -28,11 +33,14 @@ import dev.anilbeesetti.nextplayer.core.model.MusicPlaybackSource
 import dev.anilbeesetti.nextplayer.core.model.PlaylistSummary
 import dev.anilbeesetti.nextplayer.core.model.Sort
 import dev.anilbeesetti.nextplayer.core.model.Video
+import dev.anilbeesetti.nextplayer.feature.player.service.MusicPlaybackSession
 import dev.anilbeesetti.nextplayer.feature.videopicker.screens.mediapicker.AddToPlaylistState
 import dev.anilbeesetti.nextplayer.feature.videopicker.screens.mediapicker.TransferFlowState
 import dev.anilbeesetti.nextplayer.feature.videopicker.state.SelectionItem
 import java.io.File
+import java.io.FileNotFoundException
 import kotlinx.coroutines.CoroutineDispatcher
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableStateFlow
@@ -41,11 +49,13 @@ import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.catch
 import kotlinx.coroutines.flow.combine
+import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.flowOn
 import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.flow.stateIn
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
 import org.koin.core.annotation.KoinViewModel
 import org.koin.core.annotation.Named
 
@@ -81,9 +91,6 @@ class MusicViewModel(
     private val audiosInternal = MutableStateFlow<Result<List<AudioFile>>?>(null)
     private val allAudiosInternal = MutableStateFlow<List<AudioFile>>(emptyList())
     private val refreshing = MutableStateFlow(value = false)
-
-    // 历史里最近播放的音频，用于「继续播放」；历史被清空时自动变为 null
-    private val recentlyPlayedAudio = MutableStateFlow<Video?>(null)
 
     // 完整播放历史，用于在当前目录内标记上次播放的音频
     private val playbackHistory = MutableStateFlow(value = emptyList<Video>())
@@ -238,11 +245,6 @@ class MusicViewModel(
         viewModelScope.launch(defaultDispatcher) {
             mediaRepository.observePlaybackHistory().collect { history ->
                 playbackHistory.value = history
-                // 文件被删掉（应用内或外部）后直接跳过，继续找下一个最近播放且仍存在的音频
-                recentlyPlayedAudio.value = history
-                    .filter { it.isAudio && it.lastPlayedAt != null }
-                    .filter { File(it.path).exists() }
-                    .maxByOrNull { it.lastPlayedAt!!.time }
             }
         }
         // 播放位置变化（正在播放、拖动进度、换曲）时刷新封面进度条
@@ -292,32 +294,9 @@ class MusicViewModel(
                 )
             }
 
-            is MusicAction.OnPlayAllClick -> {
-                // 有音频播放历史时优先「继续播放」最后一个音频，否则沿用原来的播放全部逻辑
-                val recentAudio = recentlyPlayedAudio.value
-                if (recentAudio != null && File(recentAudio.path).exists()) {
-                    viewModelScope.launch { playRecentAudio(recentAudio) }
-                    return
-                }
-                val playlist = allAudiosUnderCurrentPath()
-                    .sortedWith(state.value.preferences.musicSort().audioComparator())
-                    .map { it.uriString.toUri() }
-                playlist.firstOrNull()?.let { first ->
-                    playAudios(playlist, first, MusicPlaybackSource.LIBRARY)
-                }
-            }
+            is MusicAction.OnPlayAllClick -> resumeOrPlayAll(fromFavorites = false)
 
-            is MusicAction.OnPlayAllFavoritesClick -> {
-                val recentAudio = recentlyPlayedAudio.value
-                if (recentAudio != null && File(recentAudio.path).exists()) {
-                    viewModelScope.launch { playRecentAudio(recentAudio) }
-                    return
-                }
-                val playlist = favoriteAudios.value.map { it.uriString.toUri() }
-                playlist.firstOrNull()?.let { first ->
-                    playAudios(playlist, first, MusicPlaybackSource.FAVORITES)
-                }
-            }
+            is MusicAction.OnPlayAllFavoritesClick -> resumeOrPlayAll(fromFavorites = true)
 
             is MusicAction.UpdatePreferences -> updatePreferences(action.preferences)
 
@@ -724,8 +703,14 @@ class MusicViewModel(
                 permanently = true,
             )
             if (deleted) {
+                val deletedIds = uris.map { it.toString() }
+                MusicPlaybackSession.notifyDeleted(deletedIds)
                 // 文件删除成功后同步清掉它的播放历史，避免历史里残留无法播放的条目
-                mediaRepository.removePlaybackHistory(uris = uris.map { uri -> uri.toString() })
+                mediaRepository.removePlaybackHistory(uris = deletedIds)
+                val deletedIdSet = deletedIds.toSet()
+                playbackHistory.update { history ->
+                    history.filterNot { it.uriString in deletedIdSet }
+                }
             }
             refresh()
         }
@@ -771,6 +756,85 @@ class MusicViewModel(
         }
     }
 
+    private fun findRecentlyPlayedAudio(history: List<Video>): Video? = history
+        .filter { it.lastPlayedAt != null && it.isLikelyAudio() }
+        .sortedByDescending { it.lastPlayedAt?.time ?: 0L }
+        .firstOrNull(::audioExists)
+
+    private fun Video.isLikelyAudio(): Boolean {
+        if (isAudio) return true
+        val uri = runCatching { uriString.toUri() }.getOrNull() ?: return false
+        if (uri.authority == MediaStore.Audio.Media.EXTERNAL_CONTENT_URI.authority &&
+            uri.pathSegments.contains("audio")
+        ) {
+            return true
+        }
+        val path = context.getPath(uri) ?: this.path
+        val extension = path.substringBefore('?')
+            .substringAfterLast('.', missingDelimiterValue = "")
+            .lowercase()
+        return MimeTypeMap.getSingleton()
+            .getMimeTypeFromExtension(extension)
+            ?.startsWith("audio/") == true
+    }
+
+    private fun resumeOrPlayAll(fromFavorites: Boolean) {
+        viewModelScope.launch {
+            val history = runCatching { mediaRepository.observePlaybackHistory().first() }
+                .getOrDefault(playbackHistory.value)
+            val recentAudio = withContext(Dispatchers.IO) { findRecentlyPlayedAudio(history) }
+            if (recentAudio != null) {
+                playRecentAudio(recentAudio)
+                return@launch
+            }
+            if (fromFavorites) {
+                val playlist = favoriteAudios.value.map { it.uriString.toUri() }
+                playlist.firstOrNull()?.let { first ->
+                    playAudios(playlist, first, MusicPlaybackSource.FAVORITES)
+                }
+            } else {
+                val playlist = allAudiosUnderCurrentPath()
+                    .sortedWith(state.value.preferences.musicSort().audioComparator())
+                    .map { it.uriString.toUri() }
+                playlist.firstOrNull()?.let { first ->
+                    playAudios(playlist, first, MusicPlaybackSource.LIBRARY)
+                }
+            }
+        }
+    }
+
+    private fun audioExists(audio: Video): Boolean = runCatching {
+        if (audio.path.isNotBlank()) {
+            when (audio.path.toUri().scheme?.lowercase()) {
+                null -> return File(audio.path).exists()
+                ContentResolver.SCHEME_FILE -> return audio.path.toUri().path
+                    ?.let { File(it).exists() } == true
+
+                ContentResolver.SCHEME_CONTENT -> Unit
+                else -> return true
+            }
+        }
+        val uri = runCatching { audio.uriString.toUri() }.getOrNull() ?: return true
+        context.getPath(uri)?.takeIf(String::isNotBlank)?.let { return File(it).exists() }
+        if (uri.scheme == ContentResolver.SCHEME_FILE) {
+            return uri.path?.let { File(it).exists() } == true
+        }
+        if (uri.scheme != ContentResolver.SCHEME_CONTENT) return true
+        val isMediaStoreAudio = uri.authority ==
+            MediaStore.Audio.Media.EXTERNAL_CONTENT_URI.authority
+        return try {
+            context.contentResolver.query(
+                uri,
+                arrayOf(BaseColumns._ID),
+                null,
+                null,
+                null,
+            )?.use { it.moveToFirst() } ?: !isMediaStoreAudio
+        } catch (_: FileNotFoundException) {
+            !isMediaStoreAudio
+        }
+    }.getOrDefault(true)
+
     private fun allAudiosUnderCurrentPath(): List<AudioFile> {
         val excludeFolders = preferencesRepository.applicationPreferences.value.excludeAudioFolders
         return audiosInternal.value?.getOrElse { emptyList() }.orEmpty()
@@ -783,7 +847,7 @@ class MusicViewModel(
             val favorites = favoriteAudios.value
             val start = favorites.firstOrNull {
                 it.path == recent.path || it.uriString == recent.uriString
-            } ?: favorites.firstOrNull()
+            }
             if (start != null) {
                 playAudios(
                     favorites.map { it.uriString.toUri() },
@@ -792,8 +856,8 @@ class MusicViewModel(
                 )
                 return
             }
-            val recentUri = recent.uriString.toUri()
-            playAudios(listOf(recentUri), recentUri, MusicPlaybackSource.FAVORITES)
+            // 最近一首已不在喜欢列表时，仍按历史本身恢复，而不是改播喜欢列表第一首。
+            playRecentAudioWithSiblings(recent)
             return
         }
         playRecentAudioWithSiblings(recent)

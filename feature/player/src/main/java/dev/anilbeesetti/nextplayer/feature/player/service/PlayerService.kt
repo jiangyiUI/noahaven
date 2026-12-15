@@ -145,6 +145,7 @@ class PlayerService : MediaSessionService() {
         ListenableFuture<MediaSession.MediaItemsWithStartPosition>? = null
     private var pendingAudioSelection: Pair<String, Uri>? = null
     private var pendingMusicLyricsSelection: Pair<String, Uri>? = null
+    private val deletedMediaIds = mutableSetOf<String>()
 
     private var loudnessEnhancer: LoudnessEnhancer? = null
     private var currentVolumeGain: Int = 0
@@ -271,6 +272,14 @@ class PlayerService : MediaSessionService() {
                 reason,
             )
             if (reason == Player.MEDIA_ITEM_TRANSITION_REASON_REPEAT) return
+            if (mediaItem?.mediaMetadata?.isMusicSession == true) {
+                // 清除上一首的手动字幕覆盖，让新歌曲重新按 LRC/VTT/SRT 优先级选择。
+                mediaSession?.player?.trackSelectionParameters?.buildUpon()
+                    ?.clearOverridesOfType(C.TRACK_TYPE_TEXT)
+                    ?.setTrackTypeDisabled(C.TRACK_TYPE_TEXT, false)
+                    ?.build()
+                    ?.let { mediaSession?.player?.trackSelectionParameters = it }
+            }
             pendingHdrSwitch = false
             val sourceReload =
                 mediaItem?.mediaId == pendingSourceReloadId && pendingSourceReloadId != null
@@ -313,6 +322,7 @@ class PlayerService : MediaSessionService() {
                 reason,
             )
             val oldMediaItem = oldPosition.mediaItem ?: return
+            if (oldMediaItem.mediaId in deletedMediaIds) return
 
             when (reason) {
                 DISCONTINUITY_REASON_SEEK,
@@ -430,7 +440,7 @@ class PlayerService : MediaSessionService() {
                     )
                 }
                 mediaSession?.player?.mediaMetadata?.subtitleTrackIndex
-                    ?.takeIf { restoreSavedSubtitle }
+                    ?.takeIf { restoreSavedSubtitle && !player.mediaMetadata.isMusicSession }
                     ?.let {
                         mediaSession?.player?.switchTrack(
                             C.TRACK_TYPE_TEXT,
@@ -568,6 +578,7 @@ class PlayerService : MediaSessionService() {
                 return
             }
             val currentMediaItem = player.currentMediaItem ?: return
+            if (currentMediaItem.mediaId in deletedMediaIds) return
             val duration = player.duration.validDurationOrNull()
             // Update the media metadata duration so that it will be used later in position discontinuity handling
             player.replaceMediaItem(
@@ -588,8 +599,10 @@ class PlayerService : MediaSessionService() {
             super.onIsPlayingChanged(isPlaying)
             mediaSession?.run {
                 serviceScope.launch {
+                    val mediaId = player.currentMediaItem?.mediaId ?: return@launch
+                    if (mediaId in deletedMediaIds) return@launch
                     mediaRepository.updateMediumPosition(
-                        uri = player.currentMediaItem?.mediaId ?: return@launch,
+                        uri = mediaId,
                         position = player.currentPosition,
                     )
                 }
@@ -666,6 +679,8 @@ class PlayerService : MediaSessionService() {
             startPositionMs: Long,
         ): ListenableFuture<MediaSession.MediaItemsWithStartPosition> {
             cancelPendingMediaItems()
+            val requestedMediaIds = mediaItems.mapTo(mutableSetOf()) { it.mediaId }
+            deletedMediaIds.removeAll(requestedMediaIds)
             playbackRequestGeneration++
             if (mediaItems.any { it.mediaMetadata.isMusicSession }) {
                 MusicPlaybackSession.request()
@@ -1118,6 +1133,17 @@ class PlayerService : MediaSessionService() {
 
     override fun onCreate() {
         super.onCreate()
+        serviceScope.launch {
+            MusicPlaybackSession.deletedMediaIds.collect { mediaIds ->
+                deletedMediaIds += mediaIds
+                val player = mediaSession?.player ?: return@collect
+                val currentMediaId = player.currentMediaItem?.mediaId
+                    ?: return@collect
+                if (currentMediaId in mediaIds && player.mediaMetadata.isMusicSession) {
+                    savePositionAndStopSession(saveCurrentPosition = false)
+                }
+            }
+        }
         decoderManager = DecoderManager()
         val renderersFactory = object : NextRenderersFactory(applicationContext) {
             override fun getCodecAdapterFactory(): MediaCodecAdapter.Factory =
@@ -1219,7 +1245,7 @@ class PlayerService : MediaSessionService() {
         }
     }
 
-    private suspend fun savePositionAndStopSession() {
+    private suspend fun savePositionAndStopSession(saveCurrentPosition: Boolean = true) {
         cancelPendingMediaItems()
         val generation = ++playbackRequestGeneration
         mediaSession?.run {
@@ -1227,11 +1253,13 @@ class PlayerService : MediaSessionService() {
             val position = player.currentPosition
             player.clearMediaItems()
             player.stop()
-            mediaItem?.let {
-                mediaRepository.updateMediumPosition(
-                    uri = mediaItem.mediaId,
-                    position = position,
-                )
+            if (saveCurrentPosition) {
+                mediaItem?.let {
+                    mediaRepository.updateMediumPosition(
+                        uri = mediaItem.mediaId,
+                        position = position,
+                    )
+                }
             }
         }
         if (generation == playbackRequestGeneration) {
@@ -1302,17 +1330,19 @@ class PlayerService : MediaSessionService() {
                             .getOrDefault(defaultValue = false)
                     }
                 }
+                val isMusicSession = mediaItem.mediaMetadata.isMusicSession
                 val localSubs = if (!isNetwork) {
                     // videoState.path 存的是 mediaId（常为 content:// uri），不能直接当文件路径；
                     // 优先用 getPath 解析真实磁盘路径，失败时仅当 videoState.path 本身是有效文件才兜底。
                     val mediaPath = getPath(uri = uri)
                         ?: videoState?.path?.takeIf { path -> File(path).exists() }
-                    mediaPath?.let {
+                    val subtitles = mediaPath?.let {
                         File(it).getLocalSubtitles(
                             context = this@PlayerService,
                             excludeSubsList = externalSubs,
                         )
-                    } ?: emptyList()
+                    }.orEmpty()
+                    if (isMusicSession) subtitles.sortedByMusicLyricsPriority() else subtitles
                 } else {
                     emptyList()
                 }
@@ -1326,13 +1356,13 @@ class PlayerService : MediaSessionService() {
                     existingSubConfigurations.any { it.uri == uri || it.id == uri.toString() }
                 }
                 val subConfigurations =
-                    filteredLocalSubs.map { subtitleUri ->
-                        // 自动发现的本地同名字幕默认选中（带 SELECTION_FLAG_DEFAULT）；
+                    filteredLocalSubs.mapIndexed { index, subtitleUri ->
+                        // 视频沿用首个同名字幕默认选中；音乐只让优先级最高的歌词默认选中。
                         // 若用户曾手动切换过，会由持久化的 subtitleTrackIndex 覆盖此默认值。
                         uriToSubtitleConfiguration(
                             uri = subtitleUri,
                             subtitleEncoding = playerPreferences.subtitleTextEncoding,
-                            isSelected = true,
+                            isSelected = !isMusicSession || index == 0,
                         )
                     } + filteredExternalSubs.map { subtitleUri ->
                         uriToSubtitleConfiguration(
@@ -1754,6 +1784,18 @@ class PlayerService : MediaSessionService() {
                 .build(),
         )
         .build()
+}
+
+private fun List<Uri>.sortedByMusicLyricsPriority(): List<Uri> {
+    val priority = listOf("lrc", "vtt", "srt", "ttml", "ssa", "ass")
+    return sortedWith(
+        compareBy<Uri> { uri ->
+            val extension = uri.lastPathSegment
+                ?.substringAfterLast('.', missingDelimiterValue = "")
+                ?.lowercase()
+            priority.indexOf(extension).takeIf { it >= 0 } ?: priority.size
+        }.thenBy { it.toString() },
+    )
 }
 
 internal val PlaybackException.isDecoderFailure: Boolean

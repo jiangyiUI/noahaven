@@ -55,6 +55,7 @@ import dev.anilbeesetti.nextplayer.core.model.Video
 import dev.anilbeesetti.nextplayer.core.ui.R
 import dev.anilbeesetti.nextplayer.core.ui.components.NextTopAppBar
 import dev.anilbeesetti.nextplayer.core.ui.designsystem.NextIcons
+import dev.anilbeesetti.nextplayer.feature.player.service.MusicPlaybackSession
 import dev.anilbeesetti.nextplayer.feature.videopicker.composables.MediaInfoDialog
 import dev.anilbeesetti.nextplayer.feature.videopicker.composables.RenameDialog
 import dev.anilbeesetti.nextplayer.feature.videopicker.screens.images.ImageInfoDialog
@@ -230,6 +231,9 @@ class SearchSelectionController(
             val uris = media.map { it.uri }
             val deleted = mediaOperationsService.deleteMedia(uris, permanently = true)
             if (deleted && (type == SearchMediaType.VIDEO || type == SearchMediaType.AUDIO)) {
+                if (type == SearchMediaType.AUDIO) {
+                    MusicPlaybackSession.notifyDeleted(uris.map { it.toString() })
+                }
                 mediaRepository.removePlaybackHistory(uris.map { it.toString() })
             }
             if (type == SearchMediaType.COMIC) {
