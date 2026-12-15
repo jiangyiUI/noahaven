@@ -128,9 +128,6 @@ import kotlin.math.sin
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 
-private val MUSIC_COVER_CORNER = 28.dp
-private val MUSIC_COVER_MAX_SIZE = 280.dp
-
 @UnstableApi
 @Composable
 internal fun MusicPlayerScreen(
@@ -621,16 +618,13 @@ private fun MusicNowPlayingPage(
         BoxWithConstraints(
             modifier = Modifier
                 .weight(1f)
-                .fillMaxWidth()
-                .padding(horizontal = 24.dp),
+                .fillMaxWidth(),
             contentAlignment = Alignment.Center,
         ) {
-            val coverSize = minOf(MUSIC_COVER_MAX_SIZE, maxWidth, maxHeight)
-            MusicCoverArt(
-                pathOrUri = artworkPath,
+            MusicRecordArtwork(
+                artworkPath = artworkPath,
                 title = title,
-                size = coverSize,
-                corner = MUSIC_COVER_CORNER,
+                isPlaying = isPlaying,
             )
         }
 
