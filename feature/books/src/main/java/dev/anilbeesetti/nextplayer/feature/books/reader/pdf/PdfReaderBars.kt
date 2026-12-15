@@ -262,7 +262,11 @@ internal fun BoxScope.PdfReaderBottomBar(
 }
 
 @Composable
-internal fun PdfReaderSystemStatus(enabled: Boolean, color: Color) {
+internal fun PdfReaderSystemStatus(
+    enabled: Boolean,
+    color: Color,
+    modifier: Modifier = Modifier,
+) {
     if (!enabled) return
     val context = LocalContext.current
     var time by remember { mutableStateOf("") }
@@ -279,6 +283,7 @@ internal fun PdfReaderSystemStatus(enabled: Boolean, color: Color) {
         }
     }
     Row(
+        modifier = modifier,
         verticalAlignment = Alignment.CenterVertically,
         horizontalArrangement = Arrangement.spacedBy(4.dp),
     ) {

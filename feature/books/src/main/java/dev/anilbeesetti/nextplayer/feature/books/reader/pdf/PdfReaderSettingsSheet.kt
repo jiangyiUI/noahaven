@@ -46,6 +46,7 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import dev.anilbeesetti.nextplayer.core.ui.R
 import dev.anilbeesetti.nextplayer.core.ui.designsystem.NextIcons
+import dev.anilbeesetti.nextplayer.feature.books.data.PdfReaderInteraction
 import dev.anilbeesetti.nextplayer.feature.books.reader.ReaderPageTurn
 import dev.anilbeesetti.nextplayer.feature.books.reader.ReaderSettings
 import dev.anilbeesetti.nextplayer.feature.books.reader.ReaderTheme
@@ -59,6 +60,7 @@ internal fun PdfReaderSettingsSheet(
     customThemes: List<ReaderTheme.Custom>,
     pendingThemeImagePath: String?,
     onSettingsChange: ((ReaderSettings) -> ReaderSettings) -> Unit,
+    onInteractionChange: ((PdfReaderInteraction) -> PdfReaderInteraction) -> Unit,
     onSaveTheme: (ReaderTheme.Custom) -> Unit,
     onDeleteTheme: (String) -> Unit,
     onPickThemeImage: () -> Unit,
@@ -146,20 +148,14 @@ internal fun PdfReaderSettingsSheet(
                 horizontalArrangement = Arrangement.spacedBy(9.dp),
             ) {
                 listOf(ReaderPageTurn.VERTICAL, ReaderPageTurn.SLIDE, ReaderPageTurn.NONE).forEach { mode ->
-                    // 旧的覆盖/仿真只映射到本阅读器支持的无动画模式；打开 PDF 时不自动改写全局设置。
-                    val selected = when (mode) {
-                        ReaderPageTurn.NONE -> settings.pageTurn == ReaderPageTurn.NONE ||
-                            settings.pageTurn == ReaderPageTurn.COVER ||
-                            settings.pageTurn == ReaderPageTurn.CURL
-                        else -> settings.pageTurn == mode
-                    }
+                    val selected = settings.pageTurn == mode
                     PdfOptionChip(
                         text = stringResource(mode.labelRes),
                         selected = selected,
                         theme = theme,
                     ) {
                         if (settings.pageTurn != mode) {
-                            onSettingsChange { it.copy(pageTurn = mode) }
+                            onInteractionChange { it.copy(pageTurn = mode) }
                         }
                     }
                 }
@@ -172,7 +168,7 @@ internal fun PdfReaderSettingsSheet(
                 description = stringResource(R.string.reader_one_hand_mode_desc),
                 checked = settings.oneHandMode,
                 theme = theme,
-            ) { checked -> onSettingsChange { it.copy(oneHandMode = checked) } }
+            ) { checked -> onInteractionChange { it.copy(oneHandMode = checked) } }
 
             PdfSectionLabel(stringResource(R.string.reader_appearance), theme, top = 16.dp)
             Spacer(Modifier.height(4.dp))

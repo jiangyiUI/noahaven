@@ -11,6 +11,7 @@ import dev.anilbeesetti.nextplayer.core.model.BookFile
 import dev.anilbeesetti.nextplayer.core.model.PdfBookmark
 import dev.anilbeesetti.nextplayer.core.model.PdfReadingPosition
 import dev.anilbeesetti.nextplayer.feature.books.data.BooksPreferences
+import dev.anilbeesetti.nextplayer.feature.books.data.PdfReaderInteraction
 import dev.anilbeesetti.nextplayer.feature.books.reader.ReaderSettings
 import dev.anilbeesetti.nextplayer.feature.books.reader.ReaderTheme
 import java.io.File
@@ -23,6 +24,7 @@ import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.channels.Channel
+import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
@@ -114,7 +116,15 @@ internal class PdfReaderViewModel(
             }
         }
         viewModelScope.launch {
-            booksPreferences.settings.collect { settings ->
+            combine(
+                booksPreferences.settings,
+                booksPreferences.pdfInteraction,
+            ) { settings, interaction ->
+                settings.copy(
+                    pageTurn = interaction.pageTurn,
+                    oneHandMode = interaction.oneHandMode,
+                )
+            }.collect { settings ->
                 stateInternal.update { it.copy(settings = settings) }
             }
         }
@@ -335,6 +345,10 @@ internal class PdfReaderViewModel(
 
     fun updateSettings(transform: (ReaderSettings) -> ReaderSettings) {
         booksPreferences.updateSettings(transform)
+    }
+
+    fun updateInteraction(transform: (PdfReaderInteraction) -> PdfReaderInteraction) {
+        booksPreferences.updatePdfInteraction(transform)
     }
 
     fun saveTheme(theme: ReaderTheme.Custom) = booksPreferences.saveCustomTheme(theme)

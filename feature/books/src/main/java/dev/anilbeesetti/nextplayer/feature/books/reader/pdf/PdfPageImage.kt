@@ -9,7 +9,9 @@ import androidx.compose.foundation.gestures.calculatePan
 import androidx.compose.foundation.gestures.calculateZoom
 import androidx.compose.foundation.gestures.detectTapGestures
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.SideEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.mutableFloatStateOf
@@ -17,12 +19,16 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.geometry.Rect
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.layout.onGloballyPositioned
 import androidx.compose.ui.layout.onSizeChanged
+import androidx.compose.ui.layout.positionInRoot
 import androidx.compose.ui.unit.IntSize
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
@@ -34,6 +40,7 @@ internal fun PdfPageImage(
     renderPage: suspend (Int, Int) -> Bitmap?,
     modifier: Modifier = Modifier,
     contentDescription: String? = null,
+    onBitmapSizeChanged: (IntSize) -> Unit = {},
 ) {
     var bitmap by remember { mutableStateOf<Bitmap?>(null) }
     LaunchedEffect(pageIndex, targetWidthPx) {
@@ -50,6 +57,11 @@ internal fun PdfPageImage(
     }
     val current = bitmap
     val imageBitmap = remember(current) { current?.asImageBitmap() }
+    LaunchedEffect(current?.width, current?.height) {
+        onBitmapSizeChanged(
+            if (current != null) IntSize(current.width, current.height) else IntSize.Zero,
+        )
+    }
     if (imageBitmap != null) {
         Image(
             bitmap = imageBitmap,
@@ -77,15 +89,52 @@ internal fun ZoomablePdfPage(
     onTapCenter: () -> Unit,
     onTapRight: () -> Unit,
     modifier: Modifier = Modifier,
+    onImageRectChanged: (pageIndex: Int, Rect?) -> Unit = { _, _ -> },
 ) {
     var size by remember { mutableStateOf(IntSize.Zero) }
     var scale by remember(pageIndex) { mutableFloatStateOf(1f) }
     var offsetX by remember(pageIndex) { mutableFloatStateOf(0f) }
     var offsetY by remember(pageIndex) { mutableFloatStateOf(0f) }
+    var imageSize by remember { mutableStateOf(IntSize.Zero) }
+    var containerPosition by remember { mutableStateOf(Offset.Zero) }
     val latestScale by rememberUpdatedState(scale)
+    val latestOnImageRectChanged by rememberUpdatedState(onImageRectChanged)
+
+    SideEffect {
+        val width = size.width.toFloat()
+        val height = size.height.toFloat()
+        if (width > 0f && height > 0f && imageSize.width > 0 && imageSize.height > 0) {
+            // ContentScale.Fit 的实际图片区域；graphicsLayer 默认以容器中心缩放。
+            val fitScale = minOf(width / imageSize.width, height / imageSize.height)
+            val imageWidth = imageSize.width * fitScale
+            val imageHeight = imageSize.height * fitScale
+            val centerX = containerPosition.x + width / 2f + offsetX
+            val centerY = containerPosition.y + height / 2f + offsetY
+            val halfWidth = imageWidth * scale / 2f
+            val halfHeight = imageHeight * scale / 2f
+            latestOnImageRectChanged(
+                pageIndex,
+                Rect(
+                    left = centerX - halfWidth,
+                    top = centerY - halfHeight,
+                    right = centerX + halfWidth,
+                    bottom = centerY + halfHeight,
+                ),
+            )
+        } else {
+            latestOnImageRectChanged(pageIndex, null)
+        }
+    }
+    DisposableEffect(pageIndex) {
+        onDispose { latestOnImageRectChanged(pageIndex, null) }
+    }
+
     androidx.compose.foundation.layout.Box(
         modifier = modifier
             .onSizeChanged { size = it }
+            .onGloballyPositioned { coordinates ->
+                containerPosition = coordinates.positionInRoot()
+            }
             .pointerInput(pageIndex, size) {
                 detectTapGestures(
                     onDoubleTap = {
@@ -153,6 +202,7 @@ internal fun ZoomablePdfPage(
                     translationX = offsetX
                     translationY = offsetY
                 },
+            onBitmapSizeChanged = { imageSize = it },
         )
     }
 }

@@ -46,10 +46,16 @@ import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.focus.focusRequester
 import androidx.compose.foundation.focusable
 import androidx.compose.ui.input.key.onPreviewKeyEvent
+import androidx.compose.ui.geometry.Rect
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.draw.drawBehind
+import androidx.compose.ui.layout.onGloballyPositioned
+import androidx.compose.ui.layout.positionInRoot
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.res.stringResource
+import androidx.compose.ui.text.style.TextAlign
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.lifecycle.Lifecycle
@@ -228,6 +234,7 @@ internal fun PdfReaderScreen(viewModel: PdfReaderViewModel) {
             customThemes = state.customThemes,
             pendingThemeImagePath = state.pendingThemeImagePath,
             onSettingsChange = viewModel::updateSettings,
+            onInteractionChange = viewModel::updateInteraction,
             onSaveTheme = viewModel::saveTheme,
             onDeleteTheme = viewModel::deleteTheme,
             onPickThemeImage = { imagePicker.launch("image/*") },
@@ -278,17 +285,49 @@ private fun PdfReaderContent(
         ReaderPageTurn.SLIDE -> ReaderPageTurn.SLIDE
         else -> ReaderPageTurn.NONE
     }
+    val imageRects = remember { androidx.compose.runtime.mutableStateMapOf<Int, Rect>() }
+    val overlayRects = remember {
+        androidx.compose.runtime.mutableStateMapOf<PdfOverlayArea, Rect>()
+    }
+    val onImageRectChanged = remember {
+        { pageIndex: Int, rect: Rect? ->
+            if (rect == null) {
+                if (imageRects.containsKey(pageIndex)) imageRects.remove(pageIndex)
+            } else if (imageRects[pageIndex] != rect) {
+                imageRects[pageIndex] = rect
+            }
+        }
+    }
+    LaunchedEffect(mode) { imageRects.clear() }
     BoxWithConstraints(Modifier.fillMaxSize()) {
         val widthPx = with(LocalDensity.current) { maxWidth.roundToPx() }
         when (mode) {
             ReaderPageTurn.VERTICAL -> PdfVerticalPages(state, widthPx, viewModel, onToggleBars)
             ReaderPageTurn.SLIDE -> PdfPagedPages(
                 state, widthPx, viewModel, animated = true, barsVisible, onToggleBars,
+                onImageRectChanged,
             )
             else -> PdfPagedPages(
                 state, widthPx, viewModel, animated = false, barsVisible, onToggleBars,
+                onImageRectChanged,
             )
         }
+
+        fun capsuleVisible(area: PdfOverlayArea): Boolean {
+            // 上下滚动时页眉页脚总会压到相邻页，按需求常显；平移/无动画只在实际与图片相交时显示。
+            if (mode == ReaderPageTurn.VERTICAL) return true
+            val overlay = overlayRects[area] ?: return false
+            return imageRects.values.any { image ->
+                overlay.left < image.right && overlay.right > image.left &&
+                    overlay.top < image.bottom && overlay.bottom > image.top
+            }
+        }
+
+        val titleCapsule = state.chapterTitle.isNotBlank() && capsuleVisible(PdfOverlayArea.TITLE)
+        val statusCapsule = capsuleVisible(PdfOverlayArea.STATUS)
+        val pageCapsule = capsuleVisible(PdfOverlayArea.PAGE)
+        val percentCapsule = capsuleVisible(PdfOverlayArea.PERCENT)
+
         // 页眉在页面之后绘制，避免被不透明的扫描页盖住；位置与旧阅读器一致。
         if (state.settings.showChapterTitle || state.settings.showTimeBattery) {
             androidx.compose.foundation.layout.Row(
@@ -304,23 +343,34 @@ private fun PdfReaderContent(
                 verticalAlignment = Alignment.CenterVertically,
             ) {
                 if (state.settings.showChapterTitle) {
-                    Text(
-                        state.chapterTitle,
-                        color = theme.secondaryText.copy(alpha = 0.8f),
-                        fontSize = 11.sp,
-                        maxLines = 1,
-                        overflow = androidx.compose.ui.text.style.TextOverflow.Ellipsis,
-                        modifier = Modifier.weight(1f),
-                    )
+                    Box(Modifier.weight(1f)) {
+                        Text(
+                            text = state.chapterTitle,
+                            color = if (titleCapsule) Color.White else theme.secondaryText.copy(alpha = 0.8f),
+                            fontSize = 11.sp,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis,
+                            modifier = Modifier
+                                .onPdfOverlayPositioned { overlayRects[PdfOverlayArea.TITLE] = it }
+                                .pdfOverlayCapsule(titleCapsule),
+                        )
+                    }
                 }
                 Spacer(Modifier.width(24.dp))
                 PdfReaderSystemStatus(
-                    state.settings.showTimeBattery,
-                    theme.secondaryText.copy(alpha = 0.75f),
+                    enabled = state.settings.showTimeBattery,
+                    color = if (statusCapsule) {
+                        Color.White
+                    } else {
+                        theme.secondaryText.copy(alpha = 0.75f)
+                    },
+                    modifier = Modifier
+                        .onPdfOverlayPositioned { overlayRects[PdfOverlayArea.STATUS] = it }
+                        .pdfOverlayCapsule(statusCapsule),
                 )
             }
         }
-        // 页脚：当前页 / 总页数 + 全书百分比，与旧阅读器一致；始终显示。
+        // 页脚：当前页 / 总页数 + 全书百分比，与旧阅读器一致；始终显示文字。
         androidx.compose.foundation.layout.Row(
             modifier = Modifier
                 .align(Alignment.BottomCenter)
@@ -333,23 +383,66 @@ private fun PdfReaderContent(
                 .height(22.dp),
             verticalAlignment = Alignment.CenterVertically,
         ) {
-            Text(
-                text = "${state.currentPage + 1} / ${state.pageCount}",
-                color = theme.secondaryText.copy(alpha = 0.75f),
-                fontSize = 11.sp,
-                maxLines = 1,
-                modifier = Modifier.weight(1f),
-            )
+            Box(Modifier.weight(1f)) {
+                Text(
+                    text = "${state.currentPage + 1} / ${state.pageCount}",
+                    color = if (pageCapsule) Color.White else theme.secondaryText.copy(alpha = 0.75f),
+                    fontSize = 11.sp,
+                    maxLines = 1,
+                    modifier = Modifier
+                        .onPdfOverlayPositioned { overlayRects[PdfOverlayArea.PAGE] = it }
+                        .pdfOverlayCapsule(pageCapsule),
+                )
+            }
             if (state.pageCount > 0) {
                 Text(
                     text = "${(state.percent * 100).roundToInt()}%",
-                    color = theme.secondaryText.copy(alpha = 0.75f),
+                    color = if (percentCapsule) Color.White else theme.secondaryText.copy(alpha = 0.75f),
                     fontSize = 11.sp,
                     maxLines = 1,
-                    textAlign = androidx.compose.ui.text.style.TextAlign.End,
+                    textAlign = TextAlign.End,
+                    modifier = Modifier
+                        .onPdfOverlayPositioned { overlayRects[PdfOverlayArea.PERCENT] = it }
+                        .pdfOverlayCapsule(percentCapsule),
                 )
             }
         }
+    }
+}
+
+private enum class PdfOverlayArea { TITLE, STATUS, PAGE, PERCENT }
+
+private fun Modifier.onPdfOverlayPositioned(onRect: (Rect) -> Unit): Modifier =
+    onGloballyPositioned { coordinates ->
+        val position = coordinates.positionInRoot()
+        val width = coordinates.size.width.toFloat()
+        val height = coordinates.size.height.toFloat()
+        onRect(
+            Rect(
+                left = position.x,
+                top = position.y,
+                right = position.x + width,
+                bottom = position.y + height,
+            ),
+        )
+    }
+
+/** 只绘制文字背后的胶囊，不改变测量尺寸，因此不会移动原有页眉页脚位置。 */
+private fun Modifier.pdfOverlayCapsule(visible: Boolean): Modifier {
+    if (!visible) return this
+    return this.drawBehind {
+        val horizontal = 7.dp.toPx()
+        // 不使用各段文字/状态行的测量高度：中文、数字和电池图标的字体度量不同。
+        val capsuleHeight = 20.dp.toPx()
+        val left = -horizontal
+        val top = (size.height - capsuleHeight) / 2f
+        val width = size.width + horizontal * 2
+        drawRoundRect(
+            color = Color.Black.copy(alpha = 0.50f),
+            topLeft = androidx.compose.ui.geometry.Offset(left, top),
+            size = androidx.compose.ui.geometry.Size(width, capsuleHeight),
+            cornerRadius = androidx.compose.ui.geometry.CornerRadius(capsuleHeight / 2f),
+        )
     }
 }
 
@@ -361,6 +454,7 @@ private fun PdfPagedPages(
     animated: Boolean,
     barsVisible: Boolean,
     onToggleBars: () -> Unit,
+    onImageRectChanged: (Int, Rect?) -> Unit,
 ) {
     val initial = state.currentPage.coerceIn(0, state.pageCount - 1)
     val pager = rememberPagerState(initialPage = initial) { state.pageCount }
@@ -416,6 +510,7 @@ private fun PdfPagedPages(
             },
             onTapCenter = onToggleBars,
             modifier = Modifier.fillMaxSize(),
+            onImageRectChanged = onImageRectChanged,
         )
     }
 }

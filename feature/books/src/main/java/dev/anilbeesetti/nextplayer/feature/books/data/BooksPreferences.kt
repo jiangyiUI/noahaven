@@ -20,6 +20,18 @@ import kotlinx.serialization.encodeToString
 import kotlinx.serialization.json.Json
 import org.koin.core.annotation.Single
 
+/** PDF 专用阅读器的操作习惯；与文字阅读器的翻页设置分开保存。 */
+data class PdfReaderInteraction(
+    val pageTurn: ReaderPageTurn,
+    val oneHandMode: Boolean,
+)
+
+/** PDF 只实现上下滚动、平移和无动画；覆盖 / 仿真统一回落为无动画。 */
+private fun ReaderPageTurn.forPdf(): ReaderPageTurn = when (this) {
+    ReaderPageTurn.VERTICAL, ReaderPageTurn.SLIDE, ReaderPageTurn.NONE -> this
+    ReaderPageTurn.COVER, ReaderPageTurn.CURL -> ReaderPageTurn.NONE
+}
+
 /** 阅读外观与书架排序偏好。数据量很小，直接用 SharedPreferences，同步读写避免 DataStore 首帧闪烁。 */
 @Single
 class BooksPreferences(context: Context) {
@@ -36,6 +48,11 @@ class BooksPreferences(context: Context) {
     private val settingsInternal = MutableStateFlow(readSettings())
     val settings: StateFlow<ReaderSettings> = settingsInternal.asStateFlow()
 
+    private val pdfInteractionInternal by lazy { MutableStateFlow(readPdfInteraction()) }
+    val pdfInteraction: StateFlow<PdfReaderInteraction> by lazy {
+        pdfInteractionInternal.asStateFlow()
+    }
+
     private val customFontsInternal = MutableStateFlow(readCustomFonts())
     /** 已导入的字体，按导入顺序展示。 */
     val customFonts: StateFlow<List<ReaderCustomFont>> = customFontsInternal.asStateFlow()
@@ -44,6 +61,16 @@ class BooksPreferences(context: Context) {
     fun allThemes(isDark: Boolean): List<ReaderTheme> =
         ReaderTheme.builtIns.filter { it.isDark == isDark } +
             customThemesInternal.value.filter { it.isDark == isDark }
+
+    fun updatePdfInteraction(transform: (PdfReaderInteraction) -> PdfReaderInteraction) {
+        val updated = transform(pdfInteractionInternal.value)
+        val next = updated.copy(pageTurn = updated.pageTurn.forPdf())
+        pdfInteractionInternal.value = next
+        preferences.edit()
+            .putString(KEY_PDF_PAGE_TURN, next.pageTurn.storageKey)
+            .putBoolean(KEY_PDF_ONE_HAND_MODE, next.oneHandMode)
+            .apply()
+    }
 
     fun updateSettings(transform: (ReaderSettings) -> ReaderSettings) {
         val current = settingsInternal.value
@@ -121,6 +148,26 @@ class BooksPreferences(context: Context) {
             showTimeBattery = preferences.getBoolean(KEY_SHOW_TIME_BATTERY, true),
             justifyText = preferences.getBoolean(KEY_JUSTIFY_TEXT, true),
             oneHandMode = preferences.getBoolean(KEY_ONE_HAND_MODE, false),
+        )
+    }
+
+    private fun readPdfInteraction(): PdfReaderInteraction {
+        if (!preferences.getBoolean(KEY_PDF_INTERACTION_INITIALIZED, false)) {
+            // 第一次使用独立设置时继承旧阅读器当前值；COVER / CURL 在 PDF 中回落到无动画。
+            val inherited = settingsInternal.value
+            val turn = inherited.pageTurn.forPdf()
+            preferences.edit()
+                .putBoolean(KEY_PDF_INTERACTION_INITIALIZED, true)
+                .putString(KEY_PDF_PAGE_TURN, turn.storageKey)
+                .putBoolean(KEY_PDF_ONE_HAND_MODE, inherited.oneHandMode)
+                .apply()
+            return PdfReaderInteraction(pageTurn = turn, oneHandMode = inherited.oneHandMode)
+        }
+        return PdfReaderInteraction(
+            pageTurn = ReaderPageTurn.fromKey(
+                preferences.getString(KEY_PDF_PAGE_TURN, ReaderPageTurn.NONE.storageKey),
+            ),
+            oneHandMode = preferences.getBoolean(KEY_PDF_ONE_HAND_MODE, false),
         )
     }
 
@@ -285,5 +332,8 @@ class BooksPreferences(context: Context) {
         const val KEY_SHOW_TIME_BATTERY = "show_time_battery"
         const val KEY_JUSTIFY_TEXT = "justify_text"
         const val KEY_ONE_HAND_MODE = "one_hand_mode"
+        const val KEY_PDF_INTERACTION_INITIALIZED = "pdf_interaction_initialized"
+        const val KEY_PDF_PAGE_TURN = "pdf_page_turn"
+        const val KEY_PDF_ONE_HAND_MODE = "pdf_one_hand_mode"
     }
 }
