@@ -22,9 +22,18 @@ package dev.anilbeesetti.nextplayer.feature.player.ui.music
 
 import java.io.File
 
+data class MusicLyricToken(
+    val text: String,
+    val startMs: Long,
+    val endMs: Long,
+)
+
 data class MusicLyricLine(
     val timeMs: Long,
     val text: String,
+    val endMs: Long? = null,
+    val tokens: List<MusicLyricToken>? = null,
+    val isAiGenerated: Boolean = false,
 )
 
 object MusicLyricsParser {

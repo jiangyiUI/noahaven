@@ -41,7 +41,11 @@ import androidx.compose.foundation.clickable
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.foundation.lazy.rememberLazyListState
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.rounded.AutoAwesome
 import androidx.compose.material3.FilledIconButton
+import androidx.compose.material3.LinearProgressIndicator
+import androidx.compose.material3.TextButton
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButtonDefaults
 import androidx.compose.material3.MaterialTheme
@@ -75,6 +79,7 @@ import androidx.compose.ui.unit.sp
 import androidx.media3.common.util.UnstableApi
 import dev.anilbeesetti.nextplayer.core.ui.R
 import dev.anilbeesetti.nextplayer.core.ui.designsystem.NextIcons
+import dev.anilbeesetti.nextplayer.feature.player.ai.AiGenerationState
 
 @OptIn(UnstableApi::class)
 @Composable
@@ -92,15 +97,28 @@ internal fun MusicLyricsPage(
     onSpeedClick: () -> Unit,
     onPlaylistClick: () -> Unit,
     onSubtitleClick: () -> Unit,
+    onAiLyricsClick: () -> Unit = {},
     onSeekTo: (Long) -> Unit,
     isPlaying: Boolean,
     onPlayPauseClick: () -> Unit,
     player: androidx.media3.common.Player,
+    aiState: AiGenerationState? = null,
+    onRetryAi: () -> Unit = {},
+    aiIntervals: List<Pair<Long, Long>> = emptyList(),
 ) {
     val listState = rememberLazyListState()
     var playButtonBounds by remember { mutableStateOf<Rect?>(null) }
-    val activeIndex = remember(lines, positionMs) {
-        MusicLyricsParser.activeIndex(lines, positionMs)
+    val activeIndex = remember(lines, positionMs, aiIntervals) {
+        val lastStarted = MusicLyricsParser.activeIndex(lines, positionMs)
+        if (lastStarted >= 0 && lines[lastStarted].isAiGenerated &&
+            aiIntervals.isNotEmpty() &&
+            aiIntervals.none { (start, end) -> positionMs in start..end }
+        ) {
+            -1
+        } else {
+            // 最后一句开始后始终保留高亮，直到下一句开始；长停顿不会清空或跳回列表顶部。
+            lastStarted
+        }
     }
     Box(
         modifier = Modifier
@@ -117,10 +135,6 @@ internal fun MusicLyricsPage(
                 backDescription = backDescription,
                 showMinimizeButton = showMinimizeButton,
                 actions = {
-                    MusicTopBarSpeedButton(
-                        player = player,
-                        onClick = onSpeedClick,
-                    )
                     MusicTopBarButton(
                         onClick = onPlaylistClick,
                         description = stringResource(R.string.playlists),
@@ -131,12 +145,26 @@ internal fun MusicLyricsPage(
                             modifier = Modifier.size(24.dp),
                         )
                     }
+                    MusicTopBarSpeedButton(
+                        player = player,
+                        onClick = onSpeedClick,
+                    )
                     MusicTopBarButton(
                         onClick = onSubtitleClick,
                         description = stringResource(R.string.music_lyrics_settings),
                     ) {
                         Icon(
                             painter = painterResource(CoreUiR.drawable.ic_subtitle_track),
+                            contentDescription = null,
+                            modifier = Modifier.size(22.dp),
+                        )
+                    }
+                    MusicTopBarButton(
+                        onClick = onAiLyricsClick,
+                        description = stringResource(R.string.music_ai_title),
+                    ) {
+                        Icon(
+                            imageVector = Icons.Rounded.AutoAwesome,
                             contentDescription = null,
                             modifier = Modifier.size(22.dp),
                         )
@@ -175,6 +203,12 @@ internal fun MusicLyricsPage(
                 }
             }
             Spacer(Modifier.height(8.dp))
+            if (aiState != null) {
+                AiLyricsStatus(
+                    state = aiState,
+                    onRetry = onRetryAi,
+                )
+            }
             if (lines.isEmpty()) {
                 Box(
                     modifier = Modifier
@@ -202,7 +236,7 @@ internal fun MusicLyricsPage(
                         if (activeIndex >= 0) {
                             // Two leading placeholders keep the active lyric at the third row.
                             listState.animateScrollToItem(activeIndex, 12)
-                        } else {
+                        } else if (lines.none { it.isAiGenerated }) {
                             listState.scrollToItem(0)
                         }
                     }
@@ -309,6 +343,61 @@ internal fun MusicLyricsPage(
                 modifier = Modifier
                     .fillMaxSize()
                     .padding(13.dp),
+            )
+        }
+    }
+}
+
+@Composable
+private fun AiLyricsStatus(
+    state: AiGenerationState,
+    onRetry: () -> Unit,
+) {
+    Column(
+        modifier = Modifier
+            .fillMaxWidth()
+            .padding(start = 24.dp, end = 24.dp, bottom = 4.dp),
+    ) {
+        val fraction = if (state.durationMs > 0L) {
+            (state.processedMs.toFloat() / state.durationMs).coerceIn(0f, 1f)
+        } else {
+            0f
+        }
+        if (state.running) {
+            LinearProgressIndicator(
+                progress = { fraction },
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .height(2.dp),
+            )
+            Spacer(Modifier.height(4.dp))
+        }
+        val text = state.error ?: state.message ?: return
+        Row(
+            modifier = Modifier.fillMaxWidth(),
+            verticalAlignment = Alignment.CenterVertically,
+        ) {
+            Text(
+                text = text,
+                style = MaterialTheme.typography.bodySmall,
+                color = if (state.error != null) {
+                    MaterialTheme.colorScheme.error
+                } else {
+                    MaterialTheme.colorScheme.onSurfaceVariant
+                },
+                modifier = Modifier.weight(1f),
+            )
+            if (state.error != null) {
+                TextButton(onClick = onRetry) {
+                    Text(stringResource(R.string.music_ai_retry))
+                }
+            }
+        }
+        if (state.srtWritten) {
+            Text(
+                text = stringResource(R.string.music_ai_srt_saved),
+                style = MaterialTheme.typography.labelSmall,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
             )
         }
     }

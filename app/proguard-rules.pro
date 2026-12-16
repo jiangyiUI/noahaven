@@ -53,3 +53,6 @@
 # pdfbox-android 可选的 JPEG2000 编解码器；绝大多数 PDF 未使用，剥离以避免 R8 报错。
 -dontwarn com.gemalto.jp2.JP2Decoder
 -dontwarn com.gemalto.jp2.JP2Encoder
+
+# ONNX Runtime 的 JNI 方法由 native 代码按名称绑定；保留其 Java API 不被混淆/裁剪。
+-keep class ai.onnxruntime.** { *; }

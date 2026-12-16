@@ -102,6 +102,44 @@ class PlayerViewModel(
         }
     }
 
+    fun setMusicAiLyricsEnabled(enabled: Boolean) {
+        viewModelScope.launch {
+            preferencesRepository.updateApplicationPreferences { preferences ->
+                if (preferences.musicAiLyricsEnabled == enabled) {
+                    preferences
+                } else {
+                    preferences.copy(musicAiLyricsEnabled = enabled)
+                }
+            }
+        }
+    }
+
+    fun setMusicAiLyricsLanguage(language: String) {
+        if (language !in setOf("auto", "zh", "en", "ja", "ko", "yue")) return
+        viewModelScope.launch {
+            preferencesRepository.updateApplicationPreferences { preferences ->
+                if (preferences.musicAiLyricsLanguage == language) {
+                    preferences
+                } else {
+                    preferences.copy(musicAiLyricsLanguage = language)
+                }
+            }
+        }
+    }
+
+    fun setMusicAiLyricsVad(vad: String) {
+        if (vad !in setOf("silero", "whisper_asmr")) return
+        viewModelScope.launch {
+            preferencesRepository.updateApplicationPreferences { preferences ->
+                if (preferences.musicAiLyricsVad == vad) {
+                    preferences
+                } else {
+                    preferences.copy(musicAiLyricsVad = vad)
+                }
+            }
+        }
+    }
+
     suspend fun findMediaPath(uri: String): String? = runCatching {
         mediaRepository.getVideoByUri(uri)?.path?.takeIf { it.isNotBlank() }
     }.getOrNull()

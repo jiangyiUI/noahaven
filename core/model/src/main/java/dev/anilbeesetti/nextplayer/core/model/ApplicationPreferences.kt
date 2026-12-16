@@ -57,6 +57,12 @@ data class ApplicationPreferences(
     val musicLyricsTextSizeSp: Int = 19,
     /** 每首歌曲的歌词时间轴偏移（毫秒），键为当前 Media3 mediaId。 */
     val musicLyricsDelayMs: Map<String, Long> = emptyMap(),
+    /** 是否启用本地 SenseVoice AI 字幕；仅在主动打开后处理支持的本地音频。 */
+    val musicAiLyricsEnabled: Boolean = false,
+    /** AI 音频源语言：auto/zh/en/ja/ko/yue。 */
+    val musicAiLyricsLanguage: String = "auto",
+    /** AI 歌词前置 VAD：silero（默认）/ whisper_asmr。 */
+    val musicAiLyricsVad: String = "silero",
 
     // Images tab
     val imageSortBy: Sort.By = Sort.By.TITLE,

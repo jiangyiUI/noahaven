@@ -70,6 +70,9 @@ fun MediaPlayerScreen(viewModel: PlayerViewModel, player: Player?, api: PlayerAp
         getMediaInfo = viewModel::getSongMediaInfo,
         onLyricsTextSizeChanged = viewModel::setMusicLyricsTextSize,
         onLyricsDelayChanged = viewModel::setMusicLyricsDelay,
+        onAiLyricsEnabledChanged = viewModel::setMusicAiLyricsEnabled,
+        onAiLyricsLanguageChanged = viewModel::setMusicAiLyricsLanguage,
+        onAiLyricsVadChanged = viewModel::setMusicAiLyricsVad,
     )
 }
 
@@ -85,6 +88,9 @@ internal fun MediaPlayerContent(
     getMediaInfo: suspend (String) -> dev.anilbeesetti.nextplayer.core.model.MediaInfo? = { null },
     onLyricsTextSizeChanged: (Int) -> Unit = {},
     onLyricsDelayChanged: (String, Long) -> Unit = { _, _ -> },
+    onAiLyricsEnabledChanged: (Boolean) -> Unit = {},
+    onAiLyricsLanguageChanged: (String) -> Unit = {},
+    onAiLyricsVadChanged: (String) -> Unit = {},
 ) {
     val playerPreferences = state.playerPreferences
     val isPreview = LocalInspectionMode.current
@@ -112,6 +118,9 @@ internal fun MediaPlayerContent(
                 seekIncrementMs = playerPreferences.seekIncrement.seconds.inWholeMilliseconds,
                 onLyricsTextSizeChanged = onLyricsTextSizeChanged,
                 onLyricsDelayChanged = onLyricsDelayChanged,
+                onAiLyricsEnabledChanged = onAiLyricsEnabledChanged,
+                onAiLyricsLanguageChanged = onAiLyricsLanguageChanged,
+                onAiLyricsVadChanged = onAiLyricsVadChanged,
                 onSelectSubtitle = { onAction(PlayerAction.SelectSubtitle) },
                 showMinimizeButton = api?.minimizeOnNavigateUp == true,
                 decoderRecoveryState = state.decoderServiceState.recoveryState,

@@ -1,0 +1,169 @@
+package dev.anilbeesetti.nextplayer.feature.player.ai
+
+import android.content.Context
+import dev.anilbeesetti.nextplayer.core.common.di.DiQualifiers
+import java.io.File
+import java.security.MessageDigest
+import java.util.Locale
+import kotlinx.coroutines.CoroutineDispatcher
+import kotlinx.coroutines.sync.Mutex
+import kotlinx.coroutines.sync.withLock
+import kotlinx.coroutines.withContext
+import kotlinx.serialization.decodeFromString
+import kotlinx.serialization.encodeToString
+import kotlinx.serialization.json.Json
+import org.koin.core.annotation.Named
+import org.koin.core.annotation.Single
+
+@Single
+class AiLyricsStore(
+    private val context: Context,
+    @Named(DiQualifiers.IO_DISPATCHER) private val ioDispatcher: CoroutineDispatcher,
+) {
+    private val json = Json {
+        ignoreUnknownKeys = true
+        encodeDefaults = true
+    }
+    private val writeMutex = Mutex()
+
+    private val cacheDir: File
+        get() = File(context.filesDir, "ai-lyrics/cache").apply { mkdirs() }
+
+    suspend fun load(
+        identity: AiAudioIdentity,
+        language: String,
+        vad: AiVadKind = AiVadKind.SILERO,
+    ): AiLyricsSnapshot? =
+        withContext(ioDispatcher) {
+            val file = cacheFile(identity, language, vad)
+            if (!file.isFile) return@withContext null
+            runCatching {
+                val snapshot = json.decodeFromString<AiLyricsSnapshot>(file.readText())
+                if (snapshot.schemaVersion != 1 ||
+                    snapshot.audioPath != identity.path ||
+                    snapshot.fileSize != identity.fileSize ||
+                    snapshot.modifiedAt != identity.modifiedAt ||
+                    snapshot.modelVersion != AI_LYRICS_MODEL_VERSION ||
+                    snapshot.paramsVersion != aiParamsVersionFor(vad) ||
+                    snapshot.language != language
+                ) {
+                    null
+                } else {
+                    snapshot.copy(
+                        lines = snapshot.lines.sortedBy { it.startMs },
+                        intervals = AiLyricsTimeline.mergeIntervals(snapshot.intervals),
+                    )
+                }
+            }.getOrNull()
+        }
+
+    suspend fun save(
+        snapshot: AiLyricsSnapshot,
+        language: String,
+        vad: AiVadKind = AiVadKind.SILERO,
+    ): Result<Unit> =
+        writeMutex.withLock {
+            withContext(ioDispatcher) {
+                runCatching {
+                    val file = cacheFile(
+                        AiAudioIdentity(
+                            path = snapshot.audioPath,
+                            fileSize = snapshot.fileSize,
+                            modifiedAt = snapshot.modifiedAt,
+                            durationMs = snapshot.durationMs,
+                        ),
+                        language,
+                        vad,
+                    )
+                    val existing = readSnapshotFile(file)
+                    val latestOwnership = if (existing != null) {
+                        snapshot.copy(
+                            ownsSrt = existing.ownsSrt,
+                            srtSha256 = existing.srtSha256,
+                        )
+                    } else {
+                        snapshot
+                    }
+                    val temporary = File(file.parentFile, "${file.name}.tmp")
+                    temporary.writeText(
+                        json.encodeToString(AiLyricsSnapshot.serializer(), latestOwnership),
+                    )
+                    atomicReplace(temporary, file)
+                }
+            }
+        }
+
+    suspend fun setSrtOwnership(
+        identity: AiAudioIdentity,
+        language: String,
+        vad: AiVadKind = AiVadKind.SILERO,
+        owned: Boolean,
+        sha256: String?,
+    ): Boolean = writeMutex.withLock {
+        withContext(ioDispatcher) {
+            runCatching {
+                val file = cacheFile(identity, language, vad)
+                val latest = readSnapshotFile(file) ?: return@runCatching false
+                val updated = latest.copy(ownsSrt = owned, srtSha256 = sha256)
+                val temporary = File(file.parentFile, "${file.name}.tmp")
+                temporary.writeText(
+                    json.encodeToString(AiLyricsSnapshot.serializer(), updated),
+                )
+                atomicReplace(temporary, file)
+                true
+            }.getOrDefault(false)
+        }
+    }
+
+    private fun readSnapshotFile(file: File): AiLyricsSnapshot? {
+        if (!file.isFile) return null
+        return runCatching {
+            json.decodeFromString(AiLyricsSnapshot.serializer(), file.readText())
+        }.getOrNull()
+    }
+
+    suspend fun clear(identity: AiAudioIdentity): Boolean = writeMutex.withLock {
+        withContext(ioDispatcher) {
+            cacheDir.listFiles().orEmpty()
+                .filter { it.name.startsWith("${identity.cacheKey}-") }
+                .onEach { file ->
+                    if (!file.delete()) file.deleteOnExit()
+                }
+                .isNotEmpty()
+        }
+    }
+
+    suspend fun cacheBytes(): Long = withContext(ioDispatcher) {
+        cacheDir.listFiles().orEmpty().sumOf { it.length() }
+    }
+
+    private fun cacheFile(identity: AiAudioIdentity, language: String, vad: AiVadKind): File {
+        val vadSuffix = if (vad == AiVadKind.SILERO) "" else "-${vad.id}"
+        return File(cacheDir, "${identity.cacheKey}-${language}$vadSuffix.json")
+    }
+
+    companion object {
+        fun atomicReplace(temporary: File, target: File) {
+            target.parentFile?.mkdirs()
+            if (target.exists() && !target.isFile) {
+                throw AiLyricsException("Target path is not a file: ${target.absolutePath}")
+            }
+            if (!temporary.renameTo(target)) {
+                throw AiLyricsException("Cannot atomically replace file: ${target.absolutePath}")
+            }
+        }
+
+        fun sha256(file: File): String {
+            val digest = MessageDigest.getInstance("SHA-256")
+            file.inputStream().buffered().use { input ->
+                val buffer = ByteArray(64 * 1024)
+                while (true) {
+                    val read = input.read(buffer)
+                    if (read < 0) break
+                    digest.update(buffer, 0, read)
+                }
+            }
+            return digest.digest().joinToString("") { String.format(Locale.US, "%02x", it) }
+        }
+    }
+}

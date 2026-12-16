@@ -4,6 +4,7 @@ plugins {
     alias(libs.plugins.androidLibrary)
     alias(libs.plugins.koin.compiler)
     alias(libs.plugins.composeCompiler)
+    alias(libs.plugins.kotlinSerialization)
 }
 
 android {
@@ -78,10 +79,15 @@ dependencies {
 
     implementation(libs.kotlinx.coroutines.android)
     implementation(libs.kotlinx.coroutines.guava)
+    implementation(libs.kotlinx.serialization.json)
+
+    // SenseVoice 识别与 Silero / Whisper-VAD 均在设备端通过 ONNX Runtime 推理。
+    implementation("com.microsoft.onnxruntime:onnxruntime-android:1.21.0")
 
     // Koin
     implementation(libs.koin.android)
     implementation(libs.koin.annotations)
+    implementation(libs.koin.compose.viewmodel)
 
     testImplementation(libs.junit4)
     testImplementation(libs.mockito.core)

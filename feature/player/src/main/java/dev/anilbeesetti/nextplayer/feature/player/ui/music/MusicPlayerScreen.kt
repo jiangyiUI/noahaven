@@ -63,8 +63,10 @@ import androidx.compose.material3.FilledIconButton
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.IconButtonDefaults
+import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
@@ -72,7 +74,15 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.produceState
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
+import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import org.koin.compose.koinInject
+import dev.anilbeesetti.nextplayer.feature.player.ai.AiGenerationState
+import dev.anilbeesetti.nextplayer.feature.player.ai.AiLyricsGenerator
+import dev.anilbeesetti.nextplayer.feature.player.ai.AiModelManager
+import dev.anilbeesetti.nextplayer.feature.player.ai.AiVadKind
+import dev.anilbeesetti.nextplayer.feature.player.ai.aiParamsVersionFor
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
@@ -126,6 +136,7 @@ import java.io.File
 import kotlin.math.PI
 import kotlin.math.sin
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 
 @UnstableApi
@@ -141,6 +152,9 @@ internal fun MusicPlayerScreen(
     seekIncrementMs: Long = 10_000L,
     onLyricsTextSizeChanged: (Int) -> Unit = {},
     onLyricsDelayChanged: (String, Long) -> Unit = { _, _ -> },
+    onAiLyricsEnabledChanged: (Boolean) -> Unit = {},
+    onAiLyricsLanguageChanged: (String) -> Unit = {},
+    onAiLyricsVadChanged: (String) -> Unit = {},
     onSelectSubtitle: () -> Unit = {},
     showMinimizeButton: Boolean = true,
     decoderRecoveryState: DecoderRecoveryState = DecoderServiceState().recoveryState,
@@ -149,6 +163,25 @@ internal fun MusicPlayerScreen(
     suppressErrorMessage: Boolean = false,
 ) {
     val context = LocalContext.current
+    val isInspection = androidx.compose.ui.platform.LocalInspectionMode.current
+    val aiGenerator: AiLyricsGenerator? = if (isInspection) null else koinInject()
+    val aiModelManager: AiModelManager? = if (isInspection) null else koinInject()
+    val aiGenerationState by produceState<AiGenerationState?>(null, aiGenerator) {
+        aiGenerator?.state?.collect { value = it }
+    }
+    val aiActiveLyrics by produceState<dev.anilbeesetti.nextplayer.feature.player.ai.AiActiveLyrics?>(
+        initialValue = null,
+        key1 = aiGenerator,
+    ) {
+        aiGenerator?.lyrics?.collect { value = it }
+    }
+    val aiModelState by produceState(
+        initialValue = dev.anilbeesetti.nextplayer.feature.player.ai.AiModelState(),
+        key1 = aiModelManager,
+    ) {
+        aiModelManager?.state?.collect { value = it }
+    }
+    val aiScope = rememberCoroutineScope()
     val isTv = remember(context) { context.isTelevision }
     val rootFocusRequester = remember { FocusRequester() }
     val darkTheme = LocalDarkTheme.current
@@ -274,6 +307,7 @@ internal fun MusicPlayerScreen(
     var seeking by remember { mutableStateOf(false) }
     var showInfo by remember { mutableStateOf(false) }
     var overlay by remember { mutableStateOf<OverlayView?>(null) }
+    var showAiLyricsSheet by remember { mutableStateOf(false) }
     var lyricsDisabledVersion by remember { mutableStateOf(0) }
     val lyricsDisabled = remember(mediaId, tracksVersion, lyricsDisabledVersion) {
         mediaId in disabledLyricsSongs ||
@@ -284,8 +318,8 @@ internal fun MusicPlayerScreen(
     LaunchedEffect(mediaId) {
         overlay = null
     }
-    LaunchedEffect(overlay, showInfo) {
-        if (overlay == null && !showInfo) {
+    LaunchedEffect(overlay, showInfo, showAiLyricsSheet) {
+        if (overlay == null && !showInfo && !showAiLyricsSheet) {
             runCatching { rootFocusRequester.requestFocus() }
         }
     }
@@ -371,20 +405,99 @@ internal fun MusicPlayerScreen(
             }.getOrDefault(emptyList())
         }
     }
-    val lyricLines = when {
+    val originalLyricLines = when {
         lyricsDisabled || selectedSubtitle != null && selectedSubtitleUri == null -> emptyList()
         selectedSubtitleUri != null -> selectedSubtitleLines
         else -> fileLyricLines
     }
+    val aiEnabled = applicationPreferences.musicAiLyricsEnabled
+    val aiLanguage = applicationPreferences.musicAiLyricsLanguage
+    val aiVad = AiVadKind.fromId(applicationPreferences.musicAiLyricsVad)
+    val currentAiLyrics = aiActiveLyrics?.takeIf {
+        it.mediaId == mediaId &&
+            it.language == aiLanguage &&
+            it.audioKey == aiGenerationState?.audioKey &&
+            it.snapshot.paramsVersion == aiParamsVersionFor(aiVad)
+    }
+    val aiLyricLines = remember(currentAiLyrics) {
+        currentAiLyrics?.let { AiLyricTiming.toMusicLines(it.lines) }.orEmpty()
+    }
+    val lyricLines = when {
+        lyricsDisabled -> emptyList()
+        aiEnabled && aiLyricLines.isNotEmpty() -> aiLyricLines
+        else -> originalLyricLines
+    }
+    val currentAiGeneration = aiGenerationState?.takeIf { it.mediaId == mediaId }
     val lyricsSongKey = mediaId
     val lyricsDelayMs = applicationPreferences.musicLyricsDelayMs[lyricsSongKey] ?: 0L
 
+    LaunchedEffect(
+        aiEnabled,
+        aiLanguage,
+        aiVad,
+        mediaId,
+        resolvedPath,
+        progressState.durationMs,
+        aiModelState.status,
+        aiModelState.whisperVadStatus,
+    ) {
+        if (!aiEnabled) return@LaunchedEffect
+        if (resolvedPath == null) {
+            aiGenerator?.reportUnavailable(
+                mediaId,
+                "仅支持可读取真实路径的本地音频；网络流或无法定位的 content Uri 暂不支持",
+            )
+            return@LaunchedEffect
+        }
+        val duration = progressState.durationMs.takeIf { it > 0L } ?: player.duration
+        if (duration > 0L) {
+            aiGenerator?.start(
+                mediaId = mediaId,
+                path = resolvedPath!!,
+                durationMs = duration,
+                positionMs = player.currentPosition,
+                language = aiLanguage,
+                vad = aiVad,
+            )
+        }
+    }
+    LaunchedEffect(mediaId, aiEnabled) {
+        if (!aiEnabled && mediaId.isNotBlank()) aiGenerator?.stop(mediaId)
+    }
+    LaunchedEffect(progressState.currentPositionMs, mediaId, aiEnabled) {
+        if (aiEnabled) {
+            aiGenerator?.updatePlaybackPosition(mediaId, progressState.currentPositionMs)
+        }
+    }
+    DisposableEffect(mediaId) {
+        val listener = object : Player.Listener {
+            override fun onPositionDiscontinuity(
+                oldPosition: Player.PositionInfo,
+                newPosition: Player.PositionInfo,
+                reason: Int,
+            ) {
+                if (reason == Player.DISCONTINUITY_REASON_SEEK) {
+                    aiGenerator?.updatePlaybackPosition(
+                        mediaId = newPosition.mediaItem?.mediaId ?: mediaId,
+                        positionMs = newPosition.positionMs,
+                        seeked = true,
+                    )
+                }
+            }
+        }
+        player.addListener(listener)
+        onDispose { player.removeListener(listener) }
+    }
     fun closeOverlay() {
         overlay = null
     }
 
     BackHandler(enabled = !showInfo) {
-        if (overlay != null) closeOverlay() else onBackClick()
+        when {
+            overlay != null -> closeOverlay()
+            showAiLyricsSheet -> showAiLyricsSheet = false
+            else -> onBackClick()
+        }
     }
 
     Box(
@@ -462,12 +575,27 @@ internal fun MusicPlayerScreen(
                     onSpeedClick = { overlay = OverlayView.PLAYBACK_SPEED },
                     onPlaylistClick = { overlay = OverlayView.PLAYLIST },
                     onSubtitleClick = { overlay = OverlayView.SUBTITLE_SELECTOR },
+                    onAiLyricsClick = { showAiLyricsSheet = true },
                     onSeekTo = player::seekTo,
                     isPlaying = isPlaying,
                     onPlayPauseClick = {
                         if (player.isPlaying) player.pause() else player.play()
                     },
                     player = player,
+                    aiState = currentAiGeneration,
+                    aiIntervals = currentAiLyrics?.snapshot?.intervals.orEmpty()
+                        .map { it.startMs to it.endMs },
+                    onRetryAi = {
+                        val path = resolvedPath ?: return@MusicLyricsPage
+                        aiGenerator?.retry(
+                            mediaId = mediaId,
+                            path = path,
+                            durationMs = progressState.durationMs,
+                            positionMs = player.currentPosition,
+                            language = aiLanguage,
+                            vad = aiVad,
+                        )
+                    },
                 )
             }
         }
@@ -504,6 +632,64 @@ internal fun MusicPlayerScreen(
         )
 
         else -> Unit
+    }
+
+    if (showAiLyricsSheet) {
+        AiLyricsSheet(
+            enabled = aiEnabled,
+            language = aiLanguage,
+            vad = aiVad.id,
+            modelState = aiModelState,
+            onEnabledChanged = onAiLyricsEnabledChanged,
+            onLanguageChanged = onAiLyricsLanguageChanged,
+            onVadChanged = onAiLyricsVadChanged,
+            onDownload = { aiModelManager?.startDownload() },
+            onCancelDownload = { aiModelManager?.cancelDownload() },
+            onDownloadWhisperVad = { aiModelManager?.startWhisperVadDownload() },
+            onCancelWhisperVadDownload = { aiModelManager?.cancelWhisperVadDownload() },
+            onDeleteModel = {
+                aiGenerator?.stop()
+                aiScope.launch { aiModelManager?.deleteModel() }
+            },
+            onClearSongCache = {
+                aiScope.launch {
+                    val path = resolvedPath
+                    val cleared = aiGenerator?.clearCurrentCache(mediaId, aiLanguage) == true
+                    if (cleared && aiEnabled && path != null) {
+                        aiGenerator?.retry(
+                            mediaId = mediaId,
+                            path = path,
+                            durationMs = progressState.durationMs,
+                            positionMs = player.currentPosition,
+                            language = aiLanguage,
+                            vad = aiVad,
+                        )
+                    }
+                }
+            },
+            onDeleteOwnedSrt = {
+                aiScope.launch { aiGenerator?.deleteOwnedSrt(mediaId) }
+            },
+            onDismiss = { showAiLyricsSheet = false },
+        )
+    }
+
+    if (currentAiGeneration?.requiresOverwriteConfirmation == true) {
+        AlertDialog(
+            onDismissRequest = { aiGenerator?.confirmOverwrite(mediaId, confirmed = false) },
+            title = { Text(stringResource(R.string.music_ai_overwrite_title)) },
+            text = { Text(stringResource(R.string.music_ai_overwrite_message)) },
+            confirmButton = {
+                TextButton(onClick = { aiGenerator?.confirmOverwrite(mediaId, confirmed = true) }) {
+                    Text(stringResource(R.string.music_ai_overwrite_confirm))
+                }
+            },
+            dismissButton = {
+                TextButton(onClick = { aiGenerator?.confirmOverwrite(mediaId, confirmed = false) }) {
+                    Text(stringResource(R.string.music_ai_overwrite_cancel))
+                }
+            },
+        )
     }
 
     if (showInfo) {
@@ -587,11 +773,6 @@ private fun MusicNowPlayingPage(
                 if (showMinimizeButton) R.string.music_minimize else R.string.music_back,
             ),
             actions = {
-                MusicTopBarSpeedButton(
-                    player = player,
-                    onClick = onSpeedClick,
-                )
-
                 MusicTopBarButton(
                     onClick = onPlaylistClick,
                     description = stringResource(R.string.playlists),
@@ -602,6 +783,12 @@ private fun MusicNowPlayingPage(
                         modifier = Modifier.size(24.dp),
                     )
                 }
+
+                MusicTopBarSpeedButton(
+                    player = player,
+                    onClick = onSpeedClick,
+                )
+
                 MusicTopBarButton(
                     onClick = onInfoClick,
                     description = stringResource(R.string.music_details),

@@ -63,6 +63,7 @@ import dev.anilbeesetti.nextplayer.core.model.Resume
 import dev.anilbeesetti.nextplayer.core.ui.R as coreUiR
 import dev.anilbeesetti.nextplayer.feature.player.PlayerActivity
 import dev.anilbeesetti.nextplayer.feature.player.R
+import dev.anilbeesetti.nextplayer.feature.player.ai.AiLyricsGenerator
 import dev.anilbeesetti.nextplayer.feature.player.extensions.addAdditionalSubtitleConfiguration
 import dev.anilbeesetti.nextplayer.feature.player.extensions.audioDecoderMode
 import dev.anilbeesetti.nextplayer.feature.player.extensions.audioTrackIndex
@@ -132,6 +133,8 @@ class PlayerService : MediaSessionService() {
     private val mediaRepository: MediaRepository by inject()
 
     private val imageLoader: ImageLoader by inject()
+
+    private val aiLyricsGenerator: AiLyricsGenerator by inject()
 
     private val playerPreferences: PlayerPreferences
         get() = preferencesRepository.playerPreferences.value
@@ -272,6 +275,7 @@ class PlayerService : MediaSessionService() {
                 reason,
             )
             if (reason == Player.MEDIA_ITEM_TRANSITION_REASON_REPEAT) return
+            aiLyricsGenerator.stopUnlessMedia(mediaItem?.mediaId)
             if (mediaItem?.mediaMetadata?.isMusicSession == true) {
                 // 清除上一首的手动字幕覆盖，让新歌曲重新按 LRC/VTT/SRT 优先级选择。
                 mediaSession?.player?.trackSelectionParameters?.buildUpon()
@@ -494,6 +498,9 @@ class PlayerService : MediaSessionService() {
                     playbackState == Player.STATE_IDLE &&
                         player?.mediaItemCount == 0
                     )
+            if (playbackState == Player.STATE_IDLE && player?.mediaItemCount == 0) {
+                aiLyricsGenerator.stop()
+            }
             if (playbackState == Player.STATE_READY) {
                 decoderRecoveryManager.onDecoderInitialized(DecoderTrackType.VIDEO)
             }
@@ -1279,6 +1286,7 @@ class PlayerService : MediaSessionService() {
 
     override fun onDestroy() {
         MusicPlaybackSession.clear()
+        aiLyricsGenerator.stop()
         cancelPendingMediaItems()
         super.onDestroy()
         artworkLoadJob?.cancel()

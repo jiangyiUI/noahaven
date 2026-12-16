@@ -1,5 +1,62 @@
 # Third-party notices
 
+## SenseVoice, Silero VAD, Whisper-VAD and ONNX Runtime (local AI lyrics)
+
+The optional local AI lyrics feature uses these separately downloaded components:
+
+- ONNX Runtime Android `1.21.0`, Copyright (c) Microsoft Corporation;
+  MIT License. https://github.com/microsoft/onnxruntime
+- SenseVoice-Small int8 model (`model.int8.onnx` + `tokens.txt`), fetched from the
+  ModelScope mirror:
+  https://modelscope.cn/models/pengzhendong/sherpa-onnx-sense-voice-zh-en-ja-ko-yue
+  Model source: https://github.com/FunAudioLLM/SenseVoice
+  The upstream SenseVoice source repository publishes the MIT License shown below;
+  redistributors must also retain any license/notice files included with the model
+  archive or model distribution terms.
+- Silero VAD `silero_vad.onnx`, fetched from
+  https://modelscope.cn/models/pengzhendong/silero-vad
+  MIT License, Copyright (c) 2020 Silero Team.
+  https://github.com/snakers4/silero-vad
+- Optional Whisper-VAD ASMR (`model.onnx`), fetched on demand from the ModelScope
+  mirror (primary), with hf-mirror.net and HuggingFace official fallbacks:
+  https://modelscope.cn/models/iocalin/Whisper-Vad-EncDec-ASMR-onnx
+  https://hf-mirror.net/TransWithAI/Whisper-Vad-EncDec-ASMR-onnx
+  https://huggingface.co/TransWithAI/Whisper-Vad-EncDec-ASMR-onnx
+  All sources are verified against the pinned size and SHA-256 before use.
+  MIT License, Copyright (c) TransWithAI; based on OpenAI Whisper (MIT).
+  https://github.com/TransWithAI/whisper-vad
+- The SenseVoice log-mel/LFR/CMVN front-end is a Kotlin port of the Kaldi
+  kaldi-native-fbank and sherpa-onnx implementations (Apache License 2.0):
+  https://github.com/csukuangfj/kaldi-native-fbank
+  https://github.com/k2-fsa/sherpa-onnx/tree/v2.0.4
+
+The app does not bundle model weights in Git. Model files are downloaded on demand and
+remain in app-private storage. Audio and transcripts are not uploaded by the recognition
+code.
+
+SenseVoice MIT License:
+
+    MIT License
+    Copyright (c) 2025 FunASR
+
+    Permission is hereby granted, free of charge, to any person obtaining a copy
+    of this software and associated documentation files (the "Software"), to deal
+    in the Software without restriction, including without limitation the rights
+    to use, copy, modify, merge, publish, distribute, sublicense, and/or sell
+    copies of the Software, and to permit persons to whom the Software is
+    furnished to do so, subject to the following conditions:
+
+    The above copyright notice and this permission notice shall be included in all
+    copies or substantial portions of the Software.
+
+    THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR
+    IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY,
+    FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE
+    AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
+    LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
+    OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
+    SOFTWARE.
+
 ## HuTune
 
 The music now-playing, lyrics, song-information and wavy-seek-bar code in this package
