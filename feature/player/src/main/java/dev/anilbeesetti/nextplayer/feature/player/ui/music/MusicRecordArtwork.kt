@@ -120,7 +120,7 @@ internal fun MusicRecordArtwork(
             )
 
             RecordGlowLayer(
-                color = primaryContainer.copy(alpha = 0.40f),
+                color = primaryContainer.copy(alpha = 0.50f),
                 recordSize = recordSize,
                 modifier = Modifier.fillMaxSize(),
             )
