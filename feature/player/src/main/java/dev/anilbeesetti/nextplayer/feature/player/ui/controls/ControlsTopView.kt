@@ -142,6 +142,12 @@ fun ControlsTopView(
                     )
                 }
             }
+            PlayerButton(onClick = onSubtitleClick) {
+                Icon(
+                    painter = painterResource(R.drawable.ic_subtitle_track),
+                    contentDescription = null,
+                )
+            }
             if (!audioOnly) {
                 PlayerButton(onClick = onAiSubtitleClick) {
                     Icon(
@@ -149,12 +155,6 @@ fun ControlsTopView(
                         contentDescription = stringResource(R.string.music_ai_title),
                     )
                 }
-            }
-            PlayerButton(onClick = onSubtitleClick) {
-                Icon(
-                    painter = painterResource(R.drawable.ic_subtitle_track),
-                    contentDescription = null,
-                )
             }
         }
     }
