@@ -161,7 +161,7 @@ private fun RecordShadow(
         contentDescription = null,
         contentScale = ContentScale.Fit,
         colorFilter = ColorFilter.tint(shadowColor),
-        alpha = 0.03f,
+        alpha = 0.1f,
         modifier = modifier
             .size(size)
             .blur(18.dp, BlurredEdgeTreatment.Unbounded),
