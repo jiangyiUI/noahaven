@@ -4,7 +4,7 @@ import java.io.File
 import kotlinx.serialization.Serializable
 
 const val AI_LYRICS_MODEL_VERSION = "sensevoice-small-int8-2024-07-17"
-const val AI_LYRICS_PARAMS_VERSION = "asmr-v5"
+const val AI_LYRICS_PARAMS_VERSION = "asmr-v6"
 const val AI_LYRICS_SAMPLE_RATE = 16_000
 const val AI_LYRICS_CHUNK_MS = 45_000L
 const val AI_LYRICS_BLOCK_MS = 30_000L

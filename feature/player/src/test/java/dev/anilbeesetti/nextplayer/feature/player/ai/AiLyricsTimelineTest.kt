@@ -22,7 +22,7 @@ class AiLyricsTimelineTest {
         assertEquals("hello world", line.text)
         assertEquals(10_200L, line.startMs)
         assertEquals(10_800L, line.tokens[1].startMs)
-        assertEquals(12_000L, line.endMs)
+        assertEquals(11_040L, line.endMs)
     }
 
     @Test
@@ -56,10 +56,10 @@ class AiLyricsTimelineTest {
         assertEquals(2, lines.size)
         assertEquals("你好。", lines[0].text)
         assertEquals(1_500L, lines[0].startMs)
-        assertEquals(3_000L, lines[0].endMs)
+        assertEquals(2_740L, lines[0].endMs)
         assertEquals("世界。", lines[1].text)
         assertEquals(3_000L, lines[1].startMs)
-        assertEquals(8_000L, lines[1].endMs)
+        assertEquals(4_240L, lines[1].endMs)
     }
 
     @Test
@@ -77,7 +77,95 @@ class AiLyricsTimelineTest {
         assertTrue(lines.all { it.text.isNotEmpty() })
         assertTrue(lines.all { it.endMs > it.startMs })
         assertEquals(0L, lines.first().startMs)
-        assertEquals(12_000L, lines.last().endMs)
+        assertEquals(9_740L, lines.last().endMs)
+    }
+
+    @Test
+    fun `does not extend line through silence until next line starts`() {
+        val lines = AiLyricsTimeline.normalizeRecognitionLines(
+            rawText = "第一句。第二句。",
+            tokens = listOf(
+                AiRawToken("第", 0f),
+                AiRawToken("一", 0.2f),
+                AiRawToken("句", 0.4f),
+                AiRawToken("。", 0.6f),
+                AiRawToken("第", 5f),
+                AiRawToken("二", 5.2f),
+                AiRawToken("句", 5.4f),
+                AiRawToken("。", 5.6f),
+            ),
+            segmentStartMs = 0L,
+            segmentEndMs = 10_000L,
+        )
+
+        assertEquals(2, lines.size)
+        assertEquals(0L, lines[0].startMs)
+        assertEquals(840L, lines[0].endMs)
+        assertEquals(5_000L, lines[1].startMs)
+        assertEquals(5_840L, lines[1].endMs)
+    }
+
+    @Test
+    fun `minimum line duration never crosses next line start`() {
+        val lines = AiLyricsTimeline.normalizeRecognitionLines(
+            rawText = "啊。哦。",
+            tokens = listOf(
+                AiRawToken("啊", 0f),
+                AiRawToken("。", 0.1f),
+                AiRawToken("哦", 0.2f),
+                AiRawToken("。", 0.3f),
+            ),
+            segmentStartMs = 0L,
+            segmentEndMs = 5_000L,
+        )
+
+        assertEquals(2, lines.size)
+        assertEquals(0L, lines[0].startMs)
+        assertEquals(200L, lines[0].endMs)
+        assertEquals(200L, lines[1].startMs)
+        assertEquals(700L, lines[1].endMs)
+    }
+
+    @Test
+    fun `migrates stretched legacy line and token endings without moving starts`() {
+        val first = AiLyricLine(
+            startMs = 1_000L,
+            endMs = 9_000L,
+            text = "第一句",
+            tokens = listOf(
+                AiLyricToken("第", 1_000L, 1_400L),
+                AiLyricToken("一", 1_400L, 1_800L),
+                AiLyricToken("句", 1_800L, 9_000L),
+            ),
+        )
+        val second = AiLyricLine(
+            startMs = 5_000L,
+            endMs = 12_000L,
+            text = "第二句",
+            tokens = listOf(AiLyricToken("第二句", 5_000L, 12_000L)),
+        )
+
+        val migrated = AiLyricsTimeline.migrateLineEndings(listOf(second, first))
+
+        assertEquals(listOf(1_000L, 5_000L), migrated.map { it.startMs })
+        assertEquals(2_040L, migrated[0].endMs)
+        assertEquals(listOf(1_240L, 1_640L, 2_040L), migrated[0].tokens.map { it.endMs })
+        assertEquals(5_500L, migrated[1].endMs)
+        assertEquals(5_240L, migrated[1].tokens.single().endMs)
+    }
+
+    @Test
+    fun `fallback text without token timestamps keeps segment duration`() {
+        val line = AiLyricsTimeline.normalizeRecognition(
+            rawText = "没有 token 时间",
+            tokens = emptyList(),
+            segmentStartMs = 1_000L,
+            segmentEndMs = 3_000L,
+        )
+
+        requireNotNull(line)
+        assertEquals(1_000L, line.startMs)
+        assertEquals(3_000L, line.endMs)
     }
 
     @Test

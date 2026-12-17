@@ -238,6 +238,15 @@ internal object AiAudioDecoder {
             }
             val samples = resampleTo16k(pcm, sampleRate, gain)
             val sourceDurationMs = sourceFrames * 1000L / sampleRate
+            if (kotlin.math.abs(startMs - requestedStartMs) > 250L ||
+                kotlin.math.abs(sourceDurationMs - (requestedEndMs - requestedStartMs)) > 500L
+            ) {
+                android.util.Log.w(
+                    "NoaAiLyrics",
+                    "decode block mismatch: requested=$requestedStartMs-$requestedEndMs " +
+                        "actualStart=$startMs actualDuration=$sourceDurationMs",
+                )
+            }
             return AiDecodedBlock(
                 startMs = startMs,
                 endMs = startMs + sourceDurationMs,

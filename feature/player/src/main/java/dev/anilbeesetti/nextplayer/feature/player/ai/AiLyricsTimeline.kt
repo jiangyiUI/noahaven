@@ -15,6 +15,8 @@ internal object AiLyricsTimeline {
 
     private const val MAX_LINE_DURATION_MS = 7_000L
     private const val MAX_LINE_CHARS = 22
+    private const val TOKEN_HOLD_MS = 240L
+    private const val MIN_LINE_DURATION_MS = 500L
     private const val STRONG_END_CHARS = "。！？!?；;…."
     private const val WEAK_END_CHARS = "，,、：:"
     private const val PUNCTUATION_CHARS = STRONG_END_CHARS + WEAK_END_CHARS + "”’」』）)]】》"
@@ -87,6 +89,7 @@ internal object AiLyricsTimeline {
             }
         }
 
+        val hasTokenTimestamps = merged.isNotEmpty()
         if (merged.isEmpty()) {
             val fallback = cleanRawText(rawText)
             if (fallback.isEmpty()) return emptyList()
@@ -95,10 +98,11 @@ internal object AiLyricsTimeline {
 
         for (index in merged.indices) {
             val nextStart = merged.getOrNull(index + 1)?.startMs
+            val rawEnd = merged[index].startMs + TOKEN_HOLD_MS
             val tokenEnd = if (nextStart != null) {
-                max(merged[index].startMs + 1L, nextStart)
+                rawEnd.coerceAtMost(nextStart).coerceAtLeast(merged[index].startMs + 1L)
             } else {
-                max(merged[index].startMs + 1L, end)
+                rawEnd.coerceAtMost(end).coerceAtLeast(merged[index].startMs + 1L)
             }
             merged[index] = merged[index].copy(endMs = tokenEnd)
         }
@@ -111,7 +115,8 @@ internal object AiLyricsTimeline {
                 tokens = groups[index],
                 segmentStartMs = start,
                 segmentEndMs = end,
-                isLast = index == groups.lastIndex,
+                nextLineStartMs = groups.getOrNull(index + 1)?.firstOrNull()?.startMs,
+                hasTokenTimestamps = hasTokenTimestamps,
                 sourceLanguage = sourceLanguage,
             )
             if (line != null) lines += line
@@ -180,7 +185,8 @@ internal object AiLyricsTimeline {
         tokens: List<AiLyricToken>,
         segmentStartMs: Long,
         segmentEndMs: Long,
-        isLast: Boolean,
+        nextLineStartMs: Long?,
+        hasTokenTimestamps: Boolean,
         sourceLanguage: String? = null,
     ): AiLyricLine? {
         val processed = ArrayList<AiLyricToken>(tokens)
@@ -202,10 +208,16 @@ internal object AiLyricsTimeline {
         val text = processed.joinToString("") { it.text }.trim()
         if (text.isEmpty()) return null
         val lineStart = processed.first().startMs.coerceIn(segmentStartMs, segmentEndMs)
-        val lineEnd = if (isLast) {
-            max(segmentEndMs, lineStart + 1L)
+        val lineEnd = if (hasTokenTimestamps) {
+            val naturalEnd = max(
+                processed.last().endMs,
+                lineStart + MIN_LINE_DURATION_MS,
+            )
+            val nextStart = nextLineStartMs?.takeIf { it > lineStart } ?: segmentEndMs
+            naturalEnd.coerceAtMost(nextStart).coerceAtLeast(lineStart + 1L)
         } else {
-            max(processed.last().endMs, lineStart + 1L)
+            // 没有 token 时间戳时无法判断语句实际长度，保留整段作为回退显示时长。
+            max(segmentEndMs, lineStart + 1L)
         }
         return AiLyricLine(
             startMs = lineStart,
@@ -214,6 +226,37 @@ internal object AiLyricsTimeline {
             tokens = processed.filter { it.text.isNotEmpty() },
             sourceLanguage = sourceLanguage,
         )
+    }
+
+    /**
+     * v5 及更早版本把 token 结束时间延伸到下一个 token，并把段尾最后一行延伸到 VAD 段尾。
+     * 这些缓存仍保留有效起点和 token 起点，加载时可直接收敛结束时间，无需重新识别。
+     */
+    fun migrateLineEndings(lines: List<AiLyricLine>): List<AiLyricLine> {
+        val sorted = lines.sortedBy { it.startMs }
+        return sorted.mapIndexed { index, line ->
+            if (line.tokens.isEmpty()) return@mapIndexed line
+            val refreshedTokens = line.tokens.mapIndexed { tokenIndex, token ->
+                val nextStart = line.tokens.getOrNull(tokenIndex + 1)?.startMs
+                    ?: sorted.getOrNull(index + 1)?.startMs
+                val holdEnd = token.startMs + TOKEN_HOLD_MS
+                val end = if (nextStart != null && nextStart > token.startMs) {
+                    holdEnd.coerceAtMost(nextStart)
+                } else {
+                    holdEnd
+                }.coerceAtLeast(token.startMs + 1L)
+                token.copy(endMs = end)
+            }
+            val lastStart = refreshedTokens.last().startMs
+            val nextStart = sorted.getOrNull(index + 1)?.startMs
+            val naturalEnd = max(lastStart + TOKEN_HOLD_MS, line.startMs + MIN_LINE_DURATION_MS)
+            val end = if (nextStart != null && nextStart > line.startMs) {
+                naturalEnd.coerceAtMost(nextStart)
+            } else {
+                naturalEnd
+            }.coerceAtLeast(line.startMs + 1L)
+            line.copy(endMs = end, tokens = refreshedTokens)
+        }
     }
 
     fun mergeLines(

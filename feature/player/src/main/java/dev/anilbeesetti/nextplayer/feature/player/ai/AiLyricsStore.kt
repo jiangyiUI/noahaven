@@ -39,20 +39,44 @@ class AiLyricsStore(
             if (!file.isFile) return@withContext null
             runCatching {
                 val snapshot = json.decodeFromString<AiLyricsSnapshot>(file.readText())
+                val currentParamsVersion = aiParamsVersionFor(vad)
+                val supportedLegacyVersions = when (vad) {
+                    AiVadKind.SILERO -> setOf("asmr-v4", "asmr-v5")
+                    AiVadKind.WHISPER_ASMR -> setOf(
+                        "asmr-v4-${vad.id}",
+                        "asmr-v5-${vad.id}",
+                    )
+                }
+                val canMigrateEndings = snapshot.paramsVersion in supportedLegacyVersions
                 if (snapshot.schemaVersion != 1 ||
                     snapshot.audioPath != identity.path ||
                     snapshot.fileSize != identity.fileSize ||
                     snapshot.modifiedAt != identity.modifiedAt ||
                     snapshot.modelVersion != AI_LYRICS_MODEL_VERSION ||
-                    snapshot.paramsVersion != aiParamsVersionFor(vad) ||
+                    (snapshot.paramsVersion != currentParamsVersion && !canMigrateEndings) ||
                     snapshot.language != language
                 ) {
                     null
                 } else {
-                    snapshot.copy(
-                        lines = snapshot.lines.sortedBy { it.startMs },
+                    val migrate = snapshot.paramsVersion != currentParamsVersion
+                    val updated = snapshot.copy(
+                        paramsVersion = if (migrate) {
+                            currentParamsVersion
+                        } else {
+                            snapshot.paramsVersion
+                        },
+                        lines = if (migrate) {
+                            AiLyricsTimeline.migrateLineEndings(snapshot.lines)
+                        } else {
+                            snapshot.lines.sortedBy { it.startMs }
+                        },
                         intervals = AiLyricsTimeline.mergeIntervals(snapshot.intervals),
                     )
+                    if (migrate) {
+                        // 迁移结果立即落盘；失败不影响本次展示，下次加载会重试。
+                        save(updated, language, vad)
+                    }
+                    updated
                 }
             }.getOrNull()
         }
