@@ -91,6 +91,10 @@ android {
             // Picnic signature data from Bouncy Castle; SSH never negotiates Picnic.
             excludes.add("/org/bouncycastle/pqc/legacy/picnic/**")
         }
+        jniLibs {
+            // VoxNexus 的 ggml CPU 后端模块在运行时按文件路径 dlopen，必须随 APK 解压。
+            useLegacyPackaging = true
+        }
     }
 
     dependenciesInfo {

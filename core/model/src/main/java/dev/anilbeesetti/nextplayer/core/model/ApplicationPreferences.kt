@@ -63,6 +63,18 @@ data class ApplicationPreferences(
     val musicAiLyricsLanguage: String = "auto",
     /** AI 歌词前置 VAD：silero（默认）/ whisper_asmr。 */
     val musicAiLyricsVad: String = "silero",
+    /** 是否在视频播放器中启用本地 AI 字幕；与音乐页开关互不影响。 */
+    val videoAiLyricsEnabled: Boolean = false,
+    /** 是否在视频 AI 识别结果上启用离线翻译；与音乐页开关互不影响。 */
+    val videoAiTranslationEnabled: Boolean = false,
+    /** 是否在 AI 识别结果上启用端侧离线翻译。 */
+    val musicAiTranslationEnabled: Boolean = false,
+    /** ML Kit 目标语言代码；默认简体中文。 */
+    val musicAiTranslationTargetLanguage: String = "zh",
+    /** AI 歌词显示模式：bilingual / translation_only / original_only。 */
+    val musicAiLyricsDisplayMode: String = "bilingual",
+    /** 每个视频/歌曲独立的 AI 字幕配置；键为 video:<mediaId> / music:<mediaId>。 */
+    val mediaAiSubtitleConfigs: Map<String, MediaAiSubtitleConfig> = emptyMap(),
 
     // Images tab
     val imageSortBy: Sort.By = Sort.By.TITLE,

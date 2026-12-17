@@ -1,14 +1,24 @@
 package dev.anilbeesetti.nextplayer.feature.player.ui.music
 
 import dev.anilbeesetti.nextplayer.feature.player.ai.AiLyricLine
+import dev.anilbeesetti.nextplayer.feature.player.ai.AiLyricsDisplayMode
+import dev.anilbeesetti.nextplayer.feature.player.ai.AiTranslationDisplay
+import dev.anilbeesetti.nextplayer.feature.player.ai.AiTranslationKeys
 import kotlin.math.roundToInt
 
 internal object AiLyricTiming {
 
-    fun toMusicLines(lines: List<AiLyricLine>): List<MusicLyricLine> = lines.map { line ->
+    fun toMusicLines(
+        lines: List<AiLyricLine>,
+        translations: Map<String, String> = emptyMap(),
+        displayMode: AiLyricsDisplayMode = AiLyricsDisplayMode.ORIGINAL_ONLY,
+    ): List<MusicLyricLine> = lines.map { line ->
+        val translation = translations[AiTranslationKeys.lineKey(line)]
+        val display = AiTranslationDisplay.resolve(line.text, translation, displayMode)
         MusicLyricLine(
             timeMs = line.startMs,
-            text = line.text,
+            text = display.primary,
+            secondaryText = display.secondary,
             endMs = line.endMs,
             tokens = line.tokens.map { token ->
                 MusicLyricToken(token.text, token.startMs, token.endMs)

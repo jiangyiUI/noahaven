@@ -1,10 +1,12 @@
 package dev.anilbeesetti.nextplayer.feature.player.ui.controls
 
+import android.content.res.Configuration
 import androidx.annotation.OptIn
 import androidx.compose.foundation.focusGroup
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.WindowInsets
 import androidx.compose.foundation.layout.asPaddingValues
 import androidx.compose.foundation.layout.displayCutout
@@ -23,6 +25,7 @@ import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.focus.focusProperties
 import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.contentDescription
@@ -53,6 +56,7 @@ fun ControlsTopView(
     onDecoderClick: () -> Unit = {},
     onAudioClick: () -> Unit = {},
     onSubtitleClick: () -> Unit = {},
+    onAiSubtitleClick: () -> Unit = {},
     onPlaylistClick: () -> Unit = {},
 ) {
     val firstControlFocusRequester = remember { FocusRequester() }
@@ -60,6 +64,7 @@ fun ControlsTopView(
         WindowInsets.displayCutout,
     ).asPaddingValues()
     val decoderDescription = stringResource(R.string.select_decoders)
+    val isPortrait = LocalConfiguration.current.orientation == Configuration.ORIENTATION_PORTRAIT
     // Add top spacing only when the system bars don't already provide it (e.g. on TV / landscape).
     val extraTopPadding = if (systemBarsPadding.calculateTopPadding() == 0.dp) 16.dp else 0.dp
     Row(
@@ -86,14 +91,18 @@ fun ControlsTopView(
                 )
             }
         }
-        Text(
-            text = title,
-            style = MaterialTheme.typography.titleMedium.copy(lineBreak = LineBreak.Heading),
-            color = Color.White,
-            maxLines = if (dynamicRangeLabelRes != null) 1 else 2,
-            overflow = TextOverflow.Ellipsis,
-            modifier = Modifier.weight(weight = 1f),
-        )
+        if (isPortrait && !audioOnly) {
+            Spacer(modifier = Modifier.weight(weight = 1f))
+        } else {
+            Text(
+                text = title,
+                style = MaterialTheme.typography.titleMedium.copy(lineBreak = LineBreak.Heading),
+                color = Color.White,
+                maxLines = if (dynamicRangeLabelRes != null) 1 else 2,
+                overflow = TextOverflow.Ellipsis,
+                modifier = Modifier.weight(weight = 1f),
+            )
+        }
         Row(
             verticalAlignment = Alignment.CenterVertically,
             horizontalArrangement = Arrangement.spacedBy(8.dp),
@@ -130,6 +139,14 @@ fun ControlsTopView(
                     Icon(
                         painter = painterResource(R.drawable.ic_audio_track),
                         contentDescription = null,
+                    )
+                }
+            }
+            if (!audioOnly) {
+                PlayerButton(onClick = onAiSubtitleClick) {
+                    Icon(
+                        imageVector = NextIcons.SmartButton,
+                        contentDescription = stringResource(R.string.music_ai_title),
                     )
                 }
             }

@@ -4,7 +4,7 @@ import java.io.File
 import kotlinx.serialization.Serializable
 
 const val AI_LYRICS_MODEL_VERSION = "sensevoice-small-int8-2024-07-17"
-const val AI_LYRICS_PARAMS_VERSION = "asmr-v4"
+const val AI_LYRICS_PARAMS_VERSION = "asmr-v5"
 const val AI_LYRICS_SAMPLE_RATE = 16_000
 const val AI_LYRICS_CHUNK_MS = 45_000L
 const val AI_LYRICS_BLOCK_MS = 30_000L
@@ -87,6 +87,8 @@ data class AiLyricLine(
     val endMs: Long,
     val text: String,
     val tokens: List<AiLyricToken>,
+    /** SenseVoice 对该片段输出的语言标记；旧缓存或显式语言模式下可能为空。 */
+    val sourceLanguage: String? = null,
 )
 
 @Serializable
@@ -109,6 +111,10 @@ data class AiLyricsSnapshot(
     val lines: List<AiLyricLine> = emptyList(),
     val ownsSrt: Boolean = false,
     val srtSha256: String? = null,
+    /** 用户已确认可更新此视频的同名 SRT；清除本曲缓存或删除生成文件时撤销。 */
+    val srtAutoUpdateApproved: Boolean = false,
+    /** 本应用历史写入过的 SRT 哈希，用于识别译文模式变化后的自有文件。 */
+    val srtKnownHashes: List<String> = emptyList(),
 )
 
 data class AiAudioIdentity(

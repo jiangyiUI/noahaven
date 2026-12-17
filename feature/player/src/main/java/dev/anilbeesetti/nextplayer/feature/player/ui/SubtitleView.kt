@@ -59,10 +59,10 @@ fun SubtitleView(
     // Playback keeps going while the subtitle is moved; the text on screen stays put until release.
     var frozenCues by remember { mutableStateOf<List<Cue>?>(null) }
     LaunchedEffect(highlighted) {
-        frozenCues = cuesState.currentCues?.cues.takeIf { highlighted }
+        frozenCues = cuesState.displayedCues?.cues.takeIf { highlighted }
     }
     val displayedCues = frozenCues.takeIf { highlighted }
-        ?: cuesState.currentCues?.cues
+        ?: cuesState.displayedCues?.cues
     val shouldMeasureBounds by rememberUpdatedState(
         canReposition && !isInPictureInPictureMode && !displayedCues.isNullOrEmpty(),
     )
@@ -84,7 +84,7 @@ fun SubtitleView(
 
     AndroidView(
         modifier = (
-            if (cuesState.currentCues?.cues?.any { it.bitmap != null } ==
+            if (cuesState.displayedCues?.cues?.any { it.bitmap != null } ==
                 true
             ) {
                 bitmapModifier

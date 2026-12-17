@@ -43,6 +43,7 @@ import androidx.media3.common.Player
 import androidx.media3.common.util.UnstableApi
 import androidx.media3.common.util.Util.getStringForTime
 import androidx.media3.ui.compose.state.ProgressStateWithTickInterval
+import androidx.media3.ui.compose.state.rememberPlayPauseButtonState
 import androidx.media3.ui.compose.state.rememberProgressStateWithTickInterval
 import dev.anilbeesetti.nextplayer.core.common.extensions.isTelevision
 import dev.anilbeesetti.nextplayer.core.model.VideoContentScale
@@ -91,6 +92,7 @@ fun ControlsBottomView(
     ).asPaddingValues()
     val context = LocalContext.current
     val isTv = remember { context.isTelevision }
+    val playPauseState = rememberPlayPauseButtonState(player = player)
     val timeButtonFocusRequester = remember { FocusRequester() }
     BoxWithConstraints(modifier = modifier) {
         val useCompactControls = maxWidth < 600.dp && !isTv
@@ -224,6 +226,7 @@ fun ControlsBottomView(
                 chapters = chaptersState.chapters,
                 onSeek = { onSeek(it.toLong()) },
                 onSeekFinished = { onSeekEnd() },
+                isPlaying = !playPauseState.showPlay,
             )
             Row(
                 modifier = Modifier

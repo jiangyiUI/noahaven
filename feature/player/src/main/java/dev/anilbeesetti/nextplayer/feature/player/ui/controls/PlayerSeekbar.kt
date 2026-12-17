@@ -1,7 +1,12 @@
 package dev.anilbeesetti.nextplayer.feature.player.ui.controls
 
 import androidx.annotation.OptIn
+import androidx.compose.animation.core.LinearEasing
 import androidx.compose.animation.core.animateDpAsState
+import androidx.compose.animation.core.animateFloat
+import androidx.compose.animation.core.infiniteRepeatable
+import androidx.compose.animation.core.rememberInfiniteTransition
+import androidx.compose.animation.core.tween
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
@@ -24,25 +29,25 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.drawWithCache
 import androidx.compose.ui.draw.shadow
 import androidx.compose.ui.focus.onFocusChanged
-import androidx.compose.ui.geometry.CornerRadius
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Rect
-import androidx.compose.ui.geometry.RoundRect
-import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.ClipOp
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.Path
+import androidx.compose.ui.graphics.StrokeCap
 import androidx.compose.ui.graphics.drawscope.DrawScope
+import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.graphics.drawscope.clipPath
 import androidx.compose.ui.hapticfeedback.HapticFeedbackType
 import androidx.compose.ui.platform.LocalHapticFeedback
 import androidx.compose.ui.platform.LocalLayoutDirection
 import androidx.compose.ui.unit.LayoutDirection
 import androidx.compose.ui.unit.dp
+import kotlin.math.PI
+import kotlin.math.sin
 import androidx.media3.common.util.UnstableApi
 import androidx.media3.extractor.metadata.Chapter
 import dev.anilbeesetti.nextplayer.feature.player.LocalUseMaterialYouControls
@@ -60,6 +65,7 @@ internal fun PlayerSeekbar(
     chapters: List<Chapter>,
     onSeek: (Float) -> Unit,
     onSeekFinished: () -> Unit,
+    isPlaying: Boolean = true,
 ) {
     val hapticFeedback = LocalHapticFeedback.current
     val currentOnSeekFinished by rememberUpdatedState(newValue = onSeekFinished)
@@ -105,6 +111,7 @@ internal fun PlayerSeekbar(
                 valueRange = 0f..(duration.takeIf { it > 0 } ?: 0f),
                 onValueChange = onValueChange,
                 onValueChangeFinished = onValueChangeFinished,
+                isPlaying = isPlaying,
             )
         } else {
             SimpleSlider(
@@ -115,6 +122,7 @@ internal fun PlayerSeekbar(
                 valueRange = 0f..(duration.takeIf { it > 0 } ?: 0f),
                 onValueChange = onValueChange,
                 onValueChangeFinished = onValueChangeFinished,
+                isPlaying = isPlaying,
             )
         }
     }
@@ -131,12 +139,12 @@ private fun MaterialYouSlider(
     onValueChangeFinished: () -> Unit,
     isFocused: Boolean = false,
     chapters: List<Chapter> = emptyList(),
+    isPlaying: Boolean = true,
 ) {
     val primaryColor = MaterialTheme.colorScheme.primary
     val interactionSource = remember { MutableInteractionSource() }
-    val trackHeight = 8.dp
+    val trackHeight = 10.dp
     val thumbWidth = 4.dp
-    val trackThumbGapWidth = 12.dp
     val focusedThumbWidth by animateDpAsState(
         targetValue = if (isFocused) 10.dp else thumbWidth,
         label = "thumbWidth",
@@ -155,6 +163,15 @@ private fun MaterialYouSlider(
         modifier = modifier.size(24.dp),
         track = { sliderState ->
             val disabledAlpha = 0.4f
+            val wavePhase by rememberInfiniteTransition(label = "video-seek-wave")
+                .animateFloat(
+                    initialValue = 0f,
+                    targetValue = 1f,
+                    animationSpec = infiniteRepeatable(
+                        tween(durationMillis = 1600, easing = LinearEasing),
+                    ),
+                    label = "video-seek-wave-phase",
+                )
 
             Canvas(
                 modifier = Modifier
@@ -172,70 +189,13 @@ private fun MaterialYouSlider(
                     minimumValue = 0f,
                     maximumValue = 1f,
                 )
-                val playedPixels = size.width * playedFraction
-
-                val endCornerRadius = size.height / 2f
-                val insideCornerRadius = 2.dp.toPx()
-                val gapHalf = trackThumbGapWidth.toPx() / 2f
-                val leftEnd = (playedPixels - gapHalf).coerceIn(
-                    minimumValue = 0f,
-                    size.width,
+                drawWavyTrack(
+                    playedFraction = playedFraction,
+                    activeColor = primaryColor,
+                    inactiveColor = primaryColor.copy(alpha = disabledAlpha),
+                    phase = wavePhase,
+                    animated = isPlaying,
                 )
-                val rightStart = (playedPixels + gapHalf).coerceIn(
-                    minimumValue = 0f,
-                    size.width,
-                )
-
-                // Inactive track left side
-                if (leftEnd > 0f) {
-                    drawRoundedRect(
-                        offset = Offset(
-                            x = 0f,
-                            y = 0f,
-                        ),
-                        size = Size(
-                            width = leftEnd,
-                            size.height,
-                        ),
-                        color = primaryColor.copy(alpha = disabledAlpha),
-                        startCornerRadius = endCornerRadius,
-                        endCornerRadius = insideCornerRadius,
-                    )
-                }
-
-                // Inactive track right side
-                if (rightStart < size.width) {
-                    drawRoundedRect(
-                        offset = Offset(
-                            x = rightStart,
-                            y = 0f,
-                        ),
-                        size = Size(
-                            width = size.width - rightStart,
-                            size.height,
-                        ),
-                        color = primaryColor.copy(alpha = disabledAlpha),
-                        startCornerRadius = insideCornerRadius,
-                        endCornerRadius = endCornerRadius,
-                    )
-                }
-
-                // Active track
-                if (leftEnd > 0f) {
-                    drawRoundedRect(
-                        offset = Offset(
-                            x = 0f,
-                            y = 0f,
-                        ),
-                        size = Size(
-                            width = leftEnd,
-                            size.height,
-                        ),
-                        color = primaryColor,
-                        startCornerRadius = endCornerRadius,
-                        endCornerRadius = insideCornerRadius,
-                    )
-                }
             }
         },
         thumb = {
@@ -263,43 +223,6 @@ private fun MaterialYouSlider(
     )
 }
 
-private fun DrawScope.drawRoundedRect(
-    offset: Offset,
-    size: Size,
-    color: Color,
-    startCornerRadius: Float,
-    endCornerRadius: Float,
-) {
-    val startCorner = CornerRadius(
-        x = startCornerRadius,
-        y = startCornerRadius,
-    )
-    val endCorner = CornerRadius(
-        x = endCornerRadius,
-        y = endCornerRadius,
-    )
-    val track = RoundRect(
-        rect = Rect(
-            offset = Offset(
-                offset.x,
-                y = 0f,
-            ),
-            size = Size(
-                size.width,
-                size.height,
-            ),
-        ),
-        topLeft = startCorner,
-        topRight = endCorner,
-        bottomRight = endCorner,
-        bottomLeft = startCorner,
-    )
-    drawPath(
-        path = Path().apply { addRoundRect(roundRect = track) },
-        color = color,
-    )
-}
-
 @kotlin.OptIn(ExperimentalMaterial3Api::class)
 @Composable
 private fun SimpleSlider(
@@ -310,11 +233,22 @@ private fun SimpleSlider(
     onValueChangeFinished: () -> Unit,
     isFocused: Boolean = false,
     chapters: List<Chapter> = emptyList(),
+    isPlaying: Boolean = true,
 ) {
     val thumbSize by animateDpAsState(
         targetValue = if (isFocused) 22.dp else 16.dp,
         label = "thumbSize",
     )
+    val activeColor = MaterialTheme.colorScheme.primary
+    val wavePhase by rememberInfiniteTransition(label = "video-seek-wave-simple")
+        .animateFloat(
+            initialValue = 0f,
+            targetValue = 1f,
+            animationSpec = infiniteRepeatable(
+                tween(durationMillis = 1600, easing = LinearEasing),
+            ),
+            label = "video-seek-wave-simple-phase",
+        )
     Slider(
         value = value,
         valueRange = valueRange,
@@ -343,28 +277,77 @@ private fun SimpleSlider(
                     ),
             )
         },
-        track = {
-            Box(
+        track = { sliderState ->
+            Canvas(
                 modifier = Modifier
                     .fillMaxWidth()
-                    .height(4.dp)
+                    .height(10.dp)
                     .chapterGaps(
                         chapters = chapters,
                         valueRange.endInclusive,
-                    )
-                    .clip(MaterialTheme.shapes.extraSmall)
-                    .background(Color.White.copy(alpha = 0.5f)),
+                    ),
             ) {
-                if (valueRange.endInclusive > 0f) {
-                    Box(
-                        modifier = Modifier
-                            .fillMaxWidth(fraction = value / valueRange.endInclusive)
-                            .height(4.dp)
-                            .background(MaterialTheme.colorScheme.primary),
-                    )
-                }
+                val min = sliderState.valueRange.start
+                val max = sliderState.valueRange.endInclusive
+                val range = (max - min).takeIf { it > 0f } ?: 1f
+                val playedFraction = ((sliderState.value - min) / range).coerceIn(0f, 1f)
+                drawWavyTrack(
+                    playedFraction = playedFraction,
+                    activeColor = activeColor,
+                    inactiveColor = Color.White.copy(alpha = 0.5f),
+                    phase = wavePhase,
+                    animated = isPlaying,
+                )
             }
         },
+    )
+}
+
+private fun DrawScope.drawWavyTrack(
+    playedFraction: Float,
+    activeColor: Color,
+    inactiveColor: Color,
+    phase: Float,
+    animated: Boolean,
+) {
+    val centerY = size.height / 2f
+    val strokeWidth = 4.dp.toPx()
+    val amplitude = 3.dp.toPx()
+    val wavelength = 40.dp.toPx()
+    val gap = 6.dp.toPx()
+    val progressX = size.width * playedFraction.coerceIn(0f, 1f)
+    val trackStartX = (progressX + gap).coerceAtMost(size.width)
+    drawLine(
+        color = inactiveColor,
+        start = Offset(trackStartX, centerY),
+        end = Offset(size.width, centerY),
+        strokeWidth = strokeWidth,
+        cap = StrokeCap.Round,
+    )
+    if (progressX <= 1f) return
+    if (!animated) {
+        drawLine(
+            color = activeColor,
+            start = Offset(0f, centerY),
+            end = Offset(progressX, centerY),
+            strokeWidth = strokeWidth,
+            cap = StrokeCap.Round,
+        )
+        return
+    }
+    val path = Path()
+    var x = 0f
+    while (x <= progressX) {
+        val y = centerY + amplitude * sin(
+            (2f * PI * (x + phase * wavelength) / wavelength).toFloat(),
+        )
+        if (x == 0f) path.moveTo(x, y) else path.lineTo(x, y)
+        x += 2f
+    }
+    drawPath(
+        path = path,
+        color = activeColor,
+        style = Stroke(width = strokeWidth, cap = StrokeCap.Round),
     )
 }
 

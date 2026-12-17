@@ -29,13 +29,26 @@ class CuesState(private val player: Player?) {
     var currentCues: CueGroup? by mutableStateOf(value = null)
         private set
 
+    /** 视频 AI 字幕启用时覆盖播放器原始字幕；为空表示恢复原始轨道。 */
+    var aiCues: CueGroup? by mutableStateOf(value = null)
+
+    val displayedCues: CueGroup?
+        get() = aiCues ?: currentCues
+
+    val hasVisibleCues: Boolean
+        get() = displayedCues?.cues?.isNotEmpty() == true
+
     private var selectedTextFormat: Format? by mutableStateOf(null)
 
     val canReposition: Boolean
-        get() = canRepositionSubtitles(
-            selectedTextFormat,
-            currentCues?.cues.orEmpty(),
-        )
+        get() = if (aiCues != null) {
+            true
+        } else {
+            canRepositionSubtitles(
+                selectedTextFormat,
+                currentCues?.cues.orEmpty(),
+            )
+        }
 
     private fun update() {
         currentCues = player?.currentCues

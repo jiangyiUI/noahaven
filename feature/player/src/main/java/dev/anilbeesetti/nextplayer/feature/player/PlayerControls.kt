@@ -50,6 +50,7 @@ fun PlayerControls(
     chaptersState: ChaptersState,
     isPipSupported: Boolean,
     onShowOverlay: (OverlayView) -> Unit,
+    onAiSubtitleClick: () -> Unit = {},
     onBackClick: () -> Unit,
     onPlayInBackgroundClick: () -> Unit,
     onToggleTimeDisplay: () -> Unit,
@@ -79,6 +80,7 @@ fun PlayerControls(
                     onDecoderClick = { onShowOverlay(OverlayView.DECODER_SELECTOR) },
                     onAudioClick = { onShowOverlay(OverlayView.AUDIO_SELECTOR) },
                     onSubtitleClick = { onShowOverlay(OverlayView.SUBTITLE_SELECTOR) },
+                    onAiSubtitleClick = onAiSubtitleClick,
                     onPlaylistClick = { onShowOverlay(OverlayView.PLAYLIST) },
                     onBackClick = onBackClick,
                 )

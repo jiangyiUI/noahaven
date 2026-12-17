@@ -34,6 +34,8 @@ data class MusicLyricLine(
     val endMs: Long? = null,
     val tokens: List<MusicLyricToken>? = null,
     val isAiGenerated: Boolean = false,
+    /** AI 双语模式下的原文第二行；外部歌词为空。 */
+    val secondaryText: String? = null,
 )
 
 object MusicLyricsParser {

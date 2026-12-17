@@ -4,10 +4,14 @@ import java.util.Locale
 
 internal object AiSrtWriter {
 
-    fun buildSrt(lines: List<AiLyricLine>): String {
+    fun buildSrt(
+        lines: List<AiLyricLine>,
+        translations: Map<String, String> = emptyMap(),
+        displayMode: AiLyricsDisplayMode = AiLyricsDisplayMode.ORIGINAL_ONLY,
+    ): String {
         val cues = lines.sortedBy { it.startMs }
             .mapNotNull { line ->
-                val text = formatText(line)
+                val text = formatText(line, translations, displayMode)
                 if (text.isEmpty()) null else line to text
             }
         return buildString(cues.size * 64) {
@@ -39,8 +43,25 @@ internal object AiSrtWriter {
         return String.format(Locale.US, "%02d:%02d:%02d,%03d", hours, minutes, seconds, millis)
     }
 
-    private fun formatText(line: AiLyricLine): String {
-        val raw = line.text.ifBlank { line.tokens.joinToString("") { it.text } }
-        return raw.replace("\r\n", "\n").replace('\r', '\n').trim()
+    private fun formatText(
+        line: AiLyricLine,
+        translations: Map<String, String>,
+        displayMode: AiLyricsDisplayMode,
+    ): String {
+        val original = line.text.ifBlank { line.tokens.joinToString("") { it.text } }
+        val display = AiTranslationDisplay.resolve(
+            original = original,
+            translation = translations[AiTranslationKeys.lineKey(line)],
+            mode = displayMode,
+        )
+        return buildString {
+            append(normalize(display.primary))
+            display.secondary?.let { secondary ->
+                append('\n').append(normalize(secondary))
+            }
+        }.trim()
     }
+
+    private fun normalize(text: String): String =
+        text.replace("\r\n", "\n").replace('\r', '\n').trim()
 }

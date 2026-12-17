@@ -54,6 +54,8 @@ class AiSrtOutput(
         lines: List<AiLyricLine>,
         overwriteForeign: Boolean,
         expectedSha256: String? = null,
+        translations: Map<String, String> = emptyMap(),
+        displayMode: AiLyricsDisplayMode = AiLyricsDisplayMode.ORIGINAL_ONLY,
     ): AiSrtWriteResult = withContext(ioDispatcher) {
         val target = targetFor(audioPath)
             ?: return@withContext AiSrtWriteResult(
@@ -85,7 +87,20 @@ class AiSrtOutput(
 
         val temporary = File(parent, ".${target.name}.noa-ai.tmp")
         try {
-            temporary.writeText(AiSrtWriter.buildSrt(lines), Charsets.UTF_8)
+            val content = AiSrtWriter.buildSrt(lines, translations, displayMode)
+            if (state == AiSrtTargetState.OWNED && target.isFile &&
+                target.readText(Charsets.UTF_8) == content
+            ) {
+                return@withContext AiSrtWriteResult(
+                    written = true,
+                    path = target.absolutePath,
+                    sha256 = expectedSha256,
+                )
+            }
+            temporary.writeText(
+                content,
+                Charsets.UTF_8,
+            )
             val hash = AiLyricsStore.sha256(temporary)
             AiLyricsStore.atomicReplace(temporary, target)
             AiSrtWriteResult(
@@ -100,6 +115,17 @@ class AiSrtOutput(
                 error = "SRT 写入失败：${error.userMessage()}；内部识别缓存仍已保留",
             )
         }
+    }
+
+    suspend fun currentSha256(audioPath: String): String? = withContext(ioDispatcher) {
+        val target = targetFor(audioPath) ?: return@withContext null
+        if (!target.isFile) null else runCatching { AiLyricsStore.sha256(target) }.getOrNull()
+    }
+
+    suspend fun isKnownGenerated(audioPath: String, knownHashes: Collection<String>): Boolean {
+        if (knownHashes.isEmpty()) return false
+        val actual = currentSha256(audioPath) ?: return false
+        return knownHashes.any { it.equals(actual, ignoreCase = true) }
     }
 
     suspend fun deleteOwned(audioPath: String, expectedSha256: String?): Boolean =

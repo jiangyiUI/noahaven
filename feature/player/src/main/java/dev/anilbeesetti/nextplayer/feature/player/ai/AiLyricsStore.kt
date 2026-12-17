@@ -80,6 +80,8 @@ class AiLyricsStore(
                         snapshot.copy(
                             ownsSrt = existing.ownsSrt,
                             srtSha256 = existing.srtSha256,
+                            srtAutoUpdateApproved = existing.srtAutoUpdateApproved,
+                            srtKnownHashes = existing.srtKnownHashes,
                         )
                     } else {
                         snapshot
@@ -99,12 +101,30 @@ class AiLyricsStore(
         vad: AiVadKind = AiVadKind.SILERO,
         owned: Boolean,
         sha256: String?,
+        autoUpdateApproved: Boolean = owned,
+        knownHashes: List<String>? = null,
     ): Boolean = writeMutex.withLock {
         withContext(ioDispatcher) {
             runCatching {
                 val file = cacheFile(identity, language, vad)
                 val latest = readSnapshotFile(file) ?: return@runCatching false
-                val updated = latest.copy(ownsSrt = owned, srtSha256 = sha256)
+                val updatedHashes = (knownHashes ?: latest.srtKnownHashes)
+                    .plus(sha256.orEmpty())
+                    .filter { it.isNotBlank() }
+                    .distinct()
+                    .takeLast(20)
+                if (latest.ownsSrt == owned && latest.srtSha256 == sha256 &&
+                    latest.srtAutoUpdateApproved == autoUpdateApproved &&
+                    latest.srtKnownHashes == updatedHashes
+                ) {
+                    return@runCatching true
+                }
+                val updated = latest.copy(
+                    ownsSrt = owned,
+                    srtSha256 = sha256,
+                    srtAutoUpdateApproved = autoUpdateApproved,
+                    srtKnownHashes = updatedHashes,
+                )
                 val temporary = File(file.parentFile, "${file.name}.tmp")
                 temporary.writeText(
                     json.encodeToString(AiLyricsSnapshot.serializer(), updated),

@@ -180,7 +180,7 @@ class AiModelManager(
 
     fun requireReady(vad: AiVadKind = AiVadKind.SILERO) {
         if (!isReady()) {
-            throw AiLyricsException("识别模型尚未就绪，请先在歌词设置中下载模型")
+            throw AiLyricsException("识别模型尚未就绪，请先在下方下载模型")
         }
         if (vad == AiVadKind.WHISPER_ASMR && !isWhisperVadReady()) {
             throw AiLyricsException("ASMR VAD 模型尚未下载，请在歌词设置中下载")

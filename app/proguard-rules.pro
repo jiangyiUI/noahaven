@@ -56,3 +56,15 @@
 
 # ONNX Runtime 的 JNI 方法由 native 代码按名称绑定；保留其 Java API 不被混淆/裁剪。
 -keep class ai.onnxruntime.** { *; }
+
+# ML Kit 通过 Firebase ComponentRegistrar 和 Manifest meta-data 反射注册翻译组件。
+-keep class com.google.mlkit.** { *; }
+-keep class dev.anilbeesetti.nextplayer.feature.player.ai.VoxNexusNativeBridge { *; }
+-keep class dev.anilbeesetti.nextplayer.feature.player.ai.VoxNexusMtException { <init>(int, java.lang.String); }
+-keep class com.google.android.gms.internal.mlkit_** { *; }
+-keep class com.google.firebase.components.** { *; }
+-keep class com.google.firebase.inject.** { *; }
+-keep class * implements com.google.firebase.components.ComponentRegistrar { *; }
+-keepclassmembers class * implements com.google.firebase.components.ComponentRegistrar {
+    public <init>();
+}

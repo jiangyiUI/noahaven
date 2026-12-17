@@ -12,6 +12,7 @@ import kotlin.math.min
 internal data class SenseVoiceResult(
     val text: String,
     val tokens: List<AiRawToken>,
+    val spokenLanguage: String? = null,
 )
 
 internal class SenseVoiceOrtRecognizer(
@@ -181,6 +182,11 @@ internal class SenseVoiceOrtRecognizer(
         if (symbols.size <= SENSE_VOICE_META_TOKEN_COUNT) {
             return SenseVoiceResult("", emptyList())
         }
+        val spokenLanguage = tokens.symbol(symbols[0])
+            .trim()
+            .removePrefix("<|")
+            .removeSuffix("|>")
+            .takeIf { it in setOf("zh", "en", "ja", "ko", "yue") }
         val frameShiftSeconds = 0.01f * subsamplingFactor
         val text = StringBuilder()
         val rawTokens = ArrayList<AiRawToken>(symbols.size - SENSE_VOICE_META_TOKEN_COUNT)
@@ -193,7 +199,7 @@ internal class SenseVoiceOrtRecognizer(
                     (frameIndices[index] - SENSE_VOICE_META_TOKEN_COUNT),
             )
         }
-        return SenseVoiceResult(text.toString(), rawTokens)
+        return SenseVoiceResult(text.toString(), rawTokens, spokenLanguage)
     }
 
     private fun languageId(language: String): Int = when (language) {

@@ -6,11 +6,18 @@ import androidx.lifecycle.viewModelScope
 import dev.anilbeesetti.nextplayer.core.data.repository.MediaRepository
 import dev.anilbeesetti.nextplayer.core.data.repository.PreferencesRepository
 import dev.anilbeesetti.nextplayer.core.domain.GetSortedPlaylistUseCase
+import dev.anilbeesetti.nextplayer.core.model.AI_TRANSLATION_ENGINE_IDS
 import dev.anilbeesetti.nextplayer.core.model.LoopMode
+import dev.anilbeesetti.nextplayer.core.model.MEDIA_AI_KIND_MUSIC
+import dev.anilbeesetti.nextplayer.core.model.MEDIA_AI_KIND_VIDEO
 import dev.anilbeesetti.nextplayer.core.model.PlayerPreferences
 import dev.anilbeesetti.nextplayer.core.model.Video
 import dev.anilbeesetti.nextplayer.core.model.VideoContentScale
+import dev.anilbeesetti.nextplayer.core.model.mediaAiSubtitleConfig
 import dev.anilbeesetti.nextplayer.core.ui.base.MviViewModel
+import dev.anilbeesetti.nextplayer.feature.player.ai.AI_TRANSLATION_LANGUAGE_CODES
+import dev.anilbeesetti.nextplayer.feature.player.ai.aiTranslationTargetLanguages
+import dev.anilbeesetti.nextplayer.feature.player.ai.withSupportedTranslationTarget
 import dev.anilbeesetti.nextplayer.feature.player.model.DecoderMode
 import dev.anilbeesetti.nextplayer.feature.player.model.DecoderServiceState
 import dev.anilbeesetti.nextplayer.feature.player.state.SubtitleOptionsEvent
@@ -102,40 +109,114 @@ class PlayerViewModel(
         }
     }
 
-    fun setMusicAiLyricsEnabled(enabled: Boolean) {
-        viewModelScope.launch {
-            preferencesRepository.updateApplicationPreferences { preferences ->
-                if (preferences.musicAiLyricsEnabled == enabled) {
-                    preferences
-                } else {
-                    preferences.copy(musicAiLyricsEnabled = enabled)
-                }
-            }
-        }
+    fun setMusicAiLyricsEnabled(mediaId: String, enabled: Boolean) {
+        updateMediaAiConfig(MEDIA_AI_KIND_MUSIC, mediaId) { it.copy(enabled = enabled) }
     }
 
-    fun setMusicAiLyricsLanguage(language: String) {
+    fun setMusicAiLyricsLanguage(mediaId: String, language: String) {
         if (language !in setOf("auto", "zh", "en", "ja", "ko", "yue")) return
-        viewModelScope.launch {
-            preferencesRepository.updateApplicationPreferences { preferences ->
-                if (preferences.musicAiLyricsLanguage == language) {
-                    preferences
-                } else {
-                    preferences.copy(musicAiLyricsLanguage = language)
-                }
-            }
+        updateMediaAiConfig(MEDIA_AI_KIND_MUSIC, mediaId) { it.copy(language = language) }
+    }
+
+    fun setMusicAiLyricsVad(mediaId: String, vad: String) {
+        if (vad !in setOf("silero", "whisper_asmr")) return
+        updateMediaAiConfig(MEDIA_AI_KIND_MUSIC, mediaId) { it.copy(vad = vad) }
+    }
+
+    fun setVideoAiLyricsEnabled(mediaId: String, enabled: Boolean) {
+        updateMediaAiConfig(MEDIA_AI_KIND_VIDEO, mediaId) { it.copy(enabled = enabled) }
+    }
+
+    fun setVideoAiTranslationEnabled(mediaId: String, enabled: Boolean) {
+        updateMediaAiConfig(MEDIA_AI_KIND_VIDEO, mediaId) {
+            it.copy(translationEnabled = enabled)
         }
     }
 
-    fun setMusicAiLyricsVad(vad: String) {
+    fun setMusicAiTranslationEnabled(mediaId: String, enabled: Boolean) {
+        updateMediaAiConfig(MEDIA_AI_KIND_MUSIC, mediaId) {
+            it.copy(translationEnabled = enabled)
+        }
+    }
+
+    fun setMusicAiTranslationTargetLanguage(mediaId: String, language: String) {
+        if (language !in AI_TRANSLATION_LANGUAGE_CODES && language !in
+            dev.anilbeesetti.nextplayer.feature.player.ai.AI_VOXNEXUS_LANGUAGE_CODES
+        ) {
+            return
+        }
+        updateMediaAiConfig(MEDIA_AI_KIND_MUSIC, mediaId) { it.copy(targetLanguage = language) }
+    }
+
+    fun setMusicAiTranslationEngine(mediaId: String, engineId: String) {
+        if (engineId !in AI_TRANSLATION_ENGINE_IDS) return
+        updateMediaAiConfig(MEDIA_AI_KIND_MUSIC, mediaId) { current ->
+            val supported = aiTranslationTargetLanguages(engineId)
+            current.copy(
+                translationEngine = engineId,
+                targetLanguage = current.targetLanguage.takeIf { it in supported } ?: "zh",
+            )
+        }
+    }
+
+    fun setMusicAiLyricsDisplayMode(mediaId: String, mode: String) {
+        if (mode !in setOf("bilingual", "translation_only", "original_only")) return
+        updateMediaAiConfig(MEDIA_AI_KIND_MUSIC, mediaId) { it.copy(displayMode = mode) }
+    }
+
+    fun setVideoAiTranslationTargetLanguage(mediaId: String, language: String) {
+        if (language !in AI_TRANSLATION_LANGUAGE_CODES && language !in
+            dev.anilbeesetti.nextplayer.feature.player.ai.AI_VOXNEXUS_LANGUAGE_CODES
+        ) {
+            return
+        }
+        updateMediaAiConfig(MEDIA_AI_KIND_VIDEO, mediaId) { it.copy(targetLanguage = language) }
+    }
+
+    fun setVideoAiTranslationEngine(mediaId: String, engineId: String) {
+        if (engineId !in AI_TRANSLATION_ENGINE_IDS) return
+        updateMediaAiConfig(MEDIA_AI_KIND_VIDEO, mediaId) { current ->
+            val supported = aiTranslationTargetLanguages(engineId)
+            current.copy(
+                translationEngine = engineId,
+                targetLanguage = current.targetLanguage.takeIf { it in supported } ?: "zh",
+            )
+        }
+    }
+
+    fun setVideoAiLyricsLanguage(mediaId: String, language: String) {
+        if (language !in setOf("auto", "zh", "en", "ja", "ko", "yue")) return
+        updateMediaAiConfig(MEDIA_AI_KIND_VIDEO, mediaId) { it.copy(language = language) }
+    }
+
+    fun setVideoAiLyricsVad(mediaId: String, vad: String) {
         if (vad !in setOf("silero", "whisper_asmr")) return
+        updateMediaAiConfig(MEDIA_AI_KIND_VIDEO, mediaId) { it.copy(vad = vad) }
+    }
+
+    fun setVideoAiLyricsDisplayMode(mediaId: String, mode: String) {
+        if (mode !in setOf("bilingual", "translation_only", "original_only")) return
+        updateMediaAiConfig(MEDIA_AI_KIND_VIDEO, mediaId) { it.copy(displayMode = mode) }
+    }
+
+    private fun updateMediaAiConfig(
+        kind: String,
+        mediaId: String,
+        transform: (dev.anilbeesetti.nextplayer.core.model.MediaAiSubtitleConfig) ->
+            dev.anilbeesetti.nextplayer.core.model.MediaAiSubtitleConfig,
+    ) {
+        if (mediaId.isBlank()) return
+        val key = dev.anilbeesetti.nextplayer.core.model.mediaAiSubtitleKey(kind, mediaId)
         viewModelScope.launch {
             preferencesRepository.updateApplicationPreferences { preferences ->
-                if (preferences.musicAiLyricsVad == vad) {
-                    preferences
-                } else {
-                    preferences.copy(musicAiLyricsVad = vad)
-                }
+                val current = (
+                    preferences.mediaAiSubtitleConfigs[key]
+                        ?: preferences.mediaAiSubtitleConfig(kind, mediaId)
+                    ).withSupportedTranslationTarget()
+                preferences.copy(
+                    mediaAiSubtitleConfigs = preferences.mediaAiSubtitleConfigs +
+                        (key to transform(current)),
+                )
             }
         }
     }

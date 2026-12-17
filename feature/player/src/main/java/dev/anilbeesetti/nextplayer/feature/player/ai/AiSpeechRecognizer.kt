@@ -68,6 +68,8 @@ internal class AiSpeechRecognizer(
                 tokens = result.tokens,
                 segmentStartMs = startMs,
                 segmentEndMs = endMs,
+                sourceLanguage = result.spokenLanguage
+                    ?: language.takeUnless { it == "auto" },
             )
             for (line in lines) onLine(line)
         }

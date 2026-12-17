@@ -79,8 +79,12 @@ import androidx.compose.runtime.setValue
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import org.koin.compose.koinInject
 import dev.anilbeesetti.nextplayer.feature.player.ai.AiGenerationState
+import dev.anilbeesetti.nextplayer.feature.player.ai.AiLyricsDisplayMode
 import dev.anilbeesetti.nextplayer.feature.player.ai.AiLyricsGenerator
 import dev.anilbeesetti.nextplayer.feature.player.ai.AiModelManager
+import dev.anilbeesetti.nextplayer.feature.player.ai.AiTranslationCoordinator
+import dev.anilbeesetti.nextplayer.feature.player.ai.AiTranslationModelManager
+import dev.anilbeesetti.nextplayer.feature.player.ai.withSupportedTranslationTarget
 import dev.anilbeesetti.nextplayer.feature.player.ai.AiVadKind
 import dev.anilbeesetti.nextplayer.feature.player.ai.aiParamsVersionFor
 import androidx.compose.ui.Alignment
@@ -122,6 +126,7 @@ import dev.anilbeesetti.nextplayer.core.common.extensions.round
 import dev.anilbeesetti.nextplayer.core.media.services.AudioArtwork
 import dev.anilbeesetti.nextplayer.core.model.ApplicationPreferences
 import dev.anilbeesetti.nextplayer.core.model.MediaInfo
+import dev.anilbeesetti.nextplayer.core.model.mediaAiSubtitleConfig
 import dev.anilbeesetti.nextplayer.core.ui.R
 import dev.anilbeesetti.nextplayer.core.ui.designsystem.NextIcons
 import dev.anilbeesetti.nextplayer.core.ui.extensions.copy
@@ -152,9 +157,13 @@ internal fun MusicPlayerScreen(
     seekIncrementMs: Long = 10_000L,
     onLyricsTextSizeChanged: (Int) -> Unit = {},
     onLyricsDelayChanged: (String, Long) -> Unit = { _, _ -> },
-    onAiLyricsEnabledChanged: (Boolean) -> Unit = {},
-    onAiLyricsLanguageChanged: (String) -> Unit = {},
-    onAiLyricsVadChanged: (String) -> Unit = {},
+    onAiLyricsEnabledChanged: (String, Boolean) -> Unit = { _, _ -> },
+    onAiLyricsLanguageChanged: (String, String) -> Unit = { _, _ -> },
+    onAiLyricsVadChanged: (String, String) -> Unit = { _, _ -> },
+    onAiTranslationEnabledChanged: (String, Boolean) -> Unit = { _, _ -> },
+    onAiTranslationTargetChanged: (String, String) -> Unit = { _, _ -> },
+    onAiTranslationEngineChanged: (String, String) -> Unit = { _, _ -> },
+    onAiLyricsDisplayModeChanged: (String, String) -> Unit = { _, _ -> },
     onSelectSubtitle: () -> Unit = {},
     showMinimizeButton: Boolean = true,
     decoderRecoveryState: DecoderRecoveryState = DecoderServiceState().recoveryState,
@@ -166,6 +175,12 @@ internal fun MusicPlayerScreen(
     val isInspection = androidx.compose.ui.platform.LocalInspectionMode.current
     val aiGenerator: AiLyricsGenerator? = if (isInspection) null else koinInject()
     val aiModelManager: AiModelManager? = if (isInspection) null else koinInject()
+    val aiTranslationCoordinator: AiTranslationCoordinator? =
+        if (isInspection) null else koinInject()
+    val aiTranslationModelManager: AiTranslationModelManager? =
+        if (isInspection) null else koinInject()
+    val voxNexusModelManager: dev.anilbeesetti.nextplayer.feature.player.ai.VoxNexusModelManager? =
+        if (isInspection) null else koinInject()
     val aiGenerationState by produceState<AiGenerationState?>(null, aiGenerator) {
         aiGenerator?.state?.collect { value = it }
     }
@@ -181,6 +196,25 @@ internal fun MusicPlayerScreen(
     ) {
         aiModelManager?.state?.collect { value = it }
     }
+    val aiTranslationState by produceState(
+        initialValue = dev.anilbeesetti.nextplayer.feature.player.ai.AiTranslationUiState(),
+        key1 = aiTranslationCoordinator,
+    ) {
+        aiTranslationCoordinator?.state?.collect { value = it }
+    }
+    val aiTranslationModelState by produceState(
+        initialValue = dev.anilbeesetti.nextplayer.feature.player.ai.AiTranslationModelState(),
+        key1 = aiTranslationModelManager,
+    ) {
+        aiTranslationModelManager?.state?.collect { value = it }
+    }
+    val voxNexusModelState by produceState(
+        initialValue = dev.anilbeesetti.nextplayer.feature.player.ai.VoxNexusModelState(),
+        key1 = voxNexusModelManager,
+    ) {
+        voxNexusModelManager?.state?.collect { value = it }
+    }
+    LaunchedEffect(voxNexusModelManager) { voxNexusModelManager?.refresh() }
     val aiScope = rememberCoroutineScope()
     val isTv = remember(context) { context.isTelevision }
     val rootFocusRequester = remember { FocusRequester() }
@@ -249,9 +283,10 @@ internal fun MusicPlayerScreen(
         onDispose { player.removeListener(listener) }
     }
 
-    val mediaId = currentItem?.mediaId.orEmpty()
+    val rawMediaId = currentItem?.mediaId.orEmpty()
     val uriString = currentItem?.localConfiguration?.uri?.toString()
-        ?: mediaId
+        ?: rawMediaId
+    val mediaId = rawMediaId.takeIf { it.isNotBlank() } ?: uriString
     val artworkPath = remember(uriString, mediaId) {
         uriString.takeIf { it.contains("://") || it.startsWith("content:") || it.startsWith("file:") }
             ?: mediaId
@@ -410,17 +445,40 @@ internal fun MusicPlayerScreen(
         selectedSubtitleUri != null -> selectedSubtitleLines
         else -> fileLyricLines
     }
-    val aiEnabled = applicationPreferences.musicAiLyricsEnabled
-    val aiLanguage = applicationPreferences.musicAiLyricsLanguage
-    val aiVad = AiVadKind.fromId(applicationPreferences.musicAiLyricsVad)
+    val aiConfig = applicationPreferences.mediaAiSubtitleConfig(
+        dev.anilbeesetti.nextplayer.core.model.MEDIA_AI_KIND_MUSIC,
+        mediaId,
+    ).withSupportedTranslationTarget()
+    val aiEnabled = aiConfig.enabled
+    val aiLanguage = aiConfig.language
+    val aiVad = AiVadKind.fromId(aiConfig.vad)
+    val aiTranslationEnabled = aiConfig.translationEnabled
+    val aiTranslationTarget = aiConfig.targetLanguage
+    val aiTranslationEngine = aiConfig.translationEngine
+    val aiLyricsDisplayMode = AiLyricsDisplayMode.fromId(aiConfig.displayMode)
+    val effectiveAiDisplayMode = if (aiTranslationEnabled) {
+        aiLyricsDisplayMode
+    } else {
+        AiLyricsDisplayMode.ORIGINAL_ONLY
+    }
     val currentAiLyrics = aiActiveLyrics?.takeIf {
         it.mediaId == mediaId &&
             it.language == aiLanguage &&
             it.audioKey == aiGenerationState?.audioKey &&
             it.snapshot.paramsVersion == aiParamsVersionFor(aiVad)
     }
-    val aiLyricLines = remember(currentAiLyrics) {
-        currentAiLyrics?.let { AiLyricTiming.toMusicLines(it.lines) }.orEmpty()
+    val currentTranslations = aiTranslationState.takeIf {
+        it.mediaId == mediaId && it.targetLanguage == aiTranslationTarget &&
+            it.engineId == aiTranslationEngine
+    }?.translations.orEmpty()
+    val aiLyricLines = remember(currentAiLyrics, currentTranslations, effectiveAiDisplayMode) {
+        currentAiLyrics?.let {
+            AiLyricTiming.toMusicLines(
+                lines = it.lines,
+                translations = currentTranslations,
+                displayMode = effectiveAiDisplayMode,
+            )
+        }.orEmpty()
     }
     val lyricLines = when {
         lyricsDisabled -> emptyList()
@@ -463,6 +521,68 @@ internal fun MusicPlayerScreen(
     }
     LaunchedEffect(mediaId, aiEnabled) {
         if (!aiEnabled && mediaId.isNotBlank()) aiGenerator?.stop(mediaId)
+    }
+    LaunchedEffect(
+        mediaId,
+        resolvedPath,
+        aiEnabled,
+        aiTranslationEnabled,
+        aiLanguage,
+        aiVad,
+        aiTranslationTarget,
+        aiTranslationEngine,
+        progressState.durationMs,
+    ) {
+        val path = resolvedPath
+        if (!aiEnabled || !aiTranslationEnabled || path == null) {
+            aiTranslationCoordinator?.stop()
+            return@LaunchedEffect
+        }
+        aiTranslationCoordinator?.configure(
+            mediaId = mediaId,
+            path = path,
+            durationMs = progressState.durationMs.takeIf { it > 0L } ?: player.duration,
+            recognitionLanguage = aiLanguage,
+            vad = aiVad,
+            targetLanguage = aiTranslationTarget,
+            engineId = aiTranslationEngine,
+            enabled = true,
+            positionMs = player.currentPosition,
+        )
+    }
+    LaunchedEffect(voxNexusModelState.revision) {
+        if (voxNexusModelState.revision > 0L && voxNexusModelState.imported &&
+            aiTranslationEngine == dev.anilbeesetti.nextplayer.core.model.TRANSLATION_ENGINE_VOXNEXUS
+        ) {
+            aiTranslationCoordinator?.retryFailed()
+        }
+    }
+    LaunchedEffect(currentAiLyrics, aiTranslationEnabled, aiTranslationTarget, aiTranslationEngine) {
+        if (aiEnabled && aiTranslationEnabled) {
+            aiTranslationCoordinator?.updateLines(
+                mediaId,
+                currentAiLyrics?.lines.orEmpty(),
+                player.currentPosition,
+            )
+        }
+    }
+    LaunchedEffect(progressState.currentPositionMs, aiTranslationEnabled) {
+        if (aiTranslationEnabled) {
+            aiTranslationCoordinator?.updatePosition(progressState.currentPositionMs)
+        }
+    }
+    LaunchedEffect(aiTranslationTarget, aiTranslationModelState.downloaded) {
+        aiTranslationCoordinator?.onDownloadedModelsChanged(
+            aiTranslationModelState.downloaded,
+        )
+    }
+    LaunchedEffect(mediaId, currentAiLyrics) {
+        if (aiEnabled) {
+            aiGenerator?.updateSrtPresentation(mediaId)
+        }
+    }
+    DisposableEffect(Unit) {
+        onDispose { aiTranslationCoordinator?.stop() }
     }
     LaunchedEffect(progressState.currentPositionMs, mediaId, aiEnabled) {
         if (aiEnabled) {
@@ -583,6 +703,13 @@ internal fun MusicPlayerScreen(
                     },
                     player = player,
                     aiState = currentAiGeneration,
+                    aiTranslationStatus = aiTranslationState.takeIf {
+                        it.mediaId == mediaId && it.targetLanguage == aiTranslationTarget
+                    },
+                    onRetryTranslation = { aiTranslationCoordinator?.retryFailed() },
+                    onDownloadTranslationLanguage = { language ->
+                        aiTranslationModelManager?.download(language)
+                    },
                     aiIntervals = currentAiLyrics?.snapshot?.intervals.orEmpty()
                         .map { it.startMs to it.endMs },
                     onRetryAi = {
@@ -640,22 +767,62 @@ internal fun MusicPlayerScreen(
             language = aiLanguage,
             vad = aiVad.id,
             modelState = aiModelState,
-            onEnabledChanged = onAiLyricsEnabledChanged,
-            onLanguageChanged = onAiLyricsLanguageChanged,
-            onVadChanged = onAiLyricsVadChanged,
+            translationEnabled = aiTranslationEnabled,
+            recognitionLanguage = aiLanguage,
+            translationTarget = aiTranslationTarget,
+            translationEngine = aiTranslationEngine,
+            displayMode = aiLyricsDisplayMode,
+            translationModelState = aiTranslationModelState,
+            voxNexusModelState = voxNexusModelState,
+            missingTranslationModels = aiTranslationState.takeIf {
+                it.mediaId == mediaId && it.targetLanguage == aiTranslationTarget &&
+                    it.engineId == aiTranslationEngine
+            }?.missingModels.orEmpty(),
+            onTranslationEnabledChanged = { onAiTranslationEnabledChanged(mediaId, it) },
+            onTranslationTargetChanged = { onAiTranslationTargetChanged(mediaId, it) },
+            onTranslationEngineChanged = { onAiTranslationEngineChanged(mediaId, it) },
+            onImportVoxNexusModel = { uri -> voxNexusModelManager?.importModel(uri) },
+            onDownloadVoxNexusModel = { sourceId -> voxNexusModelManager?.downloadModel(sourceId) },
+            onCancelVoxNexusDownload = { voxNexusModelManager?.cancelOperation() },
+            onDeleteVoxNexusModel = { voxNexusModelManager?.deleteModel() },
+            onDisplayModeChanged = { onAiLyricsDisplayModeChanged(mediaId, it) },
+            onRefreshTranslationModels = { aiTranslationModelManager?.refresh() },
+            onDownloadTranslationModel = { language ->
+                aiTranslationModelManager?.download(language)
+            },
+            onDeleteTranslationModel = { language ->
+                aiTranslationModelManager?.delete(language)
+            },
+            onRetryTranslation = { aiTranslationCoordinator?.retryFailed() },
+            onEnabledChanged = { onAiLyricsEnabledChanged(mediaId, it) },
+            onLanguageChanged = { onAiLyricsLanguageChanged(mediaId, it) },
+            onVadChanged = { onAiLyricsVadChanged(mediaId, it) },
             onDownload = { aiModelManager?.startDownload() },
             onCancelDownload = { aiModelManager?.cancelDownload() },
             onDownloadWhisperVad = { aiModelManager?.startWhisperVadDownload() },
             onCancelWhisperVadDownload = { aiModelManager?.cancelWhisperVadDownload() },
             onDeleteModel = {
                 aiGenerator?.stop()
+                aiTranslationCoordinator?.stop()
                 aiScope.launch { aiModelManager?.deleteModel() }
             },
             onClearSongCache = {
                 aiScope.launch {
                     val path = resolvedPath
+                    aiTranslationCoordinator?.stopAndWait(mediaId)
                     val cleared = aiGenerator?.clearCurrentCache(mediaId, aiLanguage) == true
                     if (cleared && aiEnabled && path != null) {
+                        aiTranslationCoordinator?.configure(
+                            mediaId = mediaId,
+                            path = path,
+                            durationMs = progressState.durationMs,
+                            recognitionLanguage = aiLanguage,
+                            vad = aiVad,
+                            targetLanguage = aiTranslationTarget,
+                            engineId = aiTranslationEngine,
+                            enabled = aiTranslationEnabled,
+                            positionMs = player.currentPosition,
+                        )
                         aiGenerator?.retry(
                             mediaId = mediaId,
                             path = path,

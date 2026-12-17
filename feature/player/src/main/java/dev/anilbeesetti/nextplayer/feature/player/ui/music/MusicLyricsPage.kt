@@ -41,8 +41,6 @@ import androidx.compose.foundation.clickable
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.foundation.lazy.rememberLazyListState
-import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.rounded.AutoAwesome
 import androidx.compose.material3.FilledIconButton
 import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.TextButton
@@ -80,6 +78,8 @@ import androidx.media3.common.util.UnstableApi
 import dev.anilbeesetti.nextplayer.core.ui.R
 import dev.anilbeesetti.nextplayer.core.ui.designsystem.NextIcons
 import dev.anilbeesetti.nextplayer.feature.player.ai.AiGenerationState
+import dev.anilbeesetti.nextplayer.feature.player.ai.AiTranslationUiState
+import dev.anilbeesetti.nextplayer.feature.player.ai.aiTranslationLanguageName
 
 @OptIn(UnstableApi::class)
 @Composable
@@ -103,7 +103,10 @@ internal fun MusicLyricsPage(
     onPlayPauseClick: () -> Unit,
     player: androidx.media3.common.Player,
     aiState: AiGenerationState? = null,
+    aiTranslationStatus: AiTranslationUiState? = null,
     onRetryAi: () -> Unit = {},
+    onRetryTranslation: () -> Unit = {},
+    onDownloadTranslationLanguage: (String) -> Unit = {},
     aiIntervals: List<Pair<Long, Long>> = emptyList(),
 ) {
     val listState = rememberLazyListState()
@@ -164,7 +167,7 @@ internal fun MusicLyricsPage(
                         description = stringResource(R.string.music_ai_title),
                     ) {
                         Icon(
-                            imageVector = Icons.Rounded.AutoAwesome,
+                            imageVector = NextIcons.SmartButton,
                             contentDescription = null,
                             modifier = Modifier.size(22.dp),
                         )
@@ -209,6 +212,13 @@ internal fun MusicLyricsPage(
                     onRetry = onRetryAi,
                 )
             }
+            if (aiTranslationStatus != null) {
+                AiTranslationStatus(
+                    state = aiTranslationStatus,
+                    onRetry = onRetryTranslation,
+                    onDownloadLanguage = onDownloadTranslationLanguage,
+                )
+            }
             if (lines.isEmpty()) {
                 Box(
                     modifier = Modifier
@@ -232,7 +242,7 @@ internal fun MusicLyricsPage(
                         .lyricsEdgeFade(),
                 ) {
                     val halfViewport = maxHeight / 2
-                    LaunchedEffect(lines, activeIndex) {
+                    LaunchedEffect(activeIndex, lines.size) {
                         if (activeIndex >= 0) {
                             // Two leading placeholders keep the active lyric at the third row.
                             listState.animateScrollToItem(activeIndex, 12)
@@ -284,12 +294,7 @@ internal fun MusicLyricsPage(
                             val avoidsPlayButton = lineBounds != null &&
                                 playButtonBounds != null &&
                                 lineBounds!!.overlaps(playButtonBounds!!)
-                            Text(
-                                text = line.text,
-                                textAlign = TextAlign.Start,
-                                fontSize = (textSizeSp * fontScale).sp,
-                                fontWeight = if (isActive) FontWeight.SemiBold else FontWeight.Normal,
-                                color = textColor.copy(alpha = contentAlpha),
+                            Column(
                                 modifier = Modifier
                                     .fillMaxWidth()
                                     .onGloballyPositioned { coordinates ->
@@ -309,7 +314,31 @@ internal fun MusicLyricsPage(
                                         top = 12.dp,
                                         bottom = 12.dp,
                                     ),
-                            )
+                            ) {
+                                Text(
+                                    text = line.text,
+                                    textAlign = TextAlign.Start,
+                                    fontSize = (textSizeSp * fontScale).sp,
+                                    fontWeight = if (isActive) {
+                                        FontWeight.SemiBold
+                                    } else {
+                                        FontWeight.Normal
+                                    },
+                                    color = textColor.copy(alpha = contentAlpha),
+                                )
+                                if (line.secondaryText != null) {
+                                    Spacer(Modifier.height(4.dp))
+                                    Text(
+                                        text = line.secondaryText,
+                                        textAlign = TextAlign.Start,
+                                        fontSize = (textSizeSp * fontScale * 0.72f).sp,
+                                        fontWeight = FontWeight.Normal,
+                                        color = MaterialTheme.colorScheme.onSurfaceVariant.copy(
+                                            alpha = contentAlpha * 0.82f,
+                                        ),
+                                    )
+                                }
+                            }
                         }
                     }
                 }
@@ -344,6 +373,72 @@ internal fun MusicLyricsPage(
                     .fillMaxSize()
                     .padding(13.dp),
             )
+        }
+    }
+}
+
+@Composable
+private fun AiTranslationStatus(
+    state: AiTranslationUiState,
+    onRetry: () -> Unit,
+    onDownloadLanguage: (String) -> Unit,
+) {
+    val targetMissing = state.targetLanguage in state.missingModels
+    val missingNames = (if (targetMissing) setOf(state.targetLanguage) else state.missingModels)
+        .sorted()
+        .joinToString("、") { aiTranslationLanguageName(it) }
+    val sourceMissing = state.missingModels - state.targetLanguage
+    val sourceNames = sourceMissing.sorted()
+        .joinToString("、") { aiTranslationLanguageName(it) }
+    val message = when {
+        state.waitingForModel -> stringResource(
+            R.string.music_ai_translation_waiting_model,
+            missingNames,
+        )
+        state.running -> stringResource(
+            R.string.music_ai_translation_progress,
+            state.completed,
+            state.total,
+        )
+        sourceMissing.isNotEmpty() -> stringResource(
+            R.string.music_ai_translation_missing_sources,
+            sourceNames,
+        )
+        state.error != null -> state.error
+        else -> null
+    } ?: return
+    val downloadLanguage = when {
+        state.waitingForModel && targetMissing -> state.targetLanguage
+        sourceMissing.size == 1 -> sourceMissing.first()
+        else -> null
+    }
+    Row(
+        modifier = Modifier
+            .fillMaxWidth()
+            .padding(start = 24.dp, end = 24.dp, bottom = 4.dp),
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        Text(
+            text = message,
+            style = MaterialTheme.typography.bodySmall,
+            color = if (state.error != null && !state.waitingForModel) {
+                MaterialTheme.colorScheme.error
+            } else {
+                MaterialTheme.colorScheme.onSurfaceVariant
+            },
+            modifier = Modifier.weight(1f),
+        )
+        when {
+            downloadLanguage != null -> TextButton(
+                onClick = { onDownloadLanguage(downloadLanguage) },
+            ) {
+                Text(stringResource(R.string.music_ai_translation_download))
+            }
+
+            state.waitingForModel || sourceMissing.isNotEmpty() -> Unit
+            state.error != null -> TextButton(onClick = onRetry) {
+                Text(stringResource(R.string.music_ai_retry))
+            }
         }
     }
 }

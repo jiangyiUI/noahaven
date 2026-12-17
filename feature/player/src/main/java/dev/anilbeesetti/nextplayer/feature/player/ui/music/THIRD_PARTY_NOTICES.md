@@ -57,6 +57,24 @@ SenseVoice MIT License:
     OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
     SOFTWARE.
 
+## ML Kit on-device translation
+
+The optional AI subtitle translation uses Google ML Kit Translate (`com.google.mlkit:translate:17.0.3`)
+and its Google Play services dependencies. Translation does not require an API key and, after the
+selected language pack has been downloaded, translation itself runs on-device without a network
+connection. Language packs are about 30 MB each and are downloaded and managed through ML Kit /
+Google Play services; availability of that model-download service depends on the device, region and
+network. The app does not add an online translation fallback or send subtitle text to a translation
+server operated by this project.
+
+- ML Kit translation documentation and model terms:
+  https://developers.google.com/ml-kit/language/translation
+- ML Kit terms and privacy:
+  https://developers.google.com/ml-kit/terms
+  https://policies.google.com/privacy
+- Google Play services terms:
+  https://developers.google.com/android/guides/overview
+
 ## HuTune
 
 The music now-playing, lyrics, song-information and wavy-seek-bar code in this package

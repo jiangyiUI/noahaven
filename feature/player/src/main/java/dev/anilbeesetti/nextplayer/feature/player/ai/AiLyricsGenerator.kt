@@ -33,6 +33,7 @@ class AiLyricsGenerator(
     private val context: Context,
     private val modelManager: AiModelManager,
     private val store: AiLyricsStore,
+    private val translationStore: AiTranslationStore,
     private val srtOutput: AiSrtOutput,
     @Named(DiQualifiers.IO_DISPATCHER) private val ioDispatcher: CoroutineDispatcher,
     @Named(DiQualifiers.APPLICATION_SCOPE) private val applicationScope: CoroutineScope,
@@ -54,6 +55,7 @@ class AiLyricsGenerator(
     @Volatile private var latestPositionMs = 0L
     @Volatile private var overwriteMode = OverwriteMode.ASK
     @Volatile private var srtDeletedByUser = false
+    private var srtPresentationJob: Job? = null
     private var runResources: RunResources? = null
 
     private class RunResources(
@@ -107,6 +109,8 @@ class AiLyricsGenerator(
         latestPositionMs = positionMs.coerceIn(0L, identity.durationMs)
         overwriteMode = OverwriteMode.ASK
         srtDeletedByUser = false
+        srtPresentationJob?.cancel()
+        srtPresentationJob = null
         blockJob?.cancel()
         runJob?.cancel()
         _lyrics.value = null
@@ -127,7 +131,19 @@ class AiLyricsGenerator(
                 try {
                     modelManager.requireReady(vad)
                     val saved = store.load(identity, language, vad)
-                    var snapshot = saved ?: AiLyricsSnapshot(
+                    var snapshot = saved?.let { restored ->
+                        // 兼容旧缓存：曾经记录为自有 SRT，也视为用户已允许后续更新。
+                        if (restored.ownsSrt && !restored.srtAutoUpdateApproved) {
+                            restored.copy(
+                                srtAutoUpdateApproved = true,
+                                srtKnownHashes = (
+                                    restored.srtKnownHashes + restored.srtSha256.orEmpty()
+                                    ).filter { it.isNotBlank() }.distinct().takeLast(20),
+                            )
+                        } else {
+                            restored
+                        }
+                    } ?: AiLyricsSnapshot(
                         audioPath = identity.path,
                         fileSize = identity.fileSize,
                         modifiedAt = identity.modifiedAt,
@@ -136,6 +152,17 @@ class AiLyricsGenerator(
                         language = language,
                         paramsVersion = aiParamsVersionFor(vad),
                     )
+                    if (snapshot.srtAutoUpdateApproved) {
+                        overwriteMode = OverwriteMode.APPROVED
+                        store.setSrtOwnership(
+                            identity = identity,
+                            language = language,
+                            vad = vad,
+                            owned = snapshot.ownsSrt,
+                            sha256 = snapshot.srtSha256,
+                            autoUpdateApproved = true,
+                        )
+                    }
                     publishSnapshot(mediaId, identity, language, snapshot)
                     updateProgress(mediaId, identity, snapshot, "正在加载识别模型")
 
@@ -222,6 +249,8 @@ class AiLyricsGenerator(
                             intervals = mergedIntervals,
                             ownsSrt = latestOwnership?.ownsSrt ?: snapshot.ownsSrt,
                             srtSha256 = latestOwnership?.srtSha256 ?: snapshot.srtSha256,
+                            srtAutoUpdateApproved = latestOwnership?.srtAutoUpdateApproved
+                                ?: snapshot.srtAutoUpdateApproved,
                         )
                         val savedResult = store.save(snapshot, language, vad)
                         if (savedResult.isFailure) {
@@ -250,7 +279,7 @@ class AiLyricsGenerator(
                                 snapshot.intervals,
                                 identity.durationMs,
                             ),
-                            message = if (complete) "全曲识别完成" else "已暂停在当前进度",
+                            message = if (complete) "识别完成" else "已暂停在当前进度",
                             error = null,
                         )
                         if (complete) {
@@ -333,6 +362,8 @@ class AiLyricsGenerator(
         activeLanguage = ""
         activeVad = AiVadKind.SILERO
         currentIdentity = null
+        srtPresentationJob?.cancel()
+        srtPresentationJob = null
         _lyrics.value = null
         _state.value = AiGenerationState()
         releaseAllRunResources()
@@ -358,7 +389,12 @@ class AiLyricsGenerator(
                     if (!isCurrent(requestGeneration, mediaId)) return@withLock
                     applySrtResult(mediaId, result)
                     if (result.written) {
-                        markSrtWritten(mediaId, active.language, result.sha256)
+                        markSrtWritten(
+                            mediaId = mediaId,
+                            language = active.language,
+                            hash = result.sha256,
+                            autoUpdateApproved = true,
+                        )
                     }
                 }
             }
@@ -373,6 +409,7 @@ class AiLyricsGenerator(
             stop(mediaId)
             job?.join()
             store.clear(identity)
+            translationStore.clear(identity)
         }
 
     suspend fun deleteOwnedSrt(mediaId: String): Boolean = srtMutex.withLock {
@@ -393,9 +430,14 @@ class AiLyricsGenerator(
                 vad = activeVad,
                 owned = false,
                 sha256 = null,
+                autoUpdateApproved = false,
             )
             if (active != null) {
-                val updated = active.snapshot.copy(ownsSrt = false, srtSha256 = null)
+                val updated = active.snapshot.copy(
+                    ownsSrt = false,
+                    srtSha256 = null,
+                    srtAutoUpdateApproved = false,
+                )
                 _lyrics.value = active.copy(snapshot = updated)
             }
         }
@@ -410,14 +452,22 @@ class AiLyricsGenerator(
         myGeneration: Long,
         force: Boolean = false,
     ) {
-        if (!force && snapshot.lines.isEmpty()) return
+        // 空快照不能创建 0 字节 SRT，更不能在用户确认后覆盖已有同名字幕。
+        if (snapshot.lines.isEmpty()) return
         if (overwriteMode == OverwriteMode.DECLINED || srtDeletedByUser) return
         srtMutex.withLock {
             if (!isCurrent(myGeneration, mediaId)) return
             if (overwriteMode == OverwriteMode.DECLINED || srtDeletedByUser) return
-            val targetState = srtOutput.inspect(identity.path, snapshot.srtSha256)
+            val latestSnapshot = _lyrics.value
+                ?.takeIf { it.mediaId == mediaId }
+                ?.snapshot
+                ?: snapshot
+            if (latestSnapshot.lines.isEmpty()) return
+            val targetState = srtOutput.inspect(identity.path, latestSnapshot.srtSha256)
+            val knownGenerated = latestSnapshot.srtAutoUpdateApproved &&
+                srtOutput.isKnownGenerated(identity.path, latestSnapshot.srtKnownHashes)
             if (targetState == AiSrtTargetState.FOREIGN &&
-                overwriteMode != OverwriteMode.APPROVED
+                overwriteMode != OverwriteMode.APPROVED && !knownGenerated
             ) {
                 _state.value = _state.value.copy(requiresOverwriteConfirmation = true)
                 return
@@ -431,8 +481,8 @@ class AiLyricsGenerator(
             val result = srtOutput.write(
                 audioPath = identity.path,
                 lines = snapshot.lines,
-                overwriteForeign = overwriteMode == OverwriteMode.APPROVED,
-                expectedSha256 = snapshot.srtSha256,
+                overwriteForeign = overwriteMode == OverwriteMode.APPROVED || knownGenerated,
+                expectedSha256 = latestSnapshot.srtSha256,
             )
             if (isCurrent(myGeneration, mediaId)) applySrtResult(mediaId, result)
             if (result.written && isCurrent(myGeneration, mediaId)) {
@@ -441,12 +491,63 @@ class AiLyricsGenerator(
         }
     }
 
-    private suspend fun markSrtWritten(mediaId: String, language: String, hash: String?) {
+    /** 识别结果有更新时重写同名 SRT；文件始终只包含识别原文，译文只在播放器内实时叠加。 */
+    fun updateSrtPresentation(mediaId: String) {
+        if (mediaId != activeMediaId) return
+        val identity = currentIdentity ?: return
+        val requestGeneration = generation
+        srtPresentationJob?.cancel()
+        srtPresentationJob = applicationScope.launch(ioDispatcher) {
+            kotlinx.coroutines.delay(900L)
+            if (!isCurrent(requestGeneration, mediaId)) return@launch
+            val active = _lyrics.value?.takeIf { it.mediaId == mediaId } ?: return@launch
+            writeSrtIfAllowed(
+                mediaId = mediaId,
+                identity = identity,
+                language = active.language,
+                snapshot = active.snapshot,
+                myGeneration = requestGeneration,
+                force = true,
+            )
+        }
+    }
+
+    private suspend fun markSrtWritten(
+        mediaId: String,
+        language: String,
+        hash: String?,
+        autoUpdateApproved: Boolean = overwriteMode == OverwriteMode.APPROVED,
+    ) {
         val identity = currentIdentity?.takeIf { mediaId == activeMediaId } ?: return
-        store.setSrtOwnership(identity, language, activeVad, owned = true, sha256 = hash)
         val active = _lyrics.value?.takeIf { it.mediaId == mediaId } ?: return
-        val updated = active.snapshot.copy(ownsSrt = true, srtSha256 = hash)
-        _lyrics.value = active.copy(snapshot = updated)
+        val knownHashes = (active.snapshot.srtKnownHashes + hash.orEmpty())
+            .filter { it.isNotBlank() }
+            .distinct()
+            .takeLast(20)
+        val unchanged = active.snapshot.ownsSrt &&
+            active.snapshot.srtSha256 == hash &&
+            active.snapshot.srtAutoUpdateApproved == autoUpdateApproved &&
+            active.snapshot.srtKnownHashes == knownHashes
+        store.setSrtOwnership(
+            identity,
+            language,
+            activeVad,
+            owned = true,
+            sha256 = hash,
+            autoUpdateApproved = autoUpdateApproved,
+            knownHashes = knownHashes,
+        )
+        // 即使归属 JSON 暂时写盘失败，也保留内存中的最新 hash，避免把刚写入的自有 SRT
+        // 误判为外部文件；下次 SRT 更新仍会调用 setSrtOwnership 重试持久化。
+        if (!unchanged) {
+            val updated = active.snapshot.copy(
+                ownsSrt = true,
+                srtSha256 = hash,
+                srtAutoUpdateApproved = autoUpdateApproved,
+                srtKnownHashes = knownHashes,
+            )
+            _lyrics.value = active.copy(snapshot = updated)
+        }
     }
 
     private fun applySrtResult(mediaId: String, result: AiSrtWriteResult) {

@@ -1,5 +1,10 @@
 import org.jetbrains.kotlin.gradle.dsl.JvmTarget
 
+// 放入预编译包后自动启用；未放入时保持工程可同步、可编译，仅 VoxNexus 选项不可用。
+val voxNexusPrebuilt = file(
+    "src/main/cpp/voxnexus/arm64-v8a/include/voxnexus-mt.h",
+).exists() && file("src/main/cpp/voxnexus/arm64-v8a/lib/libvoxnexus-mt.so").exists()
+
 plugins {
     alias(libs.plugins.androidLibrary)
     alias(libs.plugins.koin.compiler)
@@ -14,6 +19,14 @@ android {
     defaultConfig {
         minSdk = libs.versions.android.minSdk.get().toInt()
         testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
+        if (voxNexusPrebuilt) {
+            externalNativeBuild {
+                cmake {
+                    // 官方库按 Android 9 (API 28) 构建；低版本不会加载这份可选引擎。
+                    arguments += "-DANDROID_PLATFORM=android-28"
+                }
+            }
+        }
     }
 
     compileOptions {
@@ -24,6 +37,23 @@ android {
     buildFeatures {
         viewBinding = true
         compose = true
+    }
+
+    if (voxNexusPrebuilt) {
+        externalNativeBuild {
+            cmake {
+                path = file("src/main/cpp/CMakeLists.txt")
+                version = "3.22.1"
+            }
+        }
+    }
+
+    sourceSets {
+        getByName("main") {
+            if (voxNexusPrebuilt) {
+                jniLibs.srcDir("src/main/cpp/voxnexus/jniLibs")
+            }
+        }
     }
 
     testOptions {
@@ -83,6 +113,9 @@ dependencies {
 
     // SenseVoice 识别与 Silero / Whisper-VAD 均在设备端通过 ONNX Runtime 推理。
     implementation("com.microsoft.onnxruntime:onnxruntime-android:1.21.0")
+
+    // ML Kit 端侧翻译：免 API Key，语言包按需下载，下载后可离线翻译。
+    implementation("com.google.mlkit:translate:17.0.3")
 
     // Koin
     implementation(libs.koin.android)

@@ -24,11 +24,13 @@ internal object AiLyricsTimeline {
         tokens: List<AiRawToken>,
         segmentStartMs: Long,
         segmentEndMs: Long,
+        sourceLanguage: String? = null,
     ): AiLyricLine? = normalizeRecognitionLines(
         rawText = rawText,
         tokens = tokens,
         segmentStartMs = segmentStartMs,
         segmentEndMs = segmentEndMs,
+        sourceLanguage = sourceLanguage,
     ).firstOrNull()
 
     /**
@@ -41,6 +43,7 @@ internal object AiLyricsTimeline {
         tokens: List<AiRawToken>,
         segmentStartMs: Long,
         segmentEndMs: Long,
+        sourceLanguage: String? = null,
     ): List<AiLyricLine> {
         val start = segmentStartMs.coerceAtLeast(0L)
         val end = segmentEndMs.coerceAtLeast(start + 1L)
@@ -109,6 +112,7 @@ internal object AiLyricsTimeline {
                 segmentStartMs = start,
                 segmentEndMs = end,
                 isLast = index == groups.lastIndex,
+                sourceLanguage = sourceLanguage,
             )
             if (line != null) lines += line
         }
@@ -177,6 +181,7 @@ internal object AiLyricsTimeline {
         segmentStartMs: Long,
         segmentEndMs: Long,
         isLast: Boolean,
+        sourceLanguage: String? = null,
     ): AiLyricLine? {
         val processed = ArrayList<AiLyricToken>(tokens)
         if (processed.isEmpty()) return null
@@ -207,6 +212,7 @@ internal object AiLyricsTimeline {
             endMs = lineEnd,
             text = text,
             tokens = processed.filter { it.text.isNotEmpty() },
+            sourceLanguage = sourceLanguage,
         )
     }
 
