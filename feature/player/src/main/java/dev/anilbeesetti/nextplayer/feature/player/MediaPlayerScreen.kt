@@ -93,6 +93,7 @@ fun MediaPlayerScreen(viewModel: PlayerViewModel, player: Player?, api: PlayerAp
         onAiLyricsEnabledChanged = viewModel::setMusicAiLyricsEnabled,
         onAiLyricsLanguageChanged = viewModel::setMusicAiLyricsLanguage,
         onAiLyricsVadChanged = viewModel::setMusicAiLyricsVad,
+        onAiLyricsModelChanged = viewModel::setMusicAiLyricsModel,
         onAiTranslationEnabledChanged = viewModel::setMusicAiTranslationEnabled,
         onAiTranslationTargetChanged = viewModel::setMusicAiTranslationTargetLanguage,
         onAiTranslationEngineChanged = viewModel::setMusicAiTranslationEngine,
@@ -101,6 +102,7 @@ fun MediaPlayerScreen(viewModel: PlayerViewModel, player: Player?, api: PlayerAp
         onVideoAiTranslationEnabledChanged = viewModel::setVideoAiTranslationEnabled,
         onVideoAiLanguageChanged = viewModel::setVideoAiLyricsLanguage,
         onVideoAiVadChanged = viewModel::setVideoAiLyricsVad,
+        onVideoAiModelChanged = viewModel::setVideoAiLyricsModel,
         onVideoAiTargetChanged = viewModel::setVideoAiTranslationTargetLanguage,
         onVideoAiEngineChanged = viewModel::setVideoAiTranslationEngine,
         onVideoAiDisplayModeChanged = viewModel::setVideoAiLyricsDisplayMode,
@@ -122,6 +124,7 @@ internal fun MediaPlayerContent(
     onAiLyricsEnabledChanged: (String, Boolean) -> Unit = { _, _ -> },
     onAiLyricsLanguageChanged: (String, String) -> Unit = { _, _ -> },
     onAiLyricsVadChanged: (String, String) -> Unit = { _, _ -> },
+    onAiLyricsModelChanged: (String, String) -> Unit = { _, _ -> },
     onAiTranslationEnabledChanged: (String, Boolean) -> Unit = { _, _ -> },
     onAiTranslationTargetChanged: (String, String) -> Unit = { _, _ -> },
     onAiTranslationEngineChanged: (String, String) -> Unit = { _, _ -> },
@@ -130,6 +133,7 @@ internal fun MediaPlayerContent(
     onVideoAiTranslationEnabledChanged: (String, Boolean) -> Unit = { _, _ -> },
     onVideoAiLanguageChanged: (String, String) -> Unit = { _, _ -> },
     onVideoAiVadChanged: (String, String) -> Unit = { _, _ -> },
+    onVideoAiModelChanged: (String, String) -> Unit = { _, _ -> },
     onVideoAiTargetChanged: (String, String) -> Unit = { _, _ -> },
     onVideoAiEngineChanged: (String, String) -> Unit = { _, _ -> },
     onVideoAiDisplayModeChanged: (String, String) -> Unit = { _, _ -> },
@@ -163,6 +167,7 @@ internal fun MediaPlayerContent(
                 onAiLyricsEnabledChanged = onAiLyricsEnabledChanged,
                 onAiLyricsLanguageChanged = onAiLyricsLanguageChanged,
                 onAiLyricsVadChanged = onAiLyricsVadChanged,
+                onAiLyricsModelChanged = onAiLyricsModelChanged,
                 onAiTranslationEnabledChanged = onAiTranslationEnabledChanged,
                 onAiTranslationTargetChanged = onAiTranslationTargetChanged,
                 onAiTranslationEngineChanged = onAiTranslationEngineChanged,
@@ -251,6 +256,8 @@ internal fun MediaPlayerContent(
     val aiEnabled = aiConfig.enabled
     val aiLanguage = aiConfig.language
     val aiVad = AiVadKind.fromId(aiConfig.vad)
+    val aiModelId = dev.anilbeesetti.nextplayer.feature.player.ai.AiModelCatalog
+        .resolve(aiConfig.model).id
     val aiTranslationEnabled = aiConfig.translationEnabled
     val aiTranslationTarget = aiConfig.targetLanguage
     val aiTranslationEngine = aiConfig.translationEngine
@@ -281,6 +288,7 @@ internal fun MediaPlayerContent(
         translationEnabled = aiTranslationEnabled,
         language = aiLanguage,
         vad = aiVad,
+        modelId = aiModelId,
         targetLanguage = aiTranslationTarget,
         translationEngine = aiTranslationEngine,
         modelRevision = voxNexusModelState.revision,
@@ -425,6 +433,7 @@ internal fun MediaPlayerContent(
             enabled = aiEnabled,
             language = aiLanguage,
             vad = aiVad.id,
+            modelId = aiModelId,
             modelState = aiSession.modelState,
             isVideo = true,
             translationEnabled = aiTranslationEnabled,
@@ -454,14 +463,17 @@ internal fun MediaPlayerContent(
             onEnabledChanged = { onVideoAiLyricsEnabledChanged(aiMediaId, it) },
             onLanguageChanged = { onVideoAiLanguageChanged(aiMediaId, it) },
             onVadChanged = { onVideoAiVadChanged(aiMediaId, it) },
-            onDownload = { aiModelManager?.startDownload() },
-            onCancelDownload = { aiModelManager?.cancelDownload() },
+            onModelChanged = { onVideoAiModelChanged(aiMediaId, it) },
+            onDownloadModel = { aiModelManager?.startDownload(it) },
+            onCancelModelDownload = { aiModelManager?.cancelDownload(it) },
             onDownloadWhisperVad = { aiModelManager?.startWhisperVadDownload() },
             onCancelWhisperVadDownload = { aiModelManager?.cancelWhisperVadDownload() },
-            onDeleteModel = {
+            onDownloadFsmnVad = { aiModelManager?.startFsmnVadDownload() },
+            onCancelFsmnVadDownload = { aiModelManager?.cancelFsmnVadDownload() },
+            onDeleteModel = { deletedModelId ->
                 aiGenerator?.stop()
                 aiTranslationCoordinator?.stop()
-                aiScope.launch { aiModelManager?.deleteModel() }
+                aiScope.launch { aiModelManager?.deleteModel(deletedModelId) }
             },
             onClearSongCache = {
                 aiScope.launch {
@@ -492,6 +504,7 @@ internal fun MediaPlayerContent(
                             positionMs = player.currentPosition,
                             language = aiLanguage,
                             vad = aiVad,
+                            modelId = aiModelId,
                         )
                     }
                 }

@@ -119,8 +119,17 @@ class PlayerViewModel(
     }
 
     fun setMusicAiLyricsVad(mediaId: String, vad: String) {
-        if (vad !in setOf("silero", "whisper_asmr")) return
+        if (dev.anilbeesetti.nextplayer.feature.player.ai.AiVadKind.entries.none { it.id == vad }) {
+            return
+        }
         updateMediaAiConfig(MEDIA_AI_KIND_MUSIC, mediaId) { it.copy(vad = vad) }
+    }
+
+    fun setMusicAiLyricsModel(mediaId: String, modelId: String) {
+        if (dev.anilbeesetti.nextplayer.feature.player.ai.AiModelCatalog.find(modelId) == null) {
+            return
+        }
+        updateMediaAiConfig(MEDIA_AI_KIND_MUSIC, mediaId) { it.copy(model = modelId) }
     }
 
     fun setVideoAiLyricsEnabled(mediaId: String, enabled: Boolean) {
@@ -190,8 +199,17 @@ class PlayerViewModel(
     }
 
     fun setVideoAiLyricsVad(mediaId: String, vad: String) {
-        if (vad !in setOf("silero", "whisper_asmr")) return
+        if (dev.anilbeesetti.nextplayer.feature.player.ai.AiVadKind.entries.none { it.id == vad }) {
+            return
+        }
         updateMediaAiConfig(MEDIA_AI_KIND_VIDEO, mediaId) { it.copy(vad = vad) }
+    }
+
+    fun setVideoAiLyricsModel(mediaId: String, modelId: String) {
+        if (dev.anilbeesetti.nextplayer.feature.player.ai.AiModelCatalog.find(modelId) == null) {
+            return
+        }
+        updateMediaAiConfig(MEDIA_AI_KIND_VIDEO, mediaId) { it.copy(model = modelId) }
     }
 
     fun setVideoAiLyricsDisplayMode(mediaId: String, mode: String) {

@@ -57,6 +57,9 @@
 # ONNX Runtime 的 JNI 方法由 native 代码按名称绑定；保留其 Java API 不被混淆/裁剪。
 -keep class ai.onnxruntime.** { *; }
 
+# sherpa-onnx 的 JNI 方法与 Kotlin 配置类由 native 代码按名称访问；保留其 API。
+-keep class com.k2fsa.sherpa.onnx.** { *; }
+
 # ML Kit 通过 Firebase ComponentRegistrar 和 Manifest meta-data 反射注册翻译组件。
 -keep class com.google.mlkit.** { *; }
 -keep class dev.anilbeesetti.nextplayer.feature.player.ai.VoxNexusNativeBridge { *; }

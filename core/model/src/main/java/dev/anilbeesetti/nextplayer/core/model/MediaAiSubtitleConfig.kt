@@ -8,11 +8,14 @@ data class MediaAiSubtitleConfig(
     val enabled: Boolean = false,
     val language: String = "auto",
     val vad: String = "silero",
+    val model: String = AI_DEFAULT_RECOGNITION_MODEL,
     val translationEnabled: Boolean = false,
     val translationEngine: String = TRANSLATION_ENGINE_VOXNEXUS,
     val targetLanguage: String = "zh",
     val displayMode: String = "bilingual",
 )
+
+const val AI_DEFAULT_RECOGNITION_MODEL = "sense-voice"
 
 const val TRANSLATION_ENGINE_MLKIT = "mlkit"
 const val TRANSLATION_ENGINE_VOXNEXUS = "voxnexus"
@@ -31,6 +34,7 @@ fun ApplicationPreferences.mediaAiSubtitleConfig(
 ): MediaAiSubtitleConfig {
     mediaAiSubtitleConfigs[mediaAiSubtitleKey(kind, mediaId)]?.let { saved ->
         return saved.copy(
+            model = saved.model.takeIf { it.isNotBlank() } ?: AI_DEFAULT_RECOGNITION_MODEL,
             translationEngine = saved.translationEngine.takeIf {
                 it in AI_TRANSLATION_ENGINE_IDS
             } ?: TRANSLATION_ENGINE_VOXNEXUS,
@@ -40,6 +44,7 @@ fun ApplicationPreferences.mediaAiSubtitleConfig(
         enabled = false,
         language = musicAiLyricsLanguage,
         vad = musicAiLyricsVad,
+        model = musicAiLyricsModel.takeIf { it.isNotBlank() } ?: AI_DEFAULT_RECOGNITION_MODEL,
         translationEnabled = false,
         targetLanguage = musicAiTranslationTargetLanguage,
         displayMode = musicAiLyricsDisplayMode,

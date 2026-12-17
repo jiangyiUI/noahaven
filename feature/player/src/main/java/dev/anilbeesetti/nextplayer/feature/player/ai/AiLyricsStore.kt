@@ -33,26 +33,33 @@ class AiLyricsStore(
         identity: AiAudioIdentity,
         language: String,
         vad: AiVadKind = AiVadKind.SILERO,
+        modelId: String = AI_DEFAULT_MODEL_ID,
     ): AiLyricsSnapshot? =
         withContext(ioDispatcher) {
-            val file = cacheFile(identity, language, vad)
+            val resolvedModelId = AiModelCatalog.resolve(modelId).id
+            val file = cacheFile(identity, language, vad, resolvedModelId)
             if (!file.isFile) return@withContext null
             runCatching {
                 val snapshot = json.decodeFromString<AiLyricsSnapshot>(file.readText())
                 val currentParamsVersion = aiParamsVersionFor(vad)
-                val supportedLegacyVersions = when (vad) {
-                    AiVadKind.SILERO -> setOf("asmr-v4", "asmr-v5")
-                    AiVadKind.WHISPER_ASMR -> setOf(
-                        "asmr-v4-${vad.id}",
-                        "asmr-v5-${vad.id}",
-                    )
+                val supportedLegacyVersions = if (resolvedModelId == AI_DEFAULT_MODEL_ID) {
+                    when (vad) {
+                        AiVadKind.SILERO -> setOf("asmr-v4", "asmr-v5")
+                        AiVadKind.WHISPER_ASMR -> setOf(
+                            "asmr-v4-${vad.id}",
+                            "asmr-v5-${vad.id}",
+                        )
+                        AiVadKind.FSMN_VAD -> emptySet()
+                    }
+                } else {
+                    emptySet()
                 }
                 val canMigrateEndings = snapshot.paramsVersion in supportedLegacyVersions
                 if (snapshot.schemaVersion != 1 ||
                     snapshot.audioPath != identity.path ||
                     snapshot.fileSize != identity.fileSize ||
                     snapshot.modifiedAt != identity.modifiedAt ||
-                    snapshot.modelVersion != AI_LYRICS_MODEL_VERSION ||
+                    snapshot.modelVersion != aiModelVersionFor(resolvedModelId) ||
                     (snapshot.paramsVersion != currentParamsVersion && !canMigrateEndings) ||
                     snapshot.language != language
                 ) {
@@ -74,7 +81,7 @@ class AiLyricsStore(
                     )
                     if (migrate) {
                         // 迁移结果立即落盘；失败不影响本次展示，下次加载会重试。
-                        save(updated, language, vad)
+                        save(updated, language, vad, resolvedModelId)
                     }
                     updated
                 }
@@ -85,6 +92,7 @@ class AiLyricsStore(
         snapshot: AiLyricsSnapshot,
         language: String,
         vad: AiVadKind = AiVadKind.SILERO,
+        modelId: String = AI_DEFAULT_MODEL_ID,
     ): Result<Unit> =
         writeMutex.withLock {
             withContext(ioDispatcher) {
@@ -98,6 +106,7 @@ class AiLyricsStore(
                         ),
                         language,
                         vad,
+                        AiModelCatalog.resolve(modelId).id,
                     )
                     val existing = readSnapshotFile(file)
                     val latestOwnership = if (existing != null) {
@@ -123,6 +132,7 @@ class AiLyricsStore(
         identity: AiAudioIdentity,
         language: String,
         vad: AiVadKind = AiVadKind.SILERO,
+        modelId: String = AI_DEFAULT_MODEL_ID,
         owned: Boolean,
         sha256: String?,
         autoUpdateApproved: Boolean = owned,
@@ -130,7 +140,7 @@ class AiLyricsStore(
     ): Boolean = writeMutex.withLock {
         withContext(ioDispatcher) {
             runCatching {
-                val file = cacheFile(identity, language, vad)
+                val file = cacheFile(identity, language, vad, AiModelCatalog.resolve(modelId).id)
                 val latest = readSnapshotFile(file) ?: return@runCatching false
                 val updatedHashes = (knownHashes ?: latest.srtKnownHashes)
                     .plus(sha256.orEmpty())
@@ -181,9 +191,15 @@ class AiLyricsStore(
         cacheDir.listFiles().orEmpty().sumOf { it.length() }
     }
 
-    private fun cacheFile(identity: AiAudioIdentity, language: String, vad: AiVadKind): File {
+    private fun cacheFile(
+        identity: AiAudioIdentity,
+        language: String,
+        vad: AiVadKind,
+        modelId: String = AI_DEFAULT_MODEL_ID,
+    ): File {
         val vadSuffix = if (vad == AiVadKind.SILERO) "" else "-${vad.id}"
-        return File(cacheDir, "${identity.cacheKey}-${language}$vadSuffix.json")
+        val modelSuffix = if (modelId == AI_DEFAULT_MODEL_ID) "" else "-$modelId"
+        return File(cacheDir, "${identity.cacheKey}-${language}$vadSuffix$modelSuffix.json")
     }
 
     companion object {

@@ -86,6 +86,7 @@ import dev.anilbeesetti.nextplayer.feature.player.ai.AiTranslationCoordinator
 import dev.anilbeesetti.nextplayer.feature.player.ai.AiTranslationModelManager
 import dev.anilbeesetti.nextplayer.feature.player.ai.withSupportedTranslationTarget
 import dev.anilbeesetti.nextplayer.feature.player.ai.AiVadKind
+import dev.anilbeesetti.nextplayer.feature.player.ai.aiModelVersionFor
 import dev.anilbeesetti.nextplayer.feature.player.ai.aiParamsVersionFor
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -160,6 +161,7 @@ internal fun MusicPlayerScreen(
     onAiLyricsEnabledChanged: (String, Boolean) -> Unit = { _, _ -> },
     onAiLyricsLanguageChanged: (String, String) -> Unit = { _, _ -> },
     onAiLyricsVadChanged: (String, String) -> Unit = { _, _ -> },
+    onAiLyricsModelChanged: (String, String) -> Unit = { _, _ -> },
     onAiTranslationEnabledChanged: (String, Boolean) -> Unit = { _, _ -> },
     onAiTranslationTargetChanged: (String, String) -> Unit = { _, _ -> },
     onAiTranslationEngineChanged: (String, String) -> Unit = { _, _ -> },
@@ -452,6 +454,9 @@ internal fun MusicPlayerScreen(
     val aiEnabled = aiConfig.enabled
     val aiLanguage = aiConfig.language
     val aiVad = AiVadKind.fromId(aiConfig.vad)
+    val aiModelId = dev.anilbeesetti.nextplayer.feature.player.ai.AiModelCatalog
+        .resolve(aiConfig.model).id
+    val selectedModelState = aiModelState.model(aiModelId)
     val aiTranslationEnabled = aiConfig.translationEnabled
     val aiTranslationTarget = aiConfig.targetLanguage
     val aiTranslationEngine = aiConfig.translationEngine
@@ -465,7 +470,8 @@ internal fun MusicPlayerScreen(
         it.mediaId == mediaId &&
             it.language == aiLanguage &&
             it.audioKey == aiGenerationState?.audioKey &&
-            it.snapshot.paramsVersion == aiParamsVersionFor(aiVad)
+            it.snapshot.paramsVersion == aiParamsVersionFor(aiVad) &&
+            it.snapshot.modelVersion == aiModelVersionFor(aiModelId)
     }
     val currentTranslations = aiTranslationState.takeIf {
         it.mediaId == mediaId && it.targetLanguage == aiTranslationTarget &&
@@ -493,11 +499,13 @@ internal fun MusicPlayerScreen(
         aiEnabled,
         aiLanguage,
         aiVad,
+        aiModelId,
         mediaId,
         resolvedPath,
         progressState.durationMs,
-        aiModelState.status,
-        aiModelState.whisperVadStatus,
+        selectedModelState.status,
+        aiModelState.whisperVad.status,
+        aiModelState.fsmnVad.status,
     ) {
         if (!aiEnabled) return@LaunchedEffect
         if (resolvedPath == null) {
@@ -516,6 +524,7 @@ internal fun MusicPlayerScreen(
                 positionMs = player.currentPosition,
                 language = aiLanguage,
                 vad = aiVad,
+                modelId = aiModelId,
             )
         }
     }
@@ -721,6 +730,7 @@ internal fun MusicPlayerScreen(
                             positionMs = player.currentPosition,
                             language = aiLanguage,
                             vad = aiVad,
+                            modelId = aiModelId,
                         )
                     },
                 )
@@ -766,6 +776,7 @@ internal fun MusicPlayerScreen(
             enabled = aiEnabled,
             language = aiLanguage,
             vad = aiVad.id,
+            modelId = aiModelId,
             modelState = aiModelState,
             translationEnabled = aiTranslationEnabled,
             recognitionLanguage = aiLanguage,
@@ -797,14 +808,17 @@ internal fun MusicPlayerScreen(
             onEnabledChanged = { onAiLyricsEnabledChanged(mediaId, it) },
             onLanguageChanged = { onAiLyricsLanguageChanged(mediaId, it) },
             onVadChanged = { onAiLyricsVadChanged(mediaId, it) },
-            onDownload = { aiModelManager?.startDownload() },
-            onCancelDownload = { aiModelManager?.cancelDownload() },
+            onModelChanged = { onAiLyricsModelChanged(mediaId, it) },
+            onDownloadModel = { aiModelManager?.startDownload(it) },
+            onCancelModelDownload = { aiModelManager?.cancelDownload(it) },
             onDownloadWhisperVad = { aiModelManager?.startWhisperVadDownload() },
             onCancelWhisperVadDownload = { aiModelManager?.cancelWhisperVadDownload() },
-            onDeleteModel = {
+            onDownloadFsmnVad = { aiModelManager?.startFsmnVadDownload() },
+            onCancelFsmnVadDownload = { aiModelManager?.cancelFsmnVadDownload() },
+            onDeleteModel = { deletedModelId ->
                 aiGenerator?.stop()
                 aiTranslationCoordinator?.stop()
-                aiScope.launch { aiModelManager?.deleteModel() }
+                aiScope.launch { aiModelManager?.deleteModel(deletedModelId) }
             },
             onClearSongCache = {
                 aiScope.launch {
@@ -830,6 +844,7 @@ internal fun MusicPlayerScreen(
                             positionMs = player.currentPosition,
                             language = aiLanguage,
                             vad = aiVad,
+                            modelId = aiModelId,
                         )
                     }
                 }

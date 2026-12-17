@@ -63,6 +63,8 @@ data class ApplicationPreferences(
     val musicAiLyricsLanguage: String = "auto",
     /** AI 歌词前置 VAD：silero（默认）/ whisper_asmr。 */
     val musicAiLyricsVad: String = "silero",
+    /** AI 识别模型：sense-voice（默认）/ dolphin-base / paraformer-zh / nemo-fast-conformer-eu / moonshine-tiny-en / nemo-parakeet-tdt-v3。 */
+    val musicAiLyricsModel: String = AI_DEFAULT_RECOGNITION_MODEL,
     /** 是否在视频播放器中启用本地 AI 字幕；与音乐页开关互不影响。 */
     val videoAiLyricsEnabled: Boolean = false,
     /** 是否在视频 AI 识别结果上启用离线翻译；与音乐页开关互不影响。 */

@@ -52,6 +52,7 @@ class AiLyricsGenerator(
     @Volatile private var activeMediaId = ""
     private var activeLanguage = ""
     @Volatile private var activeVad = AiVadKind.SILERO
+    @Volatile private var activeModelId = AI_DEFAULT_MODEL_ID
     @Volatile private var latestPositionMs = 0L
     @Volatile private var overwriteMode = OverwriteMode.ASK
     @Volatile private var srtDeletedByUser = false
@@ -74,10 +75,12 @@ class AiLyricsGenerator(
         positionMs: Long,
         language: String,
         vad: AiVadKind = AiVadKind.SILERO,
+        modelId: String = AI_DEFAULT_MODEL_ID,
         force: Boolean = false,
     ) {
+        val spec = AiModelCatalog.resolve(modelId)
         if (!force && mediaId == activeMediaId && language == activeLanguage &&
-            vad == activeVad &&
+            vad == activeVad && spec.id == activeModelId &&
             (runJob?.isActive == true || _lyrics.value?.mediaId == mediaId)
         ) {
             latestPositionMs = positionMs.coerceAtLeast(0L)
@@ -105,6 +108,7 @@ class AiLyricsGenerator(
         activeMediaId = mediaId
         activeLanguage = language
         activeVad = vad
+        activeModelId = spec.id
         currentIdentity = identity
         latestPositionMs = positionMs.coerceIn(0L, identity.durationMs)
         overwriteMode = OverwriteMode.ASK
@@ -129,8 +133,8 @@ class AiLyricsGenerator(
                 var recognizer: AiSpeechRecognizer? = null
                 var resources: RunResources? = null
                 try {
-                    modelManager.requireReady(vad)
-                    val saved = store.load(identity, language, vad)
+                    modelManager.requireReady(spec.id, vad)
+                    val saved = store.load(identity, language, vad, spec.id)
                     var snapshot = saved?.let { restored ->
                         // 兼容旧缓存：曾经记录为自有 SRT，也视为用户已允许后续更新。
                         if (restored.ownsSrt && !restored.srtAutoUpdateApproved) {
@@ -148,7 +152,7 @@ class AiLyricsGenerator(
                         fileSize = identity.fileSize,
                         modifiedAt = identity.modifiedAt,
                         durationMs = identity.durationMs,
-                        modelVersion = AI_LYRICS_MODEL_VERSION,
+                        modelVersion = aiModelVersionFor(spec.id),
                         language = language,
                         paramsVersion = aiParamsVersionFor(vad),
                     )
@@ -158,6 +162,7 @@ class AiLyricsGenerator(
                             identity = identity,
                             language = language,
                             vad = vad,
+                            modelId = spec.id,
                             owned = snapshot.ownsSrt,
                             sha256 = snapshot.srtSha256,
                             autoUpdateApproved = true,
@@ -167,13 +172,19 @@ class AiLyricsGenerator(
                     updateProgress(mediaId, identity, snapshot, "正在加载识别模型")
 
                     recognizer = AiSpeechRecognizer(
-                        modelPath = modelManager.recognizerModel.absolutePath,
-                        tokensPath = modelManager.tokensFile.absolutePath,
+                        modelSpec = spec,
+                        modelDir = modelManager.modelDirectory(spec.id),
                         language = normalizeLanguage(language),
                         vadKind = vad,
                         vadModelPath = when (vad) {
                             AiVadKind.SILERO -> modelManager.vadModel.absolutePath
                             AiVadKind.WHISPER_ASMR -> modelManager.whisperVadModel.absolutePath
+                            AiVadKind.FSMN_VAD -> modelManager.fsmnVadModel.absolutePath
+                        },
+                        vadCmvnPath = if (vad == AiVadKind.FSMN_VAD) {
+                            modelManager.fsmnCmvnFile.absolutePath
+                        } else {
+                            null
                         },
                     )
                     if (!isCurrent(myGeneration, mediaId)) return@withLock
@@ -252,7 +263,7 @@ class AiLyricsGenerator(
                             srtAutoUpdateApproved = latestOwnership?.srtAutoUpdateApproved
                                 ?: snapshot.srtAutoUpdateApproved,
                         )
-                        val savedResult = store.save(snapshot, language, vad)
+                        val savedResult = store.save(snapshot, language, vad, spec.id)
                         if (savedResult.isFailure) {
                             throw savedResult.exceptionOrNull()
                                 ?: AiLyricsException("检查点保存失败")
@@ -333,8 +344,9 @@ class AiLyricsGenerator(
         positionMs: Long,
         language: String,
         vad: AiVadKind = AiVadKind.SILERO,
+        modelId: String = AI_DEFAULT_MODEL_ID,
     ) {
-        start(mediaId, path, durationMs, positionMs, language, vad, force = true)
+        start(mediaId, path, durationMs, positionMs, language, vad, modelId, force = true)
     }
 
     suspend fun stopAndWait(mediaId: String? = null) {
@@ -361,6 +373,7 @@ class AiLyricsGenerator(
         activeMediaId = ""
         activeLanguage = ""
         activeVad = AiVadKind.SILERO
+        activeModelId = AI_DEFAULT_MODEL_ID
         currentIdentity = null
         srtPresentationJob?.cancel()
         srtPresentationJob = null
@@ -428,6 +441,7 @@ class AiLyricsGenerator(
                 identity,
                 language,
                 vad = activeVad,
+                modelId = activeModelId,
                 owned = false,
                 sha256 = null,
                 autoUpdateApproved = false,
@@ -532,6 +546,7 @@ class AiLyricsGenerator(
             identity,
             language,
             activeVad,
+            modelId = activeModelId,
             owned = true,
             sha256 = hash,
             autoUpdateApproved = autoUpdateApproved,

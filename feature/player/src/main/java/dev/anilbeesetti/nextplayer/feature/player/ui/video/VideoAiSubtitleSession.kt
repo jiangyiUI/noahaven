@@ -61,6 +61,7 @@ internal fun rememberVideoAiSubtitleSession(
     translationEnabled: Boolean,
     language: String,
     vad: AiVadKind,
+    modelId: String,
     targetLanguage: String,
     translationEngine: String,
     modelRevision: Long,
@@ -160,9 +161,11 @@ internal fun rememberVideoAiSubtitleSession(
         pathResolutionComplete,
         language,
         vad,
+        modelId,
         durationMs,
-        modelState.status,
-        modelState.whisperVadStatus,
+        modelState.model(modelId).status,
+        modelState.whisperVad.status,
+        modelState.fsmnVad.status,
     ) {
         if (!enabled || !pathResolutionComplete) return@LaunchedEffect
         val path = resolvedPath
@@ -181,6 +184,7 @@ internal fun rememberVideoAiSubtitleSession(
                 positionMs = player.currentPosition,
                 language = language,
                 vad = vad,
+                modelId = modelId,
             )
         }
     }

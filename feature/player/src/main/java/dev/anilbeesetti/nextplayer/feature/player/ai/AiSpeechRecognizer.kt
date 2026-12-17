@@ -1,23 +1,29 @@
 package dev.anilbeesetti.nextplayer.feature.player.ai
 
+import java.io.File
 import kotlin.coroutines.CoroutineContext
 import kotlinx.coroutines.ensureActive
 
 internal class AiSpeechRecognizer(
-    private val modelPath: String,
-    private val tokensPath: String,
+    private val modelSpec: AiModelSpec,
+    private val modelDir: File,
     private val language: String,
     private val vadKind: AiVadKind = AiVadKind.SILERO,
     private val vadModelPath: String,
+    private val vadCmvnPath: String? = null,
 ) {
-    private var recognizer: SenseVoiceOrtRecognizer? = null
+    private var recognizer: SherpaOfflineRecognizer? = null
     private var vadDetector: AiVadDetector? = null
 
     fun initialize() {
         if (recognizer != null) return
-        val createdRecognizer = SenseVoiceOrtRecognizer(modelPath, tokensPath)
+        val createdRecognizer = SherpaOfflineRecognizer(
+            spec = modelSpec,
+            modelDir = modelDir,
+            language = language,
+        )
         val createdVad = try {
-            createVadDetector(vadKind, vadModelPath)
+            createVadDetector(vadKind, vadModelPath, vadCmvnPath)
         } catch (error: Throwable) {
             createdRecognizer.release()
             throw error
@@ -26,10 +32,18 @@ internal class AiSpeechRecognizer(
         vadDetector = createdVad
     }
 
-    private fun createVadDetector(kind: AiVadKind, path: String): AiVadDetector =
+    private fun createVadDetector(
+        kind: AiVadKind,
+        path: String,
+        cmvnPath: String?,
+    ): AiVadDetector =
         when (kind) {
-            AiVadKind.SILERO -> SileroVadDetector(path)
+            AiVadKind.SILERO -> SherpaSileroVadDetector(path)
             AiVadKind.WHISPER_ASMR -> WhisperAsmVadDetector(path)
+            AiVadKind.FSMN_VAD -> FsmnVadDetector(
+                modelPath = path,
+                cmvnPath = cmvnPath ?: throw AiLyricsException("FSMN-VAD CMVN 配置缺失"),
+            )
         }
 
     fun transcribeBlock(
@@ -62,18 +76,24 @@ internal class AiSpeechRecognizer(
             val startMs = block.startMs + inputStartSample * 1000L / AI_LYRICS_SAMPLE_RATE
             val endMs = block.startMs + (inputStartSample + input.size) * 1000L /
                 AI_LYRICS_SAMPLE_RATE
-            val result = activeRecognizer.transcribe(input, language) ?: continue
+            val result = activeRecognizer.transcribe(input) ?: continue
             val lines = AiLyricsTimeline.normalizeRecognitionLines(
                 rawText = result.text,
                 tokens = result.tokens,
                 segmentStartMs = startMs,
                 segmentEndMs = endMs,
                 sourceLanguage = result.spokenLanguage
-                    ?: language.takeUnless { it == "auto" },
+                    ?: language.takeUnless { it == "auto" }
+                    ?: fixedSourceLanguage(),
             )
             for (line in lines) onLine(line)
         }
         return emptyList()
+    }
+
+    private fun fixedSourceLanguage(): String? = when (modelSpec.type) {
+        AiModelType.MOONSHINE -> "en"
+        else -> null
     }
 
     private var lineConsumer: ((AiLyricLine) -> Unit)? = null

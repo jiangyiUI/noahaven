@@ -82,6 +82,7 @@ class MediaAiSubtitleConfigTest {
         val preferences = ApplicationPreferences(
             musicAiLyricsLanguage = "ko",
             musicAiLyricsVad = "whisper_asmr",
+            musicAiLyricsModel = "paraformer-zh",
             musicAiTranslationTargetLanguage = "ja",
             musicAiLyricsDisplayMode = "bilingual",
         )
@@ -90,7 +91,25 @@ class MediaAiSubtitleConfigTest {
 
         assertEquals("ko", config.language)
         assertEquals("whisper_asmr", config.vad)
+        assertEquals("paraformer-zh", config.model)
         assertEquals("ja", config.targetLanguage)
         assertFalse(config.enabled)
+    }
+
+    @Test
+    fun `saved per-media model overrides global default`() {
+        val key = mediaAiSubtitleKey(MEDIA_AI_KIND_VIDEO, "video-model")
+        val preferences = ApplicationPreferences(
+            musicAiLyricsModel = "dolphin-base",
+            mediaAiSubtitleConfigs = mapOf(
+                key to MediaAiSubtitleConfig(model = "nemo-parakeet-tdt-v3"),
+            ),
+        )
+
+        val video = preferences.mediaAiSubtitleConfig(MEDIA_AI_KIND_VIDEO, "video-model")
+        val other = preferences.mediaAiSubtitleConfig(MEDIA_AI_KIND_VIDEO, "video-other")
+
+        assertEquals("nemo-parakeet-tdt-v3", video.model)
+        assertEquals("dolphin-base", other.model)
     }
 }
