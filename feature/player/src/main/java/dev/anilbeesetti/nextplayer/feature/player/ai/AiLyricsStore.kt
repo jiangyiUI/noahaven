@@ -191,6 +191,29 @@ class AiLyricsStore(
         cacheDir.listFiles().orEmpty().sumOf { it.length() }
     }
 
+    /**
+     * 将旧版本生成、仍标记为 AI 所有的同名 SRT 迁移到 AI 专用后缀，
+     * 避免升级后关闭 AI 字幕时仍被普通字幕自动加载。
+     */
+    suspend fun migrateLegacySrtFiles(): Int = withContext(ioDispatcher) {
+        val hashesByAudioPath = mutableMapOf<String, MutableSet<String>>()
+        cacheDir.listFiles().orEmpty()
+            .asSequence()
+            .filter { it.isFile && it.name.endsWith(".json") }
+            .mapNotNull { readSnapshotFile(it) }
+            .filter { it.ownsSrt || it.srtAutoUpdateApproved }
+            .forEach { snapshot ->
+                val audioPath = snapshot.audioPath
+                if (audioPath.isBlank()) return@forEach
+                val hashes = hashesByAudioPath.getOrPut(audioPath) { mutableSetOf() }
+                hashes += snapshot.srtKnownHashes
+                snapshot.srtSha256?.takeIf { it.isNotBlank() }?.let(hashes::add)
+            }
+        hashesByAudioPath.count { (audioPath, hashes) ->
+            hashes.isNotEmpty() && migrateLegacyAiSubtitle(audioPath, hashes)
+        }
+    }
+
     private fun cacheFile(
         identity: AiAudioIdentity,
         language: String,

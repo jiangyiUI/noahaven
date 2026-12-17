@@ -466,7 +466,7 @@ class AiLyricsGenerator(
         myGeneration: Long,
         force: Boolean = false,
     ) {
-        // 空快照不能创建 0 字节 SRT，更不能在用户确认后覆盖已有同名字幕。
+        // 空快照不能创建 0 字节 SRT，也不能在用户确认前覆盖已有文件。
         if (snapshot.lines.isEmpty()) return
         if (overwriteMode == OverwriteMode.DECLINED || srtDeletedByUser) return
         srtMutex.withLock {
@@ -488,7 +488,7 @@ class AiLyricsGenerator(
             }
             if (targetState == AiSrtTargetState.UNREADABLE) {
                 _state.value = _state.value.copy(
-                    error = "无法检查同名 SRT；未覆盖任何用户文件",
+                    error = "无法检查 AI 字幕文件；未覆盖任何用户文件",
                 )
                 return
             }

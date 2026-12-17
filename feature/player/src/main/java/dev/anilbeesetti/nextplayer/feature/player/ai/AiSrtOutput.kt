@@ -22,15 +22,54 @@ data class AiSrtWriteResult(
     val error: String? = null,
 )
 
+/** AI 生成字幕的专用后缀：避开普通字幕的同名自动加载，同时仍可被用户手动选择。 */
+internal const val AI_SUBTITLE_FILE_SUFFIX = ".noa-ai.srt"
+
+internal fun aiSubtitleTargetFor(audioPath: String): File? {
+    val audio = File(audioPath)
+    val parent = audio.parentFile?.takeIf { it.isDirectory } ?: return null
+    return File(parent, "${audio.nameWithoutExtension}$AI_SUBTITLE_FILE_SUFFIX")
+}
+
+private fun legacySubtitleTargetFor(audioPath: String): File? {
+    val audio = File(audioPath)
+    val parent = audio.parentFile?.takeIf { it.isDirectory } ?: return null
+    return File(parent, "${audio.nameWithoutExtension}.srt")
+}
+
+/**
+ * 旧版本会把 AI 字幕写成同名 .srt，从而被普通字幕自动加载。
+ * 若旧文件的哈希仍属于 AI 生成记录，就把它迁移为带专用后缀的新文件。
+ */
+internal fun migrateLegacyAiSubtitle(
+    audioPath: String,
+    ownedHashes: Collection<String>,
+): Boolean {
+    if (ownedHashes.isEmpty()) return false
+    val legacy = legacySubtitleTargetFor(audioPath) ?: return false
+    val target = aiSubtitleTargetFor(audioPath) ?: return false
+    if (legacy == target || !legacy.isFile) return false
+    val legacyHash = runCatching { AiLyricsStore.sha256(legacy) }.getOrNull() ?: return false
+    if (ownedHashes.none { it.isNotBlank() && it.equals(legacyHash, ignoreCase = true) }) {
+        return false
+    }
+    return runCatching {
+        if (target.exists()) {
+            target.isFile && legacy.delete()
+        } else {
+            legacy.renameTo(target) || run {
+                legacy.copyTo(target, overwrite = false)
+                legacy.delete()
+            }
+        }
+    }.getOrDefault(false)
+}
+
 @Single
 class AiSrtOutput(
     @Named(DiQualifiers.IO_DISPATCHER) private val ioDispatcher: CoroutineDispatcher,
 ) {
-    fun targetFor(audioPath: String): File? {
-        val audio = File(audioPath)
-        val parent = audio.parentFile?.takeIf { it.isDirectory } ?: return null
-        return File(parent, "${audio.nameWithoutExtension}.srt")
-    }
+    fun targetFor(audioPath: String): File? = aiSubtitleTargetFor(audioPath)
 
     fun inspect(audioPath: String, expectedSha256: String? = null): AiSrtTargetState {
         val target = targetFor(audioPath) ?: return AiSrtTargetState.UNREADABLE
@@ -81,7 +120,7 @@ class AiSrtOutput(
         if (state == AiSrtTargetState.UNREADABLE) {
             return@withContext AiSrtWriteResult(
                 written = false,
-                error = "同名 SRT 无法读取，已停止覆盖；请检查文件权限",
+                error = "AI 字幕文件无法读取，已停止覆盖；请检查文件权限",
             )
         }
 

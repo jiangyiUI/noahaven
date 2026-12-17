@@ -848,7 +848,7 @@
     <string name="music_select_lyrics_file">选择歌词文件</string>
     <string name="music_lyrics_delay_description">延迟仅作用于当前歌曲的歌词时间轴。正值提前显示，负值延后显示。</string>
     <string name="music_ai_title">本地 AI 字幕</string>
-    <string name="music_ai_description">使用所选本地模型在本机识别。优先处理当前播放位置，并在允许时写入同名 SRT。</string>
+    <string name="music_ai_description">使用所选本地模型在本机识别。优先处理当前播放位置，并在允许时写入 AI 字幕文件（.noa-ai.srt）。</string>
     <string name="music_ai_enable">启用 AI 字幕</string>
     <string name="music_ai_model">识别模型</string>
     <string name="music_ai_model_name">SenseVoice-Small int8</string>
@@ -1002,9 +1002,9 @@
     <string name="music_ai_clear_video_cache">清除本视频缓存</string>
     <string name="music_ai_delete_generated_srt">删除生成的 SRT</string>
     <string name="music_ai_retry">重试</string>
-    <string name="music_ai_srt_saved">已更新同名 SRT</string>
-    <string name="music_ai_overwrite_title">替换已有 SRT？</string>
-    <string name="music_ai_overwrite_message">这个同名 .srt 不是本应用生成的。继续将会用 AI 结果替换它；保留原文件时，仍可在 App 内使用内部识别结果。</string>
+    <string name="music_ai_srt_saved">已更新 AI 字幕文件</string>
+    <string name="music_ai_overwrite_title">替换已有 AI 字幕文件？</string>
+    <string name="music_ai_overwrite_message">这个 .noa-ai.srt 文件不是本应用当前记录生成的。继续将会用 AI 结果替换它；保留原文件时，仍可在 App 内使用内部识别结果。</string>
     <string name="music_ai_overwrite_confirm">替换</string>
     <string name="music_ai_overwrite_cancel">保留原文件</string>
     <string name="music_ai_notification_channel">AI 字幕生成</string>

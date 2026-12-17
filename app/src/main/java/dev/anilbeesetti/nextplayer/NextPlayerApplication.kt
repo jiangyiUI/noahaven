@@ -8,6 +8,7 @@ import coil3.SingletonImageLoader
 import dev.anilbeesetti.nextplayer.core.common.di.DiQualifiers
 import dev.anilbeesetti.nextplayer.core.data.repository.NetworkConnectionRepository
 import dev.anilbeesetti.nextplayer.core.media.network.keys.SshKeyStore
+import dev.anilbeesetti.nextplayer.feature.player.ai.AiLyricsStore
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.launch
 import org.koin.android.ext.android.inject
@@ -27,6 +28,8 @@ class NextPlayerApplication :
 
     private val sshKeyStore: SshKeyStore by inject()
 
+    private val aiLyricsStore: AiLyricsStore by inject()
+
     private val applicationScope: CoroutineScope by inject(
         qualifier = named(DiQualifiers.APPLICATION_SCOPE),
     )
@@ -45,6 +48,13 @@ class NextPlayerApplication :
                 )
             }.onFailure { error ->
                 Log.e(TAG, "Couldn't reconcile SSH keys: ${error.message}", error)
+            }
+        }
+        applicationScope.launch {
+            runCatching {
+                aiLyricsStore.migrateLegacySrtFiles()
+            }.onFailure { error ->
+                Log.e(TAG, "Couldn't migrate legacy AI subtitles: ${error.message}", error)
             }
         }
     }
