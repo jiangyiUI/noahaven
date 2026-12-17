@@ -14,6 +14,7 @@ import dev.anilbeesetti.nextplayer.core.model.ComicProgress
 import dev.anilbeesetti.nextplayer.core.model.ComicReadingDirection
 import dev.anilbeesetti.nextplayer.core.model.Folder
 import dev.anilbeesetti.nextplayer.core.ui.base.MviViewModel
+import dev.anilbeesetti.nextplayer.feature.videopicker.screens.comics.toComicPreferences
 import java.io.File
 import kotlinx.coroutines.CoroutineDispatcher
 import kotlinx.coroutines.ExperimentalCoroutinesApi
@@ -289,17 +290,6 @@ class ComicSearchViewModel(
             foldersCount = childFolders.size,
         )
     }
-
-    private fun ApplicationPreferences.toComicPreferences(): ApplicationPreferences = copy(
-        mediaViewMode = comicViewMode,
-        mediaLayoutMode = comicFolderLayoutMode,
-        imageFolderLayoutMode = comicFolderLayoutMode,
-        imageLayoutMode = comicLayoutMode,
-        sortBy = comicSortBy,
-        sortOrder = comicSortOrder,
-        showDurationField = false,
-        showFolderDurationField = false,
-    )
 
     private companion object {
         const val PATH_SEPARATOR = "/"

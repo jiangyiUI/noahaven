@@ -2,7 +2,11 @@ package dev.anilbeesetti.nextplayer.feature.videopicker.screens.music
 
 import android.app.Activity
 import androidx.activity.compose.BackHandler
+import androidx.compose.animation.core.Animatable
+import androidx.compose.animation.core.CubicBezierEasing
+import androidx.compose.animation.core.tween
 import androidx.compose.foundation.background
+import androidx.compose.foundation.gestures.detectHorizontalDragGestures
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -32,8 +36,10 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
@@ -41,6 +47,9 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.focus.FocusRequester
+import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.ui.layout.onSizeChanged
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.font.FontWeight
@@ -90,6 +99,12 @@ import dev.anilbeesetti.nextplayer.feature.videopicker.state.SelectionItem
 import dev.anilbeesetti.nextplayer.feature.videopicker.state.isFileSystemItem
 import dev.anilbeesetti.nextplayer.feature.videopicker.state.rememberSelectionManager
 import java.io.File
+import kotlinx.coroutines.launch
+
+private const val SWIPE_THRESHOLD_FRACTION = 0.15f
+private val TAB_SWITCH_EASING = CubicBezierEasing(0.3f, 0.7f, 0.5f, 1f)
+private const val TAB_EXIT_DURATION_MILLIS = 180
+private const val TAB_ENTER_DURATION_MILLIS = 220
 
 @Composable
 fun MusicScreen(viewModel: MusicViewModel) {
@@ -104,15 +119,53 @@ fun MusicScreen(viewModel: MusicViewModel) {
     val pendingFavoriteRemovals by viewModel.pendingFavoriteRemovalPaths.collectAsStateWithLifecycle()
     val favoriteRemovalMessage by viewModel.favoriteRemovalMessage.collectAsStateWithLifecycle()
     val tabOrder by viewModel.tabOrder.collectAsStateWithLifecycle()
+    val orderedTabs = remember(tabOrder) { MusicLibraryTab.sanitize(tabOrder) }
     val context = LocalContext.current
     var hasStorageAccess by remember { mutableStateOf(context.hasAllFilesAccess()) }
     var wasStorageAccessGranted by remember { mutableStateOf(hasStorageAccess) }
     var selectedTabName by rememberSaveable { mutableStateOf("") }
     val selectedTab = MusicLibraryTab.entries.firstOrNull { it.name == selectedTabName }
-        ?.takeIf { it in tabOrder } ?: tabOrder.first()
+        ?.takeIf { it in orderedTabs } ?: orderedTabs.first()
     val currentTopLevelRoute = LocalCurrentTopLevelRoute.current
     val currentStackRoute = LocalCurrentTopLevelStackRoute.current
     val latestTopLevelRoute by rememberUpdatedState(currentTopLevelRoute)
+    val currentIndex = orderedTabs.indexOf(selectedTab)
+    val scope = rememberCoroutineScope()
+    val offsetX = remember { Animatable(0f) }
+    var containerWidth by remember { mutableIntStateOf(0) }
+    var enteringDirection by remember { mutableStateOf(0) }
+    var isSwitching by remember { mutableStateOf(false) }
+
+    fun switchTo(targetIndex: Int, direction: Int) {
+        val targetTab = orderedTabs.getOrNull(targetIndex)
+        if (isSwitching || containerWidth == 0 || targetTab == null) return
+        isSwitching = true
+        scope.launch {
+            offsetX.animateTo(
+                targetValue = -direction * containerWidth.toFloat(),
+                animationSpec = tween(TAB_EXIT_DURATION_MILLIS, easing = TAB_SWITCH_EASING),
+            )
+            enteringDirection = direction
+            if (selectedTab == MusicLibraryTab.FAVORITES) {
+                viewModel.onAction(MusicAction.CommitFavoriteRemovals)
+            }
+            selectedTabName = targetTab.name
+        }
+    }
+
+    LaunchedEffect(selectedTab) {
+        val direction = enteringDirection
+        if (direction != 0) {
+            enteringDirection = 0
+            if (containerWidth == 0) {
+                offsetX.snapTo(0f)
+            } else {
+                offsetX.snapTo(direction * containerWidth.toFloat())
+                offsetX.animateTo(0f, tween(TAB_ENTER_DURATION_MILLIS, easing = TAB_SWITCH_EASING))
+            }
+        }
+        isSwitching = false
+    }
 
     LaunchedEffect(currentTopLevelRoute, currentStackRoute, selectedTab) {
         val remainsOnMusicSearch = currentStackRoute is MusicSearchRoute ||
@@ -173,16 +226,18 @@ fun MusicScreen(viewModel: MusicViewModel) {
         favoritePreferences = favoritePreferences,
         pendingFavoriteRemovalPaths = pendingFavoriteRemovals,
         favoriteRemovalMessage = favoriteRemovalMessage,
-        tabOrder = tabOrder,
+        tabOrder = orderedTabs,
         selectedTab = selectedTab,
         onTabSelected = { tab ->
-            if (tab != selectedTab) {
-                if (selectedTab == MusicLibraryTab.FAVORITES) {
-                    viewModel.onAction(MusicAction.CommitFavoriteRemovals)
-                }
-                selectedTabName = tab.name
+            val targetIndex = orderedTabs.indexOf(tab)
+            if (targetIndex >= 0 && targetIndex != currentIndex) {
+                switchTo(targetIndex, if (targetIndex > currentIndex) 1 else -1)
             }
         },
+        contentModifier = Modifier.graphicsLayer { translationX = offsetX.value },
+        isTabSwitching = isSwitching,
+        onContainerWidthChanged = { containerWidth = it },
+        onSwipeTab = { direction -> switchTo(currentIndex + direction, direction) },
         onAction = viewModel::onAction,
         hasStorageAccess = hasStorageAccess,
         onAllFilesAccessGranted = {
@@ -207,6 +262,10 @@ internal fun MusicScreenContent(
     tabOrder: List<MusicLibraryTab> = MusicLibraryTab.defaultOrder,
     selectedTab: MusicLibraryTab = MusicLibraryTab.LIBRARY,
     onTabSelected: (MusicLibraryTab) -> Unit = {},
+    contentModifier: Modifier = Modifier,
+    isTabSwitching: Boolean = false,
+    onContainerWidthChanged: (Int) -> Unit = {},
+    onSwipeTab: (Int) -> Unit = {},
     onAction: (MusicAction) -> Unit = {},
     hasStorageAccess: Boolean = true,
     onAllFilesAccessGranted: () -> Unit = {},
@@ -497,9 +556,39 @@ internal fun MusicScreenContent(
         },
         containerColor = MaterialTheme.colorScheme.surfaceContainer,
     ) { scaffoldPadding ->
+        val canSwipeTabs = !selectionManager.isInSelectionMode &&
+            (favoriteMode || state.folderPath == null)
+        var draggedDistance by remember { mutableStateOf(0f) }
+        val swipeModifier = if (canSwipeTabs) {
+            Modifier.pointerInput(tabOrder, selectedTab, isTabSwitching) {
+                val threshold = size.width * SWIPE_THRESHOLD_FRACTION
+                detectHorizontalDragGestures(
+                    onDragStart = { draggedDistance = 0f },
+                    onHorizontalDrag = { change, dragAmount ->
+                        change.consume()
+                        draggedDistance += dragAmount
+                    },
+                    onDragEnd = {
+                        val direction = when {
+                            draggedDistance <= -threshold &&
+                                selectedTab != tabOrder.last() -> 1
+                            draggedDistance >= threshold &&
+                                selectedTab != tabOrder.first() -> -1
+                            else -> 0
+                        }
+                        if (direction != 0) onSwipeTab(direction)
+                        draggedDistance = 0f
+                    },
+                    onDragCancel = { draggedDistance = 0f },
+                )
+            }
+        } else {
+            Modifier
+        }
         Box(
             modifier = Modifier
                 .fillMaxSize()
+                .onSizeChanged { onContainerWidthChanged(it.width) }
                 .padding(paddingValues = scaffoldPadding.copy(bottom = 0.dp))
                 .clip(
                     shape = RoundedCornerShape(
@@ -507,7 +596,9 @@ internal fun MusicScreenContent(
                         topEnd = 24.dp,
                     ),
                 )
-                .background(color = MaterialTheme.colorScheme.background),
+                .background(color = MaterialTheme.colorScheme.background)
+                .then(contentModifier)
+                .then(swipeModifier),
         ) {
             if (!hasStorageAccess) {
                 AllFilesAccessView(onGranted = onAllFilesAccessGranted)

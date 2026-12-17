@@ -23,6 +23,8 @@ import dev.anilbeesetti.nextplayer.feature.books.data.BookShelfEntry
 import dev.anilbeesetti.nextplayer.feature.books.data.BookShelfGroup
 import dev.anilbeesetti.nextplayer.feature.books.data.BookShelfRepository
 import dev.anilbeesetti.nextplayer.feature.books.data.ChapterOverrideStore
+import dev.anilbeesetti.nextplayer.feature.books.shelf.toBookPreferences
+import dev.anilbeesetti.nextplayer.feature.books.shelf.toShelfPreferences
 import dev.anilbeesetti.nextplayer.feature.videopicker.screens.mediapicker.TransferFlowState
 import java.io.File
 import kotlinx.coroutines.CoroutineDispatcher
@@ -157,7 +159,17 @@ class BookSearchViewModel(
     private fun collectPreferences() {
         viewModelScope.launch {
             preferencesRepository.applicationPreferences.collect { prefs ->
-                stateInternal.update { it.copy(preferences = prefs.toBookPreferences()) }
+                val mapped = if (shelfOnly) {
+                    prefs.toShelfPreferences()
+                } else {
+                    prefs.toBookPreferences()
+                }.copy(
+                    showDurationField = false,
+                    showFolderDurationField = false,
+                )
+                stateInternal.update {
+                    it.copy(preferences = mapped.copy(showPathField = false))
+                }
             }
         }
     }
@@ -484,19 +496,6 @@ class BookSearchViewModel(
             foldersCount = childFolders.size,
         )
     }
-
-    private fun ApplicationPreferences.toBookPreferences(): ApplicationPreferences = copy(
-        mediaViewMode = bookViewMode,
-        mediaLayoutMode = bookFolderLayoutMode,
-        imageFolderLayoutMode = bookFolderLayoutMode,
-        imageLayoutMode = bookLayoutMode,
-        sortBy = bookSortBy,
-        sortOrder = bookSortOrder,
-        showDurationField = false,
-        showFolderDurationField = false,
-        showResolutionField = false,
-        showPathField = false,
-    )
 
     private companion object {
         const val PATH_SEPARATOR = "/"

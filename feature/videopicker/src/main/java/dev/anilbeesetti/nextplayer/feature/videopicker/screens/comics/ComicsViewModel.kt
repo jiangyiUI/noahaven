@@ -443,23 +443,6 @@ class ComicsViewModel(
         }
     }
 
-    private fun ApplicationPreferences.toComicPreferences(): ApplicationPreferences = copy(
-        mediaViewMode = comicViewMode,
-        // 渲染用 mediaLayoutMode；快捷设置（imageMode）读取 imageFolderLayoutMode，两者保持同步
-        mediaLayoutMode = comicFolderLayoutMode,
-        imageFolderLayoutMode = comicFolderLayoutMode,
-        // 漫画不支持九宫格，历史值统一按网格显示
-        imageLayoutMode = if (comicLayoutMode == ImageLayoutMode.NINE_GRID) {
-            ImageLayoutMode.GRID
-        } else {
-            comicLayoutMode
-        },
-        sortBy = comicSortBy,
-        sortOrder = comicSortOrder,
-        showDurationField = false,
-        showFolderDurationField = false,
-    )
-
     private fun List<ComicFile>?.toUiState(
         path: String?,
         preferences: ApplicationPreferences,
@@ -582,6 +565,24 @@ class ComicsViewModel(
         const val PDF_MIME_TYPE = "application/pdf"
     }
 }
+
+/** 漫画主页与搜索结果共用的偏好映射，避免两处布局/字段行为漂移。 */
+internal fun ApplicationPreferences.toComicPreferences(): ApplicationPreferences = copy(
+    mediaViewMode = comicViewMode,
+    // 渲染用 mediaLayoutMode；快捷设置（imageMode）读取 imageFolderLayoutMode，两者保持同步
+    mediaLayoutMode = comicFolderLayoutMode,
+    imageFolderLayoutMode = comicFolderLayoutMode,
+    // 漫画不支持九宫格，历史值统一按网格显示
+    imageLayoutMode = if (comicLayoutMode == ImageLayoutMode.NINE_GRID) {
+        ImageLayoutMode.GRID
+    } else {
+        comicLayoutMode
+    },
+    sortBy = comicSortBy,
+    sortOrder = comicSortOrder,
+    showDurationField = false,
+    showFolderDurationField = false,
+)
 
 data class ComicsUiState(
     val folderPath: String? = null,
