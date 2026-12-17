@@ -125,7 +125,7 @@ fun MediaLayoutAndSortSettings(
     }
     SectionTitle(text = stringResource(R.string.sort))
     Row(
-        horizontalArrangement = Arrangement.SpaceBetween,
+        horizontalArrangement = Arrangement.SpaceEvenly,
         modifier = Modifier.fillMaxWidth().horizontalScroll(state = rememberScrollState()),
     ) {
         sortOptions.forEach { by ->

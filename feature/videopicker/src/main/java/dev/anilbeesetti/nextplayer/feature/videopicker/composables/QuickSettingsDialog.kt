@@ -66,7 +66,7 @@ fun QuickSettingsDialog(
     shelfMode: Boolean = false,
     /** 书籍浏览 tab：不显示「路径」字段开关（书籍条目用不到）。 */
     bookMode: Boolean = false,
-    /** 喜欢页：纯歌曲列表，不显示浏览模式，排序只保留标题/加入时间/位置。 */
+    /** 喜欢页：纯歌曲列表，不显示浏览模式，排序只保留标题/加入时间。 */
     favoriteMode: Boolean = false,
 ) {
     var preferences by remember { mutableStateOf(value = applicationPreferences) }
@@ -228,7 +228,6 @@ fun QuickSettingsDialog(
                         favoriteMode -> listOf(
                             Sort.By.TITLE,
                             Sort.By.SHELF_ADDED,
-                            Sort.By.PATH,
                         )
                         shelfMode -> listOf(
                             Sort.By.LAST_VIEWED,

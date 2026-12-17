@@ -848,7 +848,7 @@
     <string name="music_select_lyrics_file">选择歌词文件</string>
     <string name="music_lyrics_delay_description">延迟仅作用于当前歌曲的歌词时间轴。正值提前显示，负值延后显示。</string>
     <string name="music_ai_title">本地 AI 字幕</string>
-    <string name="music_ai_description">使用 SenseVoice-Small 在本机识别。优先处理当前播放位置，并在允许时写入同名 SRT。</string>
+    <string name="music_ai_description">使用所选本地模型在本机识别。优先处理当前播放位置，并在允许时写入同名 SRT。</string>
     <string name="music_ai_enable">启用 AI 字幕</string>
     <string name="music_ai_model">识别模型</string>
     <string name="music_ai_model_name">SenseVoice-Small int8</string>
@@ -876,6 +876,7 @@
     <string name="music_ai_translation_pack_progress">正在下载… %1$d%%</string>
     <string name="music_ai_translation_pack_ready">已下载，可离线翻译。</string>
     <string name="music_ai_translation_pack_missing">尚未下载（约 30 MB）。</string>
+    <string name="music_ai_translation_manage_packs">管理语言包</string>
     <string name="music_ai_translation_pack_delete">删除语言包</string>
     <string name="music_ai_translation_pack_download">下载语言包</string>
     <string name="music_ai_translation_pack_retry">重试下载语言包</string>

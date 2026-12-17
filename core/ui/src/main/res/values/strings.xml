@@ -911,7 +911,7 @@
     <string name="music_select_lyrics_file">Select lyrics file</string>
     <string name="music_lyrics_delay_description">Delay applies only to this song\'s lyrics timeline. Positive values show lyrics earlier; negative values later.</string>
     <string name="music_ai_title">Local AI subtitles</string>
-    <string name="music_ai_description">SenseVoice-Small runs on-device. Starts near the current position and writes a same-name SRT when permitted.</string>
+    <string name="music_ai_description">Uses the selected on-device model. Starts near the current position and writes a same-name SRT when permitted.</string>
     <string name="music_ai_enable">Enable AI subtitles</string>
     <string name="music_ai_model">Recognition model</string>
     <string name="music_ai_model_name">SenseVoice-Small int8</string>
@@ -939,6 +939,7 @@
     <string name="music_ai_translation_pack_progress">Downloading… %1$d%%</string>
     <string name="music_ai_translation_pack_ready">Downloaded and ready for offline translation.</string>
     <string name="music_ai_translation_pack_missing">Not downloaded (about 30 MB).</string>
+    <string name="music_ai_translation_manage_packs">Manage packs</string>
     <string name="music_ai_translation_pack_delete">Delete language pack</string>
     <string name="music_ai_translation_pack_download">Download language pack</string>
     <string name="music_ai_translation_pack_retry">Retry language pack download</string>

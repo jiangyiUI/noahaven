@@ -57,11 +57,15 @@ class AiModelCatalogTest {
     }
 
     @Test
-    fun `vad choice only appends suffix for whisper asmr`() {
+    fun `vad choice only appends suffix for non silero vads`() {
         assertEquals(AI_LYRICS_PARAMS_VERSION, aiParamsVersionFor(AiVadKind.SILERO))
         assertEquals(
             "$AI_LYRICS_PARAMS_VERSION-whisper_asmr",
             aiParamsVersionFor(AiVadKind.WHISPER_ASMR),
+        )
+        assertEquals(
+            "$AI_LYRICS_PARAMS_VERSION-fsmn_vad",
+            aiParamsVersionFor(AiVadKind.FSMN_VAD),
         )
     }
 }

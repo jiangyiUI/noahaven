@@ -146,14 +146,13 @@ class MusicViewModel(
     ) { audios, preferences, pendingRemovals ->
         val favorites = preferences.musicFavorites
         val sort = Sort(
-            by = preferences.musicFavoriteSortBy,
+            by = preferences.musicFavoriteSortBy.sanitizedForFavorites(),
             order = preferences.musicFavoriteSortOrder,
         )
         val comparator = when (sort.by) {
             Sort.By.TITLE -> compareBy<AudioFile> { it.displayName.lowercase() }
                 .thenBy { it.path.lowercase() }
 
-            Sort.By.PATH -> compareBy { it.path.lowercase() }
             Sort.By.SHELF_ADDED -> compareBy<AudioFile> { favorites[it.path] ?: 0L }
                 .thenBy { it.displayName.lowercase() }
 
@@ -457,7 +456,7 @@ class MusicViewModel(
             preferencesRepository.updateApplicationPreferences {
                 it.copy(
                     musicFavoriteLayoutMode = preferences.mediaLayoutMode,
-                    musicFavoriteSortBy = preferences.sortBy,
+                    musicFavoriteSortBy = preferences.sortBy.sanitizedForFavorites(),
                     musicFavoriteSortOrder = preferences.sortOrder,
                 )
             }
@@ -933,7 +932,7 @@ class MusicViewModel(
     private fun ApplicationPreferences.toFavoritePreferences(): ApplicationPreferences = copy(
         mediaViewMode = MediaViewMode.VIDEOS,
         mediaLayoutMode = musicFavoriteLayoutMode,
-        sortBy = musicFavoriteSortBy,
+        sortBy = musicFavoriteSortBy.sanitizedForFavorites(),
         sortOrder = musicFavoriteSortOrder,
         enableWatchedMarks = false,
     )
@@ -1149,6 +1148,9 @@ class MusicViewModel(
         const val FAVORITE_REMOVAL_UNDO_TIMEOUT_MS = 5_000L
     }
 }
+
+private fun Sort.By.sanitizedForFavorites(): Sort.By =
+    if (this == Sort.By.PATH) Sort.By.SHELF_ADDED else this
 
 data class FavoriteRemovalMessage(
     val id: Long,

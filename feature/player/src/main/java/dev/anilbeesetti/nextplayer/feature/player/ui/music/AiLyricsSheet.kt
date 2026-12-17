@@ -5,6 +5,7 @@ import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.Translate
 import androidx.compose.foundation.background
+import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.FlowRow
@@ -18,16 +19,15 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.selection.selectable
-import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.selection.toggleable
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.AlertDialog
-import androidx.compose.material3.Button
 import androidx.compose.material3.ExperimentalMaterial3Api
+import androidx.compose.material3.FilterChip
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.RadioButton
 import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
@@ -44,6 +44,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.res.stringResource
+import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.unit.dp
 import dev.anilbeesetti.nextplayer.core.model.TRANSLATION_ENGINE_MLKIT
 import dev.anilbeesetti.nextplayer.core.model.TRANSLATION_ENGINE_VOXNEXUS
@@ -85,6 +86,7 @@ private enum class AiPicker {
     DISPLAY_MODE,
     TRANSLATION_ENGINE,
     TRANSLATION_PACKS,
+    VOX_MODEL,
 }
 
 @OptIn(ExperimentalMaterial3Api::class)
@@ -182,8 +184,7 @@ internal fun AiLyricsSheet(
             modifier = Modifier
                 .fillMaxWidth()
                 .verticalScroll(rememberScrollState())
-                .padding(horizontal = 24.dp)
-                .padding(bottom = 24.dp),
+                .padding(horizontal = 24.dp),
         ) {
             AiGroupTitle(stringResource(R.string.music_ai_group_subtitles))
             AiSwitchRow(
@@ -218,21 +219,6 @@ internal fun AiLyricsSheet(
                 subtitle = stringResource(vadName),
                 onClick = { picker = AiPicker.VAD },
             )
-            if (vad == AiVadKind.WHISPER_ASMR.id) {
-                VadDownloadStatus(
-                    vadKind = AiVadKind.WHISPER_ASMR,
-                    state = modelState.whisperVad,
-                    onDownload = onDownloadWhisperVad,
-                    onCancel = onCancelWhisperVadDownload,
-                )
-            } else if (vad == AiVadKind.FSMN_VAD.id) {
-                VadDownloadStatus(
-                    vadKind = AiVadKind.FSMN_VAD,
-                    state = modelState.fsmnVad,
-                    onDownload = onDownloadFsmnVad,
-                    onCancel = onCancelFsmnVadDownload,
-                )
-            }
             AiDivider()
             val selectedModel = AiModelCatalog.resolve(modelId)
             val selectedModelSubtitle = "${stringResource(selectedModel.nameRes)} · " +
@@ -248,13 +234,6 @@ internal fun AiLyricsSheet(
                 subtitle = selectedModelSubtitle,
                 onClick = { picker = AiPicker.MODEL },
             )
-            SelectedModelStatus(
-                state = modelState.model(selectedModel.id),
-                onDownload = { onDownloadModel(selectedModel.id) },
-                onCancel = { onCancelModelDownload(selectedModel.id) },
-                onDelete = { onDeleteModel(selectedModel.id) },
-            )
-
             AiGroupTitle(stringResource(R.string.music_ai_translation))
             AiSwitchRow(
                 icon = Icons.Rounded.Translate,
@@ -284,29 +263,12 @@ internal fun AiLyricsSheet(
                 onClick = { picker = AiPicker.TRANSLATION_ENGINE },
             )
             if (translationEngine == TRANSLATION_ENGINE_VOXNEXUS) {
-                VoxNexusModelSection(
-                    state = voxNexusModelState,
-                    onImport = {
-                        ggufPicker.launch(
-                            arrayOf("application/octet-stream", "*/*"),
-                        )
-                    },
-                    onDownload = { onDownloadVoxNexusModel(VOXNEXUS_DOWNLOAD_SOURCE_AUTO) },
-                    onChooseDownloadSource = { showVoxDownloadSourceDialog = true },
-                    onCancelDownload = onCancelVoxNexusDownload,
-                    onOpenOfficialPage = {
-                        runCatching {
-                            context.startActivity(
-                                android.content.Intent(
-                                    android.content.Intent.ACTION_VIEW,
-                                    android.net.Uri.parse(VOXNEXUS_OFFICIAL_MODEL_PAGE),
-                                ),
-                            )
-                        }
-                    },
-                    onShowLicense = { showVoxLicenseDialog = true },
-                    onOpenRegistration = openVoxRegistration,
-                    onDeleteRequest = { showDeleteVoxModelConfirm = true },
+                AiDivider()
+                AiSettingRow(
+                    icon = NextIcons.Storage,
+                    title = stringResource(R.string.music_ai_translation_vox_model_title),
+                    subtitle = voxNexusStatusText(voxNexusModelState),
+                    onClick = { picker = AiPicker.VOX_MODEL },
                 )
             } else {
                 AiDivider()
@@ -386,11 +348,46 @@ internal fun AiLyricsSheet(
 
         AiPicker.TRANSLATION_ENGINE -> TranslationEnginePickerDialog(
             selectedEngineId = translationEngine,
+            voxNexusState = voxNexusModelState,
+            translationModelState = translationModelState,
+            translationTarget = translationTarget,
             onDismiss = { picker = null },
             onSelected = {
                 onTranslationEngineChanged(it)
                 picker = null
             },
+            onDownloadVoxNexusModel = {
+                onDownloadVoxNexusModel(VOXNEXUS_DOWNLOAD_SOURCE_AUTO)
+            },
+            onCancelVoxNexusDownload = onCancelVoxNexusDownload,
+            onDownloadTranslationModel = { onDownloadTranslationModel(translationTarget) },
+            onManageTranslationPacks = { picker = AiPicker.TRANSLATION_PACKS },
+        )
+
+        AiPicker.VOX_MODEL -> VoxNexusModelDialog(
+            state = voxNexusModelState,
+            onDismiss = { picker = null },
+            onImport = {
+                ggufPicker.launch(
+                    arrayOf("application/octet-stream", "*/*"),
+                )
+            },
+            onDownload = { onDownloadVoxNexusModel(VOXNEXUS_DOWNLOAD_SOURCE_AUTO) },
+            onChooseDownloadSource = { showVoxDownloadSourceDialog = true },
+            onCancelDownload = onCancelVoxNexusDownload,
+            onOpenOfficialPage = {
+                runCatching {
+                    context.startActivity(
+                        android.content.Intent(
+                            android.content.Intent.ACTION_VIEW,
+                            android.net.Uri.parse(VOXNEXUS_OFFICIAL_MODEL_PAGE),
+                        ),
+                    )
+                }
+            },
+            onShowLicense = { showVoxLicenseDialog = true },
+            onOpenRegistration = openVoxRegistration,
+            onDeleteRequest = { showDeleteVoxModelConfirm = true },
         )
 
         AiPicker.MODEL -> AiModelPickerDialog(
@@ -405,11 +402,16 @@ internal fun AiLyricsSheet(
 
         AiPicker.VAD -> VadPickerDialog(
             selectedVadId = vad,
+            modelState = modelState,
             onDismiss = { picker = null },
             onSelected = {
                 onVadChanged(it)
                 picker = null
             },
+            onDownloadWhisperVad = onDownloadWhisperVad,
+            onCancelWhisperVadDownload = onCancelWhisperVadDownload,
+            onDownloadFsmnVad = onDownloadFsmnVad,
+            onCancelFsmnVadDownload = onCancelFsmnVadDownload,
         )
 
         AiPicker.DISPLAY_MODE -> AiSingleChoiceDialog(
@@ -486,7 +488,10 @@ internal fun AiLyricsSheet(
                     showDeleteVoxModelConfirm = false
                     onDeleteVoxNexusModel()
                 }) {
-                    Text(stringResource(R.string.delete))
+                    Text(
+                        stringResource(R.string.delete),
+                        color = MaterialTheme.colorScheme.error,
+                    )
                 }
             },
             dismissButton = {
@@ -504,7 +509,7 @@ private fun AiGroupTitle(text: String) {
         text = text,
         style = MaterialTheme.typography.titleSmall,
         color = MaterialTheme.colorScheme.primary,
-        modifier = Modifier.padding(top = 22.dp, bottom = 10.dp),
+        modifier = Modifier.padding(top = 24.dp, bottom = 8.dp),
     )
 }
 
@@ -512,7 +517,7 @@ private fun AiGroupTitle(text: String) {
 private fun AiDivider() {
     HorizontalDivider(
         color = MaterialTheme.colorScheme.outlineVariant,
-        modifier = Modifier.padding(start = 56.dp),
+        modifier = Modifier.padding(start = 40.dp),
     )
 }
 
@@ -527,8 +532,9 @@ private fun AiSettingRow(
     Row(
         modifier = Modifier
             .fillMaxWidth()
-            .selectable(selected = false, onClick = onClick)
-            .padding(vertical = 14.dp),
+            .heightIn(min = 72.dp)
+            .clickable(role = Role.Button, onClick = onClick)
+            .padding(vertical = 12.dp),
         verticalAlignment = Alignment.CenterVertically,
     ) {
         Icon(
@@ -537,17 +543,17 @@ private fun AiSettingRow(
             tint = MaterialTheme.colorScheme.primary,
             modifier = Modifier.size(24.dp),
         )
-        Spacer(Modifier.width(20.dp))
+        Spacer(Modifier.width(16.dp))
         Column(modifier = Modifier.weight(1f)) {
             Text(
                 text = title,
-                style = MaterialTheme.typography.titleMedium,
+                style = MaterialTheme.typography.bodyLarge,
                 color = MaterialTheme.colorScheme.onSurface,
             )
-            Spacer(Modifier.height(3.dp))
+            Spacer(Modifier.height(2.dp))
             Text(
                 text = subtitle,
-                style = MaterialTheme.typography.bodySmall,
+                style = MaterialTheme.typography.bodyMedium,
                 color = MaterialTheme.colorScheme.onSurfaceVariant,
             )
         }
@@ -576,6 +582,12 @@ private fun AiSwitchRow(
     Row(
         modifier = Modifier
             .fillMaxWidth()
+            .heightIn(min = 72.dp)
+            .toggleable(
+                value = checked,
+                role = Role.Switch,
+                onValueChange = onCheckedChange,
+            )
             .padding(vertical = 12.dp),
         verticalAlignment = Alignment.CenterVertically,
     ) {
@@ -583,24 +595,24 @@ private fun AiSwitchRow(
             imageVector = icon,
             contentDescription = null,
             tint = MaterialTheme.colorScheme.primary,
-            modifier = Modifier.size(26.dp),
+            modifier = Modifier.size(24.dp),
         )
-        Spacer(Modifier.width(18.dp))
+        Spacer(Modifier.width(16.dp))
         Column(modifier = Modifier.weight(1f)) {
             Text(
                 text = title,
-                style = MaterialTheme.typography.titleMedium,
+                style = MaterialTheme.typography.bodyLarge,
                 color = MaterialTheme.colorScheme.onSurface,
             )
-            Spacer(Modifier.height(3.dp))
+            Spacer(Modifier.height(2.dp))
             Text(
                 text = subtitle,
-                style = MaterialTheme.typography.bodySmall,
+                style = MaterialTheme.typography.bodyMedium,
                 color = MaterialTheme.colorScheme.onSurfaceVariant,
             )
         }
         Spacer(Modifier.width(12.dp))
-        Switch(checked = checked, onCheckedChange = onCheckedChange)
+        Switch(checked = checked, onCheckedChange = null)
     }
 }
 
@@ -619,15 +631,16 @@ private fun AiActionRow(
     Row(
         modifier = Modifier
             .fillMaxWidth()
-            .selectable(selected = false, onClick = onClick)
-            .padding(vertical = 15.dp),
+            .heightIn(min = 56.dp)
+            .clickable(role = Role.Button, onClick = onClick)
+            .padding(vertical = 16.dp),
         verticalAlignment = Alignment.CenterVertically,
     ) {
         Icon(icon, contentDescription = null, tint = color, modifier = Modifier.size(24.dp))
-        Spacer(Modifier.width(20.dp))
+        Spacer(Modifier.width(16.dp))
         Text(
             text = title,
-            style = MaterialTheme.typography.titleMedium,
+            style = MaterialTheme.typography.bodyLarge,
             color = if (destructive) {
                 MaterialTheme.colorScheme.error
             } else {
@@ -648,9 +661,9 @@ private fun AiActionRow(
 private fun AiInlineNote(text: String) {
     Text(
         text = text,
-        style = MaterialTheme.typography.bodySmall,
+        style = MaterialTheme.typography.bodyMedium,
         color = MaterialTheme.colorScheme.onSurfaceVariant,
-        modifier = Modifier.padding(start = 44.dp, top = 8.dp),
+        modifier = Modifier.padding(start = 40.dp, top = 8.dp),
     )
 }
 
@@ -671,14 +684,17 @@ private fun AiSingleChoiceDialog(
                     Row(
                         modifier = Modifier
                             .fillMaxWidth()
+                            .heightIn(min = 56.dp)
                             .selectable(
                                 selected = code == selected,
+                                role = Role.RadioButton,
                                 onClick = { onSelected(code) },
                             )
-                            .padding(vertical = 4.dp),
+                            .padding(vertical = 8.dp),
                         verticalAlignment = Alignment.CenterVertically,
                     ) {
                         RadioButton(selected = code == selected, onClick = null)
+                        Spacer(Modifier.width(8.dp))
                         Text(label, style = MaterialTheme.typography.bodyLarge)
                     }
                 }
@@ -700,8 +716,15 @@ private data class AiTranslationEngineOption(
 @Composable
 private fun TranslationEnginePickerDialog(
     selectedEngineId: String,
+    voxNexusState: VoxNexusModelState,
+    translationModelState: AiTranslationModelState,
+    translationTarget: String,
     onDismiss: () -> Unit,
     onSelected: (String) -> Unit,
+    onDownloadVoxNexusModel: () -> Unit,
+    onCancelVoxNexusDownload: () -> Unit,
+    onDownloadTranslationModel: () -> Unit,
+    onManageTranslationPacks: () -> Unit,
 ) {
     val engines = listOf(
         AiTranslationEngineOption(
@@ -724,6 +747,7 @@ private fun TranslationEnginePickerDialog(
             Column(
                 modifier = Modifier
                     .fillMaxWidth()
+                    .heightIn(max = 520.dp)
                     .verticalScroll(rememberScrollState()),
             ) {
                 engines.forEachIndexed { index, engine ->
@@ -733,19 +757,26 @@ private fun TranslationEnginePickerDialog(
                             .fillMaxWidth()
                             .selectable(
                                 selected = selected,
+                                role = Role.RadioButton,
                                 onClick = { onSelected(engine.id) },
                             )
-                            .padding(vertical = 10.dp),
+                            .padding(bottom = 12.dp),
                     ) {
                         Row(verticalAlignment = Alignment.Top) {
                             RadioButton(
                                 selected = selected,
-                                onClick = { onSelected(engine.id) },
+                                onClick = null,
+                                modifier = Modifier.height(48.dp),
                             )
-                            Column(modifier = Modifier.weight(1f)) {
+                            Spacer(Modifier.width(8.dp))
+                            Column(
+                                modifier = Modifier
+                                    .weight(1f)
+                                    .padding(top = 12.dp),
+                            ) {
                                 Text(
                                     text = stringResource(engine.nameRes),
-                                    style = MaterialTheme.typography.titleSmall,
+                                    style = MaterialTheme.typography.bodyLarge,
                                 )
                                 Text(
                                     text = stringResource(engine.coverageRes),
@@ -755,9 +786,23 @@ private fun TranslationEnginePickerDialog(
                                 Spacer(Modifier.height(4.dp))
                                 Text(
                                     text = stringResource(engine.descriptionRes),
-                                    style = MaterialTheme.typography.bodySmall,
+                                    style = MaterialTheme.typography.bodyMedium,
                                     color = MaterialTheme.colorScheme.onSurfaceVariant,
                                 )
+                                when (engine.id) {
+                                    TRANSLATION_ENGINE_VOXNEXUS -> VoxNexusOptionStatus(
+                                        state = voxNexusState,
+                                        onDownload = onDownloadVoxNexusModel,
+                                        onCancel = onCancelVoxNexusDownload,
+                                    )
+
+                                    TRANSLATION_ENGINE_MLKIT -> MlKitOptionStatus(
+                                        targetLanguage = translationTarget,
+                                        state = translationModelState,
+                                        onDownload = onDownloadTranslationModel,
+                                        onManagePacks = onManageTranslationPacks,
+                                    )
+                                }
                             }
                         }
                     }
@@ -773,6 +818,265 @@ private fun TranslationEnginePickerDialog(
     )
 }
 
+@Composable
+private fun VoxNexusOptionStatus(
+    state: VoxNexusModelState,
+    onDownload: () -> Unit,
+    onCancel: () -> Unit,
+) {
+    if (!state.available) {
+        Text(
+            text = stringResource(R.string.music_ai_translation_vox_unavailable),
+            style = MaterialTheme.typography.labelSmall,
+            color = MaterialTheme.colorScheme.onSurfaceVariant,
+            modifier = Modifier.padding(top = 4.dp),
+        )
+        return
+    }
+    val busy = state.importing || state.downloading
+    if (busy) {
+        val progress = state.progress
+        if (progress != null) {
+            LinearProgressIndicator(
+                progress = { progress },
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(top = 8.dp),
+            )
+        } else {
+            LinearProgressIndicator(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(top = 8.dp),
+            )
+        }
+        Row(
+            verticalAlignment = Alignment.CenterVertically,
+            modifier = Modifier.padding(top = 4.dp),
+        ) {
+            val statusText = when {
+                state.cancelling -> stringResource(
+                    R.string.music_ai_translation_vox_operation_cancelling,
+                )
+
+                state.downloading && progress != null -> stringResource(
+                    R.string.music_ai_translation_vox_model_downloading,
+                    (progress * 100).toInt(),
+                    formatModelSize(state.downloadedBytes),
+                    formatModelSize(state.totalBytes),
+                )
+
+                state.importing && progress != null -> stringResource(
+                    R.string.music_ai_translation_vox_model_importing,
+                    (progress * 100).toInt(),
+                )
+
+                state.importing && !state.downloading -> stringResource(
+                    R.string.music_ai_translation_vox_model_checking,
+                )
+
+                else -> stringResource(
+                    R.string.music_ai_translation_vox_model_download_starting,
+                )
+            }
+            Text(
+                text = statusText,
+                style = MaterialTheme.typography.labelSmall,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                modifier = Modifier.weight(1f),
+            )
+            TextButton(
+                onClick = onCancel,
+                enabled = !state.cancelling,
+            ) {
+                Text(
+                    stringResource(
+                        if (state.cancelling) {
+                            R.string.music_ai_translation_vox_operation_cancelling
+                        } else {
+                            R.string.music_ai_translation_vox_cancel_operation
+                        },
+                    ),
+                )
+            }
+        }
+        return
+    }
+    if (state.imported) {
+        Row(
+            verticalAlignment = Alignment.CenterVertically,
+            modifier = Modifier.padding(top = 4.dp),
+        ) {
+            Icon(
+                NextIcons.CheckBox,
+                contentDescription = null,
+                tint = MaterialTheme.colorScheme.primary,
+                modifier = Modifier.size(16.dp),
+            )
+            Spacer(Modifier.width(4.dp))
+            Text(
+                text = stringResource(R.string.music_ai_model_downloaded),
+                style = MaterialTheme.typography.labelSmall,
+                color = MaterialTheme.colorScheme.primary,
+            )
+        }
+        if (!state.error.isNullOrBlank()) {
+            Text(
+                text = state.error,
+                style = MaterialTheme.typography.labelSmall,
+                color = MaterialTheme.colorScheme.error,
+                modifier = Modifier.padding(top = 4.dp),
+            )
+        }
+        return
+    }
+    Row(
+        verticalAlignment = Alignment.CenterVertically,
+        modifier = Modifier.padding(top = 4.dp),
+    ) {
+        val hasError = !state.error.isNullOrBlank()
+        val statusText = when {
+            hasError -> state.error.orEmpty()
+            state.partialBytes > 0L -> stringResource(
+                R.string.music_ai_translation_vox_model_partial,
+                formatModelSize(state.partialBytes),
+            )
+
+            state.invalidBytes > 0L -> stringResource(
+                R.string.music_ai_translation_vox_model_invalid,
+                formatModelSize(state.invalidBytes),
+            )
+
+            else -> stringResource(R.string.music_ai_model_not_downloaded_short)
+        }
+        Text(
+            text = statusText,
+            style = MaterialTheme.typography.labelSmall,
+            color = if (hasError) {
+                MaterialTheme.colorScheme.error
+            } else {
+                MaterialTheme.colorScheme.onSurfaceVariant
+            },
+            modifier = Modifier.weight(1f),
+        )
+        TextButton(onClick = onDownload) {
+            Text(
+                stringResource(
+                    if (hasError) {
+                        R.string.music_ai_retry
+                    } else {
+                        R.string.music_ai_translation_vox_model_download
+                    },
+                ),
+            )
+        }
+    }
+}
+
+@Composable
+private fun MlKitOptionStatus(
+    targetLanguage: String,
+    state: AiTranslationModelState,
+    onDownload: () -> Unit,
+    onManagePacks: () -> Unit,
+) {
+    val progress = state.progress[targetLanguage]
+    val busy = targetLanguage in state.busy
+    val error = state.errors[targetLanguage] ?: state.errors[""]
+    val downloaded = targetLanguage == "en" || targetLanguage in state.downloaded
+    if (busy) {
+        if (progress != null) {
+            LinearProgressIndicator(
+                progress = { progress },
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(top = 8.dp),
+            )
+        } else {
+            LinearProgressIndicator(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(top = 8.dp),
+            )
+        }
+        Text(
+            text = if (progress != null) {
+                stringResource(
+                    R.string.music_ai_translation_pack_progress,
+                    (progress * 100).toInt(),
+                )
+            } else {
+                stringResource(R.string.music_ai_translation_pack_busy)
+            },
+            style = MaterialTheme.typography.labelSmall,
+            color = MaterialTheme.colorScheme.onSurfaceVariant,
+            modifier = Modifier.padding(top = 4.dp),
+        )
+        return
+    }
+    if (downloaded && error.isNullOrBlank()) {
+        Row(
+            verticalAlignment = Alignment.CenterVertically,
+            modifier = Modifier.padding(top = 4.dp),
+        ) {
+            Icon(
+                NextIcons.CheckBox,
+                contentDescription = null,
+                tint = MaterialTheme.colorScheme.primary,
+                modifier = Modifier.size(16.dp),
+            )
+            Spacer(Modifier.width(4.dp))
+            Text(
+                text = stringResource(R.string.music_ai_model_downloaded),
+                style = MaterialTheme.typography.labelSmall,
+                color = MaterialTheme.colorScheme.primary,
+                modifier = Modifier.weight(1f),
+            )
+            TextButton(onClick = onManagePacks) {
+                Text(stringResource(R.string.music_ai_translation_manage_packs))
+            }
+        }
+        return
+    }
+    Row(
+        verticalAlignment = Alignment.CenterVertically,
+        modifier = Modifier.padding(top = 4.dp),
+    ) {
+        val hasError = !error.isNullOrBlank()
+        val statusText = when {
+            hasError -> error.orEmpty()
+            targetLanguage == "en" -> stringResource(
+                R.string.music_ai_translation_english_builtin,
+            )
+
+            else -> stringResource(R.string.music_ai_translation_pack_missing)
+        }
+        Text(
+            text = statusText,
+            style = MaterialTheme.typography.labelSmall,
+            color = if (hasError) {
+                MaterialTheme.colorScheme.error
+            } else {
+                MaterialTheme.colorScheme.onSurfaceVariant
+            },
+            modifier = Modifier.weight(1f),
+        )
+        if (targetLanguage != "en") {
+            TextButton(onClick = onDownload) {
+                Text(
+                    stringResource(
+                        if (hasError) {
+                            R.string.music_ai_retry
+                        } else {
+                            R.string.music_ai_translation_pack_download
+                        },
+                    ),
+                )
+            }
+        }
+    }
+}
+
 private data class AiVadOption(
     val id: String,
     val nameRes: Int,
@@ -783,8 +1087,13 @@ private data class AiVadOption(
 @Composable
 private fun VadPickerDialog(
     selectedVadId: String,
+    modelState: AiModelState,
     onDismiss: () -> Unit,
     onSelected: (String) -> Unit,
+    onDownloadWhisperVad: () -> Unit,
+    onCancelWhisperVadDownload: () -> Unit,
+    onDownloadFsmnVad: () -> Unit,
+    onCancelFsmnVadDownload: () -> Unit,
 ) {
     val options = listOf(
         AiVadOption(
@@ -813,6 +1122,7 @@ private fun VadPickerDialog(
             Column(
                 modifier = Modifier
                     .fillMaxWidth()
+                    .heightIn(max = 520.dp)
                     .verticalScroll(rememberScrollState()),
             ) {
                 options.forEachIndexed { index, option ->
@@ -822,19 +1132,26 @@ private fun VadPickerDialog(
                             .fillMaxWidth()
                             .selectable(
                                 selected = selected,
+                                role = Role.RadioButton,
                                 onClick = { onSelected(option.id) },
                             )
-                            .padding(vertical = 10.dp),
+                            .padding(bottom = 12.dp),
                     ) {
                         Row(verticalAlignment = Alignment.Top) {
                             RadioButton(
                                 selected = selected,
-                                onClick = { onSelected(option.id) },
+                                onClick = null,
+                                modifier = Modifier.height(48.dp),
                             )
-                            Column(modifier = Modifier.weight(1f)) {
+                            Spacer(Modifier.width(8.dp))
+                            Column(
+                                modifier = Modifier
+                                    .weight(1f)
+                                    .padding(top = 12.dp),
+                            ) {
                                 Text(
                                     text = stringResource(option.nameRes),
-                                    style = MaterialTheme.typography.titleSmall,
+                                    style = MaterialTheme.typography.bodyLarge,
                                 )
                                 Text(
                                     text = stringResource(option.coverageRes),
@@ -844,9 +1161,24 @@ private fun VadPickerDialog(
                                 Spacer(Modifier.height(4.dp))
                                 Text(
                                     text = stringResource(option.descriptionRes),
-                                    style = MaterialTheme.typography.bodySmall,
+                                    style = MaterialTheme.typography.bodyMedium,
                                     color = MaterialTheme.colorScheme.onSurfaceVariant,
                                 )
+                                when (option.id) {
+                                    AiVadKind.WHISPER_ASMR.id -> VadOptionStatus(
+                                        vadKind = AiVadKind.WHISPER_ASMR,
+                                        state = modelState.whisperVad,
+                                        onDownload = onDownloadWhisperVad,
+                                        onCancel = onCancelWhisperVadDownload,
+                                    )
+
+                                    AiVadKind.FSMN_VAD.id -> VadOptionStatus(
+                                        vadKind = AiVadKind.FSMN_VAD,
+                                        state = modelState.fsmnVad,
+                                        onDownload = onDownloadFsmnVad,
+                                        onCancel = onCancelFsmnVadDownload,
+                                    )
+                                }
                             }
                         }
                     }
@@ -860,6 +1192,116 @@ private fun VadPickerDialog(
             }
         },
     )
+}
+
+@Composable
+private fun VadOptionStatus(
+    vadKind: AiVadKind,
+    state: AiModelDownloadState,
+    onDownload: () -> Unit,
+    onCancel: () -> Unit,
+) {
+    val isWhisper = vadKind == AiVadKind.WHISPER_ASMR
+    val status = state.status
+    val statusContainerColor = when (status) {
+        AiModelStatus.ERROR -> MaterialTheme.colorScheme.error
+        else -> MaterialTheme.colorScheme.onSurfaceVariant
+    }
+    if (status == AiModelStatus.DOWNLOADING) {
+        LinearProgressIndicator(
+            progress = { state.progress ?: 0f },
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(top = 8.dp),
+        )
+    }
+    when (status) {
+        AiModelStatus.READY -> Row(
+            verticalAlignment = Alignment.CenterVertically,
+            modifier = Modifier.padding(top = 4.dp),
+        ) {
+            Icon(
+                NextIcons.CheckBox,
+                contentDescription = null,
+                tint = MaterialTheme.colorScheme.primary,
+                modifier = Modifier.size(16.dp),
+            )
+            Spacer(Modifier.width(4.dp))
+            Text(
+                text = stringResource(R.string.music_ai_model_downloaded),
+                style = MaterialTheme.typography.labelSmall,
+                color = MaterialTheme.colorScheme.primary,
+            )
+        }
+
+        AiModelStatus.NOT_DOWNLOADED,
+        AiModelStatus.ERROR,
+        -> Row(
+            verticalAlignment = Alignment.CenterVertically,
+            modifier = Modifier.padding(top = 4.dp),
+        ) {
+            val statusText = when {
+                status == AiModelStatus.ERROR ->
+                    state.error ?: stringResource(
+                        if (isWhisper) {
+                            R.string.music_ai_vad_whisper_error
+                        } else {
+                            R.string.music_ai_vad_fsmn_error
+                        },
+                    )
+
+                isWhisper -> stringResource(R.string.music_ai_vad_whisper_not_downloaded)
+                else -> stringResource(R.string.music_ai_vad_fsmn_not_downloaded)
+            }
+            Text(
+                text = statusText,
+                style = MaterialTheme.typography.labelSmall,
+                color = statusContainerColor,
+                modifier = Modifier.weight(1f),
+            )
+            TextButton(onClick = onDownload) {
+                Text(
+                    stringResource(
+                        when {
+                            status == AiModelStatus.ERROR -> R.string.music_ai_retry
+                            isWhisper -> R.string.music_ai_vad_whisper_download
+                            else -> R.string.music_ai_vad_fsmn_download
+                        },
+                    ),
+                )
+            }
+        }
+
+        AiModelStatus.DOWNLOADING,
+        AiModelStatus.PREPARING,
+        -> Row(
+            verticalAlignment = Alignment.CenterVertically,
+            modifier = Modifier.padding(top = 4.dp),
+        ) {
+            Text(
+                text = stringResource(
+                    when {
+                        status == AiModelStatus.PREPARING && isWhisper ->
+                            R.string.music_ai_vad_whisper_preparing
+
+                        status == AiModelStatus.PREPARING ->
+                            R.string.music_ai_vad_fsmn_preparing
+
+                        isWhisper -> R.string.music_ai_vad_whisper_downloading
+                        else -> R.string.music_ai_vad_fsmn_downloading
+                    },
+                ),
+                style = MaterialTheme.typography.labelSmall,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                modifier = Modifier.weight(1f),
+            )
+            TextButton(onClick = onCancel) {
+                Text(stringResource(R.string.cancel))
+            }
+        }
+
+        AiModelStatus.DELETING -> Unit
+    }
 }
 
 @Composable
@@ -906,14 +1348,17 @@ private fun TranslationLanguagePicker(
                         Row(
                             modifier = Modifier
                                 .fillMaxWidth()
+                                .heightIn(min = 56.dp)
                                 .selectable(
                                     selected = code == selected,
+                                    role = Role.RadioButton,
                                     onClick = { onSelected(code) },
                                 )
-                                .padding(vertical = 2.dp),
+                                .padding(vertical = 8.dp),
                             verticalAlignment = Alignment.CenterVertically,
                         ) {
                             RadioButton(selected = code == selected, onClick = null)
+                            Spacer(Modifier.width(8.dp))
                             Text(
                                 text = aiTranslationLanguageName(code),
                                 style = MaterialTheme.typography.bodyLarge,
@@ -1011,13 +1456,26 @@ private fun TranslationPackRow(
     Row(
         modifier = Modifier
             .fillMaxWidth()
-            .selectable(selected = selected, onClick = onSelect)
-            .padding(vertical = 10.dp),
-        verticalAlignment = Alignment.CenterVertically,
+            .heightIn(min = 72.dp)
+            .selectable(
+                selected = selected,
+                role = Role.RadioButton,
+                onClick = onSelect,
+            )
+            .padding(bottom = 8.dp),
+        verticalAlignment = Alignment.Top,
     ) {
-        RadioButton(selected = selected, onClick = null)
+        RadioButton(
+            selected = selected,
+            onClick = null,
+            modifier = Modifier.height(48.dp),
+        )
         Spacer(Modifier.width(8.dp))
-        Column(modifier = Modifier.weight(1f)) {
+        Column(
+            modifier = Modifier
+                .weight(1f)
+                .padding(top = 12.dp),
+        ) {
             Text(
                 text = aiTranslationLanguageName(language),
                 style = MaterialTheme.typography.bodyLarge,
@@ -1036,7 +1494,7 @@ private fun TranslationPackRow(
                     required -> stringResource(R.string.music_ai_translation_pack_required)
                     else -> stringResource(R.string.music_ai_translation_pack_size)
                 },
-                style = MaterialTheme.typography.bodySmall,
+                style = MaterialTheme.typography.bodyMedium,
                 color = if (error != null) {
                     MaterialTheme.colorScheme.error
                 } else {
@@ -1058,6 +1516,7 @@ private fun TranslationPackRow(
                 NextIcons.CheckBox,
                 contentDescription = null,
                 tint = MaterialTheme.colorScheme.primary,
+                modifier = Modifier.padding(top = 12.dp),
             )
             busy -> Unit
             downloaded -> TextButton(onClick = onDelete) {
@@ -1079,8 +1538,59 @@ private fun TranslationPackRow(
 }
 
 @Composable
-private fun VoxNexusModelSection(
+private fun voxNexusStatusText(state: VoxNexusModelState): String = when {
+    !state.available -> stringResource(
+        R.string.music_ai_translation_vox_unavailable,
+    )
+
+    state.cancelling -> stringResource(
+        R.string.music_ai_translation_vox_operation_cancelling,
+    )
+
+    state.downloading && state.progress != null -> stringResource(
+        R.string.music_ai_translation_vox_model_downloading,
+        (state.progress * 100).toInt(),
+        formatModelSize(state.downloadedBytes),
+        formatModelSize(state.totalBytes),
+    )
+
+    state.importing && state.progress != null -> stringResource(
+        R.string.music_ai_translation_vox_model_importing,
+        (state.progress * 100).toInt(),
+    )
+
+    state.importing && !state.downloading -> stringResource(
+        R.string.music_ai_translation_vox_model_checking,
+    )
+
+    state.downloading -> stringResource(
+        R.string.music_ai_translation_vox_model_download_starting,
+    )
+
+    state.imported -> stringResource(
+        R.string.music_ai_translation_vox_model_ready,
+        state.fileName.orEmpty(),
+        formatModelSize(state.sizeBytes),
+    )
+
+    state.error != null -> state.error.orEmpty()
+    state.partialBytes > 0L -> stringResource(
+        R.string.music_ai_translation_vox_model_partial,
+        formatModelSize(state.partialBytes),
+    )
+
+    state.invalidBytes > 0L -> stringResource(
+        R.string.music_ai_translation_vox_model_invalid,
+        formatModelSize(state.invalidBytes),
+    )
+
+    else -> stringResource(R.string.music_ai_translation_vox_model_not_imported)
+}
+
+@Composable
+private fun VoxNexusModelDialog(
     state: VoxNexusModelState,
+    onDismiss: () -> Unit,
     onImport: () -> Unit,
     onDownload: () -> Unit,
     onChooseDownloadSource: () -> Unit,
@@ -1090,155 +1600,143 @@ private fun VoxNexusModelSection(
     onOpenRegistration: () -> Unit,
     onDeleteRequest: () -> Unit,
 ) {
-    Column {
-        AiDivider()
-        AiSettingRow(
-            icon = NextIcons.Storage,
-            title = stringResource(R.string.music_ai_translation_vox_model_title),
-            subtitle = when {
-                !state.available -> stringResource(
-                    R.string.music_ai_translation_vox_unavailable,
-                )
-                state.cancelling -> stringResource(
-                    R.string.music_ai_translation_vox_operation_cancelling,
-                )
-                state.downloading && state.progress != null -> stringResource(
-                    R.string.music_ai_translation_vox_model_downloading,
-                    (state.progress * 100).toInt(),
-                    formatModelSize(state.downloadedBytes),
-                    formatModelSize(state.totalBytes),
-                )
-                state.importing && state.progress != null -> stringResource(
-                    R.string.music_ai_translation_vox_model_importing,
-                    (state.progress * 100).toInt(),
-                )
-                state.importing && !state.downloading -> stringResource(
-                    R.string.music_ai_translation_vox_model_checking,
-                )
-                state.downloading -> stringResource(
-                    R.string.music_ai_translation_vox_model_download_starting,
-                )
-                state.imported -> stringResource(
-                    R.string.music_ai_translation_vox_model_ready,
-                    state.fileName.orEmpty(),
-                    formatModelSize(state.sizeBytes),
-                )
-                state.error != null -> state.error
-                state.partialBytes > 0L -> stringResource(
-                    R.string.music_ai_translation_vox_model_partial,
-                    formatModelSize(state.partialBytes),
-                )
-                state.invalidBytes > 0L -> stringResource(
-                    R.string.music_ai_translation_vox_model_invalid,
-                    formatModelSize(state.invalidBytes),
-                )
-                else -> stringResource(R.string.music_ai_translation_vox_model_not_imported)
-            },
-            onClick = { if (state.available && !state.importing && !state.downloading) onImport() },
-            trailing = {
-                if (state.imported && !state.importing) {
-                    Icon(
-                        NextIcons.Delete,
-                        contentDescription = stringResource(
-                            R.string.music_ai_translation_vox_model_delete,
-                        ),
-                        tint = MaterialTheme.colorScheme.error,
-                        modifier = Modifier
-                            .size(22.dp)
-                            .selectable(selected = false, onClick = onDeleteRequest),
-                    )
-                } else if (state.imported) {
-                    Icon(
-                        NextIcons.CheckBox,
-                        contentDescription = null,
-                        tint = MaterialTheme.colorScheme.primary,
-                        modifier = Modifier.size(22.dp),
-                    )
-                } else {
-                    Icon(
-                        NextIcons.Cloud,
-                        contentDescription = null,
-                        tint = MaterialTheme.colorScheme.onSurfaceVariant,
-                        modifier = Modifier.size(22.dp),
-                    )
-                }
-            },
-        )
-        if (state.importing) {
-            LinearProgressIndicator(
-                progress = { state.progress ?: 0f },
+    AlertDialog(
+        onDismissRequest = onDismiss,
+        title = { Text(stringResource(R.string.music_ai_translation_vox_model_title)) },
+        text = {
+            Column(
                 modifier = Modifier
                     .fillMaxWidth()
-                    .padding(start = 44.dp, end = 12.dp),
-            )
-        }
-        if (state.available) {
-            FlowRow(
-                modifier = Modifier.padding(start = 36.dp, top = 2.dp, end = 8.dp),
-                horizontalArrangement = Arrangement.spacedBy(4.dp),
+                    .heightIn(max = 520.dp)
+                    .verticalScroll(rememberScrollState()),
             ) {
+                Row(verticalAlignment = Alignment.Top) {
+                    Icon(
+                        imageVector = if (state.imported && !state.importing) {
+                            NextIcons.CheckBox
+                        } else {
+                            NextIcons.Storage
+                        },
+                        contentDescription = null,
+                        tint = if (state.imported && !state.importing) {
+                            MaterialTheme.colorScheme.primary
+                        } else {
+                            MaterialTheme.colorScheme.onSurfaceVariant
+                        },
+                        modifier = Modifier.size(24.dp),
+                    )
+                    Spacer(Modifier.width(12.dp))
+                    Column(modifier = Modifier.weight(1f)) {
+                        Text(
+                            text = voxNexusStatusText(state),
+                            style = MaterialTheme.typography.bodyMedium,
+                            color = if (state.error != null && !state.imported) {
+                                MaterialTheme.colorScheme.error
+                            } else {
+                                MaterialTheme.colorScheme.onSurface
+                            },
+                        )
+                        if (state.imported && state.error != null) {
+                            Spacer(Modifier.height(4.dp))
+                            Text(
+                                text = state.error,
+                                style = MaterialTheme.typography.bodySmall,
+                                color = MaterialTheme.colorScheme.error,
+                            )
+                        }
+                    }
+                }
                 if (state.importing) {
-                    TextButton(onClick = onCancelDownload, enabled = !state.cancelling) {
-                        Text(
-                            stringResource(
-                                if (state.cancelling) {
-                                    R.string.music_ai_translation_vox_operation_cancelling
-                                } else {
-                                    R.string.music_ai_translation_vox_cancel_operation
-                                },
-                            ),
-                        )
-                    }
-                } else {
-                    TextButton(onClick = onDownload) {
-                        Text(
-                            stringResource(
-                                if (state.imported) {
-                                    R.string.music_ai_translation_vox_model_redownload
-                                } else {
-                                    R.string.music_ai_translation_vox_model_download
-                                },
-                            ),
-                        )
-                    }
-                    TextButton(onClick = onChooseDownloadSource) {
-                        Text(stringResource(R.string.music_ai_translation_vox_choose_source))
-                    }
-                    TextButton(onClick = onImport) {
-                        Text(
-                            stringResource(
-                                if (state.imported) {
-                                    R.string.music_ai_translation_vox_model_replace
-                                } else {
-                                    R.string.music_ai_translation_vox_model_import
-                                },
-                            ),
-                        )
+                    LinearProgressIndicator(
+                        progress = { state.progress ?: 0f },
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(top = 8.dp),
+                    )
+                }
+                if (state.available) {
+                    Spacer(Modifier.height(8.dp))
+                    FlowRow(horizontalArrangement = Arrangement.spacedBy(4.dp)) {
+                        if (state.importing) {
+                            TextButton(onClick = onCancelDownload, enabled = !state.cancelling) {
+                                Text(
+                                    stringResource(
+                                        if (state.cancelling) {
+                                            R.string.music_ai_translation_vox_operation_cancelling
+                                        } else {
+                                            R.string.music_ai_translation_vox_cancel_operation
+                                        },
+                                    ),
+                                )
+                            }
+                        } else {
+                            TextButton(onClick = onDownload) {
+                                Text(
+                                    stringResource(
+                                        if (state.imported) {
+                                            R.string.music_ai_translation_vox_model_redownload
+                                        } else {
+                                            R.string.music_ai_translation_vox_model_download
+                                        },
+                                    ),
+                                )
+                            }
+                            TextButton(onClick = onChooseDownloadSource) {
+                                Text(stringResource(R.string.music_ai_translation_vox_choose_source))
+                            }
+                            TextButton(onClick = onImport) {
+                                Text(
+                                    stringResource(
+                                        if (state.imported) {
+                                            R.string.music_ai_translation_vox_model_replace
+                                        } else {
+                                            R.string.music_ai_translation_vox_model_import
+                                        },
+                                    ),
+                                )
+                            }
+                            if (state.imported) {
+                                TextButton(onClick = onDeleteRequest) {
+                                    Text(
+                                        stringResource(
+                                            R.string.music_ai_translation_vox_model_delete,
+                                        ),
+                                        color = MaterialTheme.colorScheme.error,
+                                    )
+                                }
+                            }
+                        }
+                        TextButton(onClick = onOpenOfficialPage) {
+                            Text(stringResource(R.string.music_ai_translation_vox_official_page))
+                        }
+                        TextButton(onClick = onShowLicense) {
+                            Text(stringResource(R.string.music_ai_translation_vox_license))
+                        }
+                        TextButton(onClick = onOpenRegistration) {
+                            Text(
+                                stringResource(
+                                    R.string.music_ai_translation_vox_register_commercial,
+                                ),
+                            )
+                        }
                     }
                 }
-                TextButton(onClick = onOpenOfficialPage) {
-                    Text(stringResource(R.string.music_ai_translation_vox_official_page))
-                }
-                TextButton(onClick = onShowLicense) {
-                    Text(stringResource(R.string.music_ai_translation_vox_license))
-                }
-                TextButton(onClick = onOpenRegistration) {
-                    Text(stringResource(R.string.music_ai_translation_vox_register_commercial))
-                }
+                Spacer(Modifier.height(8.dp))
+                Text(
+                    text = stringResource(R.string.music_ai_translation_vox_attribution),
+                    style = MaterialTheme.typography.labelMedium,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                )
+                AiInlineNote(stringResource(R.string.music_ai_translation_vox_engine_note))
+                AiInlineNote(stringResource(R.string.music_ai_translation_vox_download_note))
             }
-        }
-        if (state.imported && state.error != null) {
-            AiInlineNote(state.error)
-        }
-        Text(
-            text = stringResource(R.string.music_ai_translation_vox_attribution),
-            style = MaterialTheme.typography.labelMedium,
-            color = MaterialTheme.colorScheme.onSurfaceVariant,
-            modifier = Modifier.padding(start = 44.dp, top = 8.dp),
-        )
-        AiInlineNote(stringResource(R.string.music_ai_translation_vox_engine_note))
-        AiInlineNote(stringResource(R.string.music_ai_translation_vox_download_note))
-    }
+        },
+        confirmButton = {
+            TextButton(onClick = onDismiss) {
+                Text(stringResource(R.string.music_ai_model_done))
+            }
+        },
+    )
 }
 
 @Composable
@@ -1269,18 +1767,13 @@ private fun VoxNexusLicenseDialog(
         title = { Text(stringResource(R.string.music_ai_translation_vox_license_title)) },
         text = {
             Column {
-                FlowRow(horizontalArrangement = Arrangement.spacedBy(4.dp)) {
+                FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                     listOf("LICENSE", "NOTICE", "GEMMA_TERMS").forEach { fileName ->
-                        TextButton(onClick = { selectedFile = fileName }) {
-                            Text(
-                                fileName,
-                                color = if (selectedFile == fileName) {
-                                    MaterialTheme.colorScheme.primary
-                                } else {
-                                    MaterialTheme.colorScheme.onSurfaceVariant
-                                },
-                            )
-                        }
+                        FilterChip(
+                            selected = selectedFile == fileName,
+                            onClick = { selectedFile = fileName },
+                            label = { Text(fileName) },
+                        )
                     }
                 }
                 Text(
@@ -1328,14 +1821,35 @@ private fun TranslationModelFeedback(
     val details = modelState.errorDetails[language] ?: modelState.errorDetails[""]
     var showDetails by remember { mutableStateOf(false) }
     if (!busy && error == null) return
-    Column(modifier = Modifier.padding(start = 44.dp, top = 8.dp)) {
+    Column(modifier = Modifier.padding(start = 40.dp, top = 8.dp)) {
         if (busy) {
-            LinearProgressIndicator(modifier = Modifier.fillMaxWidth())
+            val progress = modelState.progress[language]
+            if (progress != null) {
+                LinearProgressIndicator(
+                    progress = { progress },
+                    modifier = Modifier.fillMaxWidth(),
+                )
+            } else {
+                LinearProgressIndicator(modifier = Modifier.fillMaxWidth())
+            }
+            Text(
+                text = if (progress != null) {
+                    stringResource(
+                        R.string.music_ai_translation_pack_progress,
+                        (progress * 100).toInt(),
+                    )
+                } else {
+                    stringResource(R.string.music_ai_translation_pack_busy)
+                },
+                style = MaterialTheme.typography.labelSmall,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                modifier = Modifier.padding(top = 4.dp),
+            )
         }
         if (error != null) {
             Text(
                 text = error,
-                style = MaterialTheme.typography.bodySmall,
+                style = MaterialTheme.typography.bodyMedium,
                 color = MaterialTheme.colorScheme.error,
             )
             FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
@@ -1359,115 +1873,6 @@ private fun TranslationModelFeedback(
                     modifier = Modifier.heightIn(max = 220.dp),
                 )
             }
-        }
-    }
-}
-
-@Composable
-private fun SelectedModelStatus(
-    state: AiModelDownloadState,
-    onDownload: () -> Unit,
-    onCancel: () -> Unit,
-    onDelete: () -> Unit,
-) {
-    val status = state.status
-    Column(modifier = Modifier.padding(start = 44.dp, bottom = 8.dp)) {
-        if (status == AiModelStatus.DOWNLOADING) {
-            LinearProgressIndicator(
-                progress = { state.progress ?: 0f },
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .padding(top = 8.dp),
-            )
-        }
-        when (status) {
-            AiModelStatus.READY -> Row(
-                verticalAlignment = Alignment.CenterVertically,
-                modifier = Modifier.padding(top = 4.dp),
-            ) {
-                Icon(
-                    NextIcons.CheckBox,
-                    contentDescription = null,
-                    tint = MaterialTheme.colorScheme.primary,
-                    modifier = Modifier.size(16.dp),
-                )
-                Spacer(Modifier.width(4.dp))
-                Text(
-                    text = stringResource(R.string.music_ai_model_downloaded),
-                    style = MaterialTheme.typography.bodySmall,
-                    color = MaterialTheme.colorScheme.primary,
-                    modifier = Modifier.weight(1f),
-                )
-                TextButton(onClick = onDelete) {
-                    Text(
-                        stringResource(R.string.music_ai_delete_model),
-                        color = MaterialTheme.colorScheme.error,
-                    )
-                }
-            }
-
-            AiModelStatus.NOT_DOWNLOADED,
-            AiModelStatus.ERROR,
-            -> Column(modifier = Modifier.padding(top = 4.dp)) {
-                val statusText = when {
-                    status == AiModelStatus.ERROR ->
-                        state.error ?: stringResource(R.string.music_ai_model_error)
-                    state.error != null -> state.error.orEmpty()
-                    else -> stringResource(R.string.music_ai_model_not_downloaded_short)
-                }
-                if (statusText.isNotBlank()) {
-                    Text(
-                        text = statusText,
-                        style = MaterialTheme.typography.bodySmall,
-                        color = if (status == AiModelStatus.ERROR) {
-                            MaterialTheme.colorScheme.error
-                        } else {
-                            MaterialTheme.colorScheme.onSurfaceVariant
-                        },
-                    )
-                }
-                TextButton(onClick = onDownload) {
-                    Text(
-                        stringResource(
-                            if (status == AiModelStatus.ERROR) {
-                                R.string.music_ai_retry
-                            } else {
-                                R.string.music_ai_model_download
-                            },
-                        ),
-                    )
-                }
-            }
-
-            AiModelStatus.DOWNLOADING,
-            AiModelStatus.PREPARING,
-            -> Row(
-                verticalAlignment = Alignment.CenterVertically,
-                modifier = Modifier.padding(top = 4.dp),
-            ) {
-                Text(
-                    text = stringResource(
-                        if (status == AiModelStatus.PREPARING) {
-                            R.string.music_ai_model_preparing
-                        } else {
-                            R.string.music_ai_model_downloading
-                        },
-                    ),
-                    style = MaterialTheme.typography.bodySmall,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant,
-                    modifier = Modifier.weight(1f),
-                )
-                OutlinedButton(onClick = onCancel) {
-                    Text(stringResource(R.string.cancel))
-                }
-            }
-
-            AiModelStatus.DELETING -> Text(
-                text = stringResource(R.string.music_ai_model_deleting),
-                style = MaterialTheme.typography.bodySmall,
-                color = MaterialTheme.colorScheme.onSurfaceVariant,
-                modifier = Modifier.padding(top = 4.dp),
-            )
         }
     }
 }
@@ -1530,27 +1935,42 @@ private fun AiModelOptionCard(
     Column(
         modifier = Modifier
             .fillMaxWidth()
-            .selectable(selected = selected, onClick = onSelected)
-            .padding(vertical = 10.dp),
+            .selectable(
+                selected = selected,
+                role = Role.RadioButton,
+                onClick = onSelected,
+            )
+            .padding(bottom = 12.dp),
     ) {
         Row(verticalAlignment = Alignment.Top) {
-            RadioButton(selected = selected, onClick = onSelected)
-            Column(modifier = Modifier.weight(1f)) {
+            RadioButton(
+                selected = selected,
+                onClick = null,
+                modifier = Modifier.height(48.dp),
+            )
+            Spacer(Modifier.width(8.dp))
+            Column(
+                modifier = Modifier
+                    .weight(1f)
+                    .padding(top = 12.dp),
+            ) {
                 Row(
                     modifier = Modifier.fillMaxWidth(),
                     horizontalArrangement = Arrangement.SpaceBetween,
-                    verticalAlignment = Alignment.CenterVertically,
                 ) {
                     Text(
                         text = stringResource(spec.nameRes),
-                        style = MaterialTheme.typography.titleSmall,
-                        modifier = Modifier.weight(1f),
+                        style = MaterialTheme.typography.bodyLarge,
+                        modifier = Modifier
+                            .weight(1f)
+                            .alignByBaseline(),
                     )
                     Spacer(Modifier.width(8.dp))
                     Text(
                         text = stringResource(R.string.music_ai_model_size, spec.sizeMb),
-                        style = MaterialTheme.typography.labelSmall,
+                        style = MaterialTheme.typography.labelMedium,
                         color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        modifier = Modifier.alignByBaseline(),
                     )
                 }
                 Text(
@@ -1564,18 +1984,18 @@ private fun AiModelOptionCard(
                         style = MaterialTheme.typography.labelSmall,
                         color = MaterialTheme.colorScheme.onTertiaryContainer,
                         modifier = Modifier
-                            .padding(top = 4.dp)
+                            .padding(top = 6.dp)
                             .background(
                                 color = MaterialTheme.colorScheme.tertiaryContainer,
-                                shape = RoundedCornerShape(4.dp),
+                                shape = MaterialTheme.shapes.small,
                             )
-                            .padding(horizontal = 6.dp, vertical = 2.dp),
+                            .padding(horizontal = 8.dp, vertical = 3.dp),
                     )
                 }
                 Spacer(Modifier.height(4.dp))
                 Text(
                     text = stringResource(spec.descriptionRes),
-                    style = MaterialTheme.typography.bodySmall,
+                    style = MaterialTheme.typography.bodyMedium,
                     color = MaterialTheme.colorScheme.onSurfaceVariant,
                 )
                 if (status == AiModelStatus.DOWNLOADING) {
@@ -1682,93 +2102,3 @@ private fun AiModelOptionCard(
     }
 }
 
-@Composable
-private fun VadDownloadStatus(
-    vadKind: AiVadKind,
-    state: AiModelDownloadState,
-    onDownload: () -> Unit,
-    onCancel: () -> Unit,
-) {
-    val isWhisper = vadKind == AiVadKind.WHISPER_ASMR
-    val status = state.status
-    val statusText = when (status) {
-        AiModelStatus.NOT_DOWNLOADED -> stringResource(
-            if (isWhisper) {
-                R.string.music_ai_vad_whisper_not_downloaded
-            } else {
-                R.string.music_ai_vad_fsmn_not_downloaded
-            },
-        )
-        AiModelStatus.DOWNLOADING -> stringResource(
-            if (isWhisper) {
-                R.string.music_ai_vad_whisper_downloading
-            } else {
-                R.string.music_ai_vad_fsmn_downloading
-            },
-        )
-        AiModelStatus.PREPARING -> stringResource(
-            if (isWhisper) {
-                R.string.music_ai_vad_whisper_preparing
-            } else {
-                R.string.music_ai_vad_fsmn_preparing
-            },
-        )
-        AiModelStatus.READY -> stringResource(
-            if (isWhisper) {
-                R.string.music_ai_vad_whisper_ready
-            } else {
-                R.string.music_ai_vad_fsmn_ready
-            },
-        )
-        AiModelStatus.ERROR -> state.error ?: stringResource(
-            if (isWhisper) {
-                R.string.music_ai_vad_whisper_error
-            } else {
-                R.string.music_ai_vad_fsmn_error
-            },
-        )
-        AiModelStatus.DELETING -> ""
-    }
-    Column(modifier = Modifier.padding(start = 44.dp, bottom = 8.dp)) {
-        if (statusText.isNotBlank()) {
-            Text(
-                text = statusText,
-                style = MaterialTheme.typography.bodySmall,
-                color = if (status == AiModelStatus.ERROR) {
-                    MaterialTheme.colorScheme.error
-                } else {
-                    MaterialTheme.colorScheme.onSurfaceVariant
-                },
-            )
-        }
-        if (status == AiModelStatus.DOWNLOADING) {
-            LinearProgressIndicator(
-                progress = { state.progress ?: 0f },
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .padding(top = 8.dp),
-            )
-        }
-        when (status) {
-            AiModelStatus.NOT_DOWNLOADED,
-            AiModelStatus.ERROR,
-            -> TextButton(onClick = onDownload) {
-                Text(
-                    stringResource(
-                        if (isWhisper) {
-                            R.string.music_ai_vad_whisper_download
-                        } else {
-                            R.string.music_ai_vad_fsmn_download
-                        },
-                    ),
-                )
-            }
-            AiModelStatus.DOWNLOADING,
-            AiModelStatus.PREPARING,
-            -> OutlinedButton(onClick = onCancel) {
-                Text(stringResource(R.string.cancel))
-            }
-            else -> Unit
-        }
-    }
-}
