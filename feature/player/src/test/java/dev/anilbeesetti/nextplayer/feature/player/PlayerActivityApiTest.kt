@@ -3,7 +3,9 @@ package dev.anilbeesetti.nextplayer.feature.player
 import android.app.Activity
 import android.content.Intent
 import android.net.Uri
+import dev.anilbeesetti.nextplayer.feature.player.utils.PlayerApi
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Test
@@ -90,6 +92,41 @@ class PlayerActivityApiTest {
         } finally {
             controller.destroy()
         }
+    }
+
+    @Test
+    fun sessionNotificationLaunchRestoresMusicMode() {
+        val resolved = resolvePlayerLaunchIntent(
+            intent = Intent(),
+            hasActiveMusicSession = true,
+        )
+        val api = PlayerApi(resolved)
+        assertNull(resolved.data)
+        assertTrue(api.audioOnly)
+        assertTrue(api.minimizeOnNavigateUp)
+    }
+
+    @Test
+    fun sessionNotificationLaunchWithoutMusicKeepsVideoMode() {
+        val resolved = resolvePlayerLaunchIntent(
+            intent = Intent(),
+            hasActiveMusicSession = false,
+        )
+        val api = PlayerApi(resolved)
+        assertNull(resolved.data)
+        assertFalse(api.audioOnly)
+        assertFalse(api.minimizeOnNavigateUp)
+    }
+
+    @Test
+    fun explicitIntentIsNotConvertedToMusicMode() {
+        val original = request("video")
+        val resolved = resolvePlayerLaunchIntent(
+            intent = original,
+            hasActiveMusicSession = true,
+        )
+        assertEquals(original, resolved)
+        assertFalse(PlayerApi(resolved).audioOnly)
     }
 
     private fun request(name: String) = Intent(

@@ -7,6 +7,7 @@ import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.core.tween
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
+import androidx.compose.foundation.gestures.detectTapGestures
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.fillMaxSize
@@ -18,6 +19,7 @@ import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.produceState
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.BlurredEdgeTreatment
@@ -25,9 +27,11 @@ import androidx.compose.ui.draw.blur
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.ColorFilter
+import androidx.compose.ui.graphics.ColorMatrix
 import androidx.compose.ui.graphics.TransformOrigin
 import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.res.painterResource
@@ -35,6 +39,7 @@ import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import dev.anilbeesetti.nextplayer.core.media.services.AudioArtwork
 import dev.anilbeesetti.nextplayer.core.ui.theme.LocalDarkTheme
+import dev.anilbeesetti.nextplayer.core.ui.theme.LocalHighContrastDarkTheme
 import dev.anilbeesetti.nextplayer.feature.player.R as PlayerR
 import kotlinx.coroutines.isActive
 
@@ -70,11 +75,42 @@ internal fun MusicRecordArtwork(
     artworkPath: String,
     title: String,
     isPlaying: Boolean,
+    glowOpacityLight: Float = 0.70f,
+    glowOpacityDark: Float = 0.50f,
+    glowOpacityHighContrastDark: Float = 0.60f,
+    shadowOpacityLight: Float = 0.40f,
+    shadowOpacityDark: Float = 0.50f,
+    shadowOpacityHighContrastDark: Float = 0.70f,
+    shadowBlurDpLight: Float = 40f,
+    shadowBlurDpDark: Float = 40f,
+    shadowBlurDpHighContrastDark: Float = 40f,
+    onRecordTripleTap: () -> Unit = {},
     modifier: Modifier = Modifier,
 ) {
+    val currentOnRecordTripleTap by rememberUpdatedState(onRecordTripleTap)
     val darkTheme = LocalDarkTheme.current
+    val highContrastDarkTheme = LocalHighContrastDarkTheme.current
+    val effectiveGlowOpacity = when {
+        highContrastDarkTheme -> glowOpacityHighContrastDark
+        darkTheme -> glowOpacityDark
+        else -> glowOpacityLight
+    }
+    val effectiveShadowOpacity = when {
+        highContrastDarkTheme -> shadowOpacityHighContrastDark
+        darkTheme -> shadowOpacityDark
+        else -> shadowOpacityLight
+    }
+    val effectiveShadowBlurDp = when {
+        highContrastDarkTheme -> shadowBlurDpHighContrastDark
+        darkTheme -> shadowBlurDpDark
+        else -> shadowBlurDpLight
+    }
+    val surface = androidx.compose.material3.MaterialTheme.colorScheme.surface
     val primaryContainer = androidx.compose.material3.MaterialTheme.colorScheme.primaryContainer
     val onPrimaryContainer = androidx.compose.material3.MaterialTheme.colorScheme.onPrimaryContainer
+    val recordColorFilter = remember(surface, darkTheme) {
+        recordColorFilter(surface, darkTheme)
+    }
 
     BoxWithConstraints(modifier = modifier.fillMaxSize()) {
         val recordSize = minOf(maxWidth * 0.99f, maxHeight * 0.98f)
@@ -89,7 +125,9 @@ internal fun MusicRecordArtwork(
 
         RecordShadow(
             size = recordSize,
-            darkTheme = darkTheme,
+            color = primaryContainer,
+            alpha = effectiveShadowOpacity,
+            blur = effectiveShadowBlurDp.dp,
             modifier = Modifier.offset(x = recordLeft, y = recordTop),
         )
 
@@ -108,6 +146,22 @@ internal fun MusicRecordArtwork(
             modifier = Modifier
                 .offset(x = recordLeft, y = recordTop)
                 .size(recordSize)
+                .background(surface, CircleShape)
+                .pointerInput(Unit) {
+                    var tapCount = 0
+                    var lastTapAt = 0L
+                    detectTapGestures(
+                        onTap = {
+                            val now = System.currentTimeMillis()
+                            tapCount = if (now - lastTapAt <= 500L) tapCount + 1 else 1
+                            lastTapAt = now
+                            if (tapCount >= 3) {
+                                tapCount = 0
+                                currentOnRecordTripleTap()
+                            }
+                        },
+                    )
+                }
                 .graphicsLayer { rotationZ = rotation.value },
         ) {
             Image(
@@ -116,11 +170,12 @@ internal fun MusicRecordArtwork(
                 ),
                 contentDescription = null,
                 contentScale = ContentScale.Fit,
+                colorFilter = recordColorFilter,
                 modifier = Modifier.fillMaxSize(),
             )
 
             RecordGlowLayer(
-                color = primaryContainer.copy(alpha = 0.50f),
+                color = primaryContainer.copy(alpha = effectiveGlowOpacity),
                 recordSize = recordSize,
                 modifier = Modifier.fillMaxSize(),
             )
@@ -147,24 +202,39 @@ internal fun MusicRecordArtwork(
     }
 }
 
+// 把唱片底图的黑/白底映射为当前主题的 surface（与设置页卡片同色），同时保留原有纹理层次。
+private fun recordColorFilter(color: Color, darkTheme: Boolean): ColorFilter {
+    val values = if (darkTheme) {
+        floatArrayOf(
+            1f - color.red, 0f, 0f, 0f, color.red * 255f,
+            0f, 1f - color.green, 0f, 0f, color.green * 255f,
+            0f, 0f, 1f - color.blue, 0f, color.blue * 255f,
+            0f, 0f, 0f, 1f, 0f,
+        )
+    } else {
+        floatArrayOf(
+            color.red, 0f, 0f, 0f, 0f,
+            0f, color.green, 0f, 0f, 0f,
+            0f, 0f, color.blue, 0f, 0f,
+            0f, 0f, 0f, 1f, 0f,
+        )
+    }
+    return ColorFilter.colorMatrix(ColorMatrix(values))
+}
+
 @Composable
 private fun RecordShadow(
     size: Dp,
-    darkTheme: Boolean,
+    color: Color,
+    alpha: Float,
+    blur: Dp,
     modifier: Modifier = Modifier,
 ) {
-    val shadowColor = if (darkTheme) Color.White else Color.Black
-    Image(
-        painter = painterResource(
-            if (darkTheme) PlayerR.drawable.ic_record_black else PlayerR.drawable.ic_record_white,
-        ),
-        contentDescription = null,
-        contentScale = ContentScale.Fit,
-        colorFilter = ColorFilter.tint(shadowColor),
-        alpha = 0.1f,
+    Box(
         modifier = modifier
             .size(size)
-            .blur(18.dp, BlurredEdgeTreatment.Unbounded),
+            .blur(blur, BlurredEdgeTreatment.Unbounded)
+            .background(color.copy(alpha = alpha), CircleShape),
     )
 }
 

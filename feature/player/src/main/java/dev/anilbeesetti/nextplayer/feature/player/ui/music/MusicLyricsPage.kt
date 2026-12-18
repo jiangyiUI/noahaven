@@ -126,7 +126,7 @@ internal fun MusicLyricsPage(
     Box(
         modifier = Modifier
             .fillMaxSize()
-            .background(MaterialTheme.colorScheme.surface),
+            .background(MaterialTheme.colorScheme.surfaceContainer),
     ) {
         Column(
             modifier = Modifier

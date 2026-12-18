@@ -98,6 +98,23 @@ internal fun shouldResumeExistingPlayback(
 ): Boolean = returningFromBackground ||
     (isRequestedUriCurrent && !hasExplicitPlaylist && hasNextMediaItem)
 
+/**
+ * 媒体通知点击使用不带 data/type 的 sessionActivity 唤起播放页；
+ * 若当前仍在播放音乐，补回音频模式标记，避免落进视频播放器界面。
+ */
+internal fun resolvePlayerLaunchIntent(
+    intent: Intent,
+    hasActiveMusicSession: Boolean,
+): Intent {
+    if (intent.data != null || !hasActiveMusicSession) return intent
+    val request = PlayerApi(intent)
+    if (request.launchInBackground || request.audioOnly) return intent
+    return Intent(intent).apply {
+        setType("audio/*")
+        putExtra(PlayerApi.API_MINIMIZE_ON_NAVIGATE_UP, true)
+    }
+}
+
 @SuppressLint("UnsafeOptInUsageError")
 class PlayerActivity : ComponentActivity() {
 
@@ -225,7 +242,11 @@ class PlayerActivity : ComponentActivity() {
     )
 
     override fun onCreate(savedInstanceState: Bundle?) {
-        val request = PlayerApi(intent)
+        val launchIntent = resolvePlayerLaunchIntent(
+            intent = intent,
+            hasActiveMusicSession = MusicPlaybackSession.active.value,
+        )
+        val request = PlayerApi(launchIntent)
         if (request.launchInBackground) {
             setTheme(R.style.NextPlayer_Background)
         } else if (request.audioOnly && request.minimizeOnNavigateUp) {
@@ -272,7 +293,7 @@ class PlayerActivity : ComponentActivity() {
         )
 
         viewModel.output = playerOutput()
-        playerApi = PlayerApi(intent)
+        playerApi = request
         if (playerApi.launchInBackground) {
             connectBackgroundController()
             return

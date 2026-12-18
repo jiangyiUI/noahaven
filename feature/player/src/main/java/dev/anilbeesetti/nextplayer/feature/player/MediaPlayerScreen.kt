@@ -33,6 +33,7 @@ import androidx.lifecycle.compose.LifecycleEventEffect
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.media3.common.Player
 import androidx.media3.common.util.UnstableApi
+import dev.anilbeesetti.nextplayer.core.model.ApplicationPreferences
 import dev.anilbeesetti.nextplayer.core.model.mediaAiSubtitleConfig
 import dev.anilbeesetti.nextplayer.core.ui.R
 import dev.anilbeesetti.nextplayer.core.ui.theme.NextPlayerTheme
@@ -89,6 +90,7 @@ fun MediaPlayerScreen(viewModel: PlayerViewModel, player: Player?, api: PlayerAp
         findMediaPath = viewModel::findMediaPath,
         getMediaInfo = viewModel::getSongMediaInfo,
         onLyricsTextSizeChanged = viewModel::setMusicLyricsTextSize,
+        onUpdateApplicationPreferences = viewModel::updateApplicationPreferences,
         onLyricsDelayChanged = viewModel::setMusicLyricsDelay,
         onAiLyricsEnabledChanged = viewModel::setMusicAiLyricsEnabled,
         onAiLyricsLanguageChanged = viewModel::setMusicAiLyricsLanguage,
@@ -120,6 +122,7 @@ internal fun MediaPlayerContent(
     findMediaPath: suspend (String) -> String? = { null },
     getMediaInfo: suspend (String) -> dev.anilbeesetti.nextplayer.core.model.MediaInfo? = { null },
     onLyricsTextSizeChanged: (Int) -> Unit = {},
+    onUpdateApplicationPreferences: ((ApplicationPreferences) -> ApplicationPreferences) -> Unit = { _ -> },
     onLyricsDelayChanged: (String, Long) -> Unit = { _, _ -> },
     onAiLyricsEnabledChanged: (String, Boolean) -> Unit = { _, _ -> },
     onAiLyricsLanguageChanged: (String, String) -> Unit = { _, _ -> },
@@ -145,7 +148,9 @@ internal fun MediaPlayerContent(
         Box(
             Modifier
                 .fillMaxSize()
-                .background(if (audioOnly) MaterialTheme.colorScheme.surface else Color.Black),
+                .background(
+                    if (audioOnly) MaterialTheme.colorScheme.surfaceContainer else Color.Black,
+                ),
         )
         return
     }
@@ -163,6 +168,7 @@ internal fun MediaPlayerContent(
                 subtitleTextEncoding = playerPreferences.subtitleTextEncoding,
                 seekIncrementMs = playerPreferences.seekIncrement.seconds.inWholeMilliseconds,
                 onLyricsTextSizeChanged = onLyricsTextSizeChanged,
+                onUpdateApplicationPreferences = onUpdateApplicationPreferences,
                 onLyricsDelayChanged = onLyricsDelayChanged,
                 onAiLyricsEnabledChanged = onAiLyricsEnabledChanged,
                 onAiLyricsLanguageChanged = onAiLyricsLanguageChanged,

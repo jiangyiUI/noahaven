@@ -10,6 +10,18 @@ data class ApplicationPreferences(
     val sortOrder: Sort.Order = Sort.Order.ASCENDING,
     val themeConfig: ThemeConfig = ThemeConfig.SYSTEM,
     val useHighContrastDarkTheme: Boolean = false,
+    /** 临时调试：唱片 4 个模糊光斑不透明度（0-100），按浅色/深色/高对比深色区分。 */
+    val debugRecordGlowLightOpacity: Int = 70,
+    val debugRecordGlowDarkOpacity: Int = 50,
+    val debugRecordGlowHighContrastDarkOpacity: Int = 60,
+    /** 临时调试：唱片底部投影不透明度（0-100），按浅色/深色/高对比深色区分。 */
+    val debugRecordShadowLightOpacity: Int = 40,
+    val debugRecordShadowDarkOpacity: Int = 50,
+    val debugRecordShadowHighContrastDarkOpacity: Int = 70,
+    /** 临时调试：唱片底部投影模糊半径（dp），按浅色/深色/高对比深色区分。 */
+    val debugRecordShadowBlurLightDp: Int = 40,
+    val debugRecordShadowBlurDarkDp: Int = 40,
+    val debugRecordShadowBlurHighContrastDarkDp: Int = 40,
     // 必须显式持久化默认的薰衣草，否则读取时会因字段缺失被误判为旧数据并迁移成动态取色。
     @OptIn(ExperimentalSerializationApi::class)
     @EncodeDefault
@@ -169,8 +181,9 @@ data class ApplicationPreferences(
     /** 是否已播种过初始自建规则（避免用户删除后又被自动加回）。 */
     val bookChapterRulesSeeded: Boolean = false,
     /**
-     * 是否显示书架导入相关入口：默认隐藏，关于页连点应用名 5 下后永久开启。
-     * 同时控制常规设置里的「导入书架（临时）」和书架顶栏的 txt 清单导入按钮。
+     * 是否显示彩蛋相关入口：默认隐藏，关于页连点应用名 5 下后永久开启。
+     * 同时控制常规设置里的「导入书架（临时）」、书架顶栏的 txt 清单导入按钮，
+     * 以及外观页的「临时调试：唱片光效」区域。
      */
     val showLegacyShelfImport: Boolean = false,
 

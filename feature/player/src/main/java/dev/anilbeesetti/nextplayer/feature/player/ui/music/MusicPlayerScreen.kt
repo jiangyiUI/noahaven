@@ -157,6 +157,7 @@ internal fun MusicPlayerScreen(
     subtitleTextEncoding: String = "",
     seekIncrementMs: Long = 10_000L,
     onLyricsTextSizeChanged: (Int) -> Unit = {},
+    onUpdateApplicationPreferences: ((ApplicationPreferences) -> ApplicationPreferences) -> Unit = { _ -> },
     onLyricsDelayChanged: (String, Long) -> Unit = { _, _ -> },
     onAiLyricsEnabledChanged: (String, Boolean) -> Unit = { _, _ -> },
     onAiLyricsLanguageChanged: (String, String) -> Unit = { _, _ -> },
@@ -343,6 +344,7 @@ internal fun MusicPlayerScreen(
     val pagerState = rememberPagerState(initialPage = 0, pageCount = { 2 })
     var seeking by remember { mutableStateOf(false) }
     var showInfo by remember { mutableStateOf(false) }
+    var showRecordDebugSheet by remember { mutableStateOf(false) }
     var overlay by remember { mutableStateOf<OverlayView?>(null) }
     var showAiLyricsSheet by remember { mutableStateOf(false) }
     var lyricsDisabledVersion by remember { mutableStateOf(0) }
@@ -625,6 +627,7 @@ internal fun MusicPlayerScreen(
         when {
             overlay != null -> closeOverlay()
             showAiLyricsSheet -> showAiLyricsSheet = false
+            showRecordDebugSheet -> showRecordDebugSheet = false
             else -> onBackClick()
         }
     }
@@ -632,7 +635,7 @@ internal fun MusicPlayerScreen(
     Box(
         modifier = Modifier
             .fillMaxSize()
-            .background(MaterialTheme.colorScheme.surface)
+            .background(MaterialTheme.colorScheme.surfaceContainer)
             .focusRequester(rootFocusRequester)
             .focusable()
             .onPreviewKeyEvent { keyEvent ->
@@ -686,6 +689,29 @@ internal fun MusicPlayerScreen(
                         }
                     },
                     onSeekingChanged = { seeking = it },
+                    recordGlowOpacityLight =
+                        applicationPreferences.debugRecordGlowLightOpacity / 100f,
+                    recordGlowOpacityDark =
+                        applicationPreferences.debugRecordGlowDarkOpacity / 100f,
+                    recordGlowOpacityHighContrastDark =
+                        applicationPreferences.debugRecordGlowHighContrastDarkOpacity / 100f,
+                    recordShadowOpacityLight =
+                        applicationPreferences.debugRecordShadowLightOpacity / 100f,
+                    recordShadowOpacityDark =
+                        applicationPreferences.debugRecordShadowDarkOpacity / 100f,
+                    recordShadowOpacityHighContrastDark =
+                        applicationPreferences.debugRecordShadowHighContrastDarkOpacity / 100f,
+                    recordShadowBlurDpLight =
+                        applicationPreferences.debugRecordShadowBlurLightDp.toFloat(),
+                    recordShadowBlurDpDark =
+                        applicationPreferences.debugRecordShadowBlurDarkDp.toFloat(),
+                    recordShadowBlurDpHighContrastDark =
+                        applicationPreferences.debugRecordShadowBlurHighContrastDarkDp.toFloat(),
+                    onRecordTripleTap = {
+                        if (applicationPreferences.showLegacyShelfImport) {
+                            showRecordDebugSheet = true
+                        }
+                    },
                 )
 
                 1 -> MusicLyricsPage(
@@ -874,6 +900,37 @@ internal fun MusicPlayerScreen(
         )
     }
 
+    if (showRecordDebugSheet) {
+        RecordDebugSheet(
+            preferences = applicationPreferences,
+            onValueChange = { field, value ->
+                onUpdateApplicationPreferences { preferences ->
+                    when (field) {
+                        RecordDebugField.GLOW_LIGHT ->
+                            preferences.copy(debugRecordGlowLightOpacity = value)
+                        RecordDebugField.GLOW_DARK ->
+                            preferences.copy(debugRecordGlowDarkOpacity = value)
+                        RecordDebugField.GLOW_HIGH_CONTRAST_DARK ->
+                            preferences.copy(debugRecordGlowHighContrastDarkOpacity = value)
+                        RecordDebugField.SHADOW_LIGHT ->
+                            preferences.copy(debugRecordShadowLightOpacity = value)
+                        RecordDebugField.SHADOW_DARK ->
+                            preferences.copy(debugRecordShadowDarkOpacity = value)
+                        RecordDebugField.SHADOW_HIGH_CONTRAST_DARK ->
+                            preferences.copy(debugRecordShadowHighContrastDarkOpacity = value)
+                        RecordDebugField.SHADOW_BLUR_LIGHT ->
+                            preferences.copy(debugRecordShadowBlurLightDp = value)
+                        RecordDebugField.SHADOW_BLUR_DARK ->
+                            preferences.copy(debugRecordShadowBlurDarkDp = value)
+                        RecordDebugField.SHADOW_BLUR_HIGH_CONTRAST_DARK ->
+                            preferences.copy(debugRecordShadowBlurHighContrastDarkDp = value)
+                    }
+                }
+            },
+            onDismiss = { showRecordDebugSheet = false },
+        )
+    }
+
     if (showInfo) {
         SongInfoSheet(
             mediaId = mediaId,
@@ -941,6 +998,16 @@ private fun MusicNowPlayingPage(
     durationMs: Long,
     onSeekFraction: (Float) -> Unit,
     onSeekingChanged: (Boolean) -> Unit,
+    recordGlowOpacityLight: Float = 0.70f,
+    recordGlowOpacityDark: Float = 0.50f,
+    recordGlowOpacityHighContrastDark: Float = 0.60f,
+    recordShadowOpacityLight: Float = 0.40f,
+    recordShadowOpacityDark: Float = 0.50f,
+    recordShadowOpacityHighContrastDark: Float = 0.70f,
+    recordShadowBlurDpLight: Float = 40f,
+    recordShadowBlurDpDark: Float = 40f,
+    recordShadowBlurDpHighContrastDark: Float = 40f,
+    onRecordTripleTap: () -> Unit = {},
 ) {
     Column(
         modifier = Modifier
@@ -994,6 +1061,16 @@ private fun MusicNowPlayingPage(
                 artworkPath = artworkPath,
                 title = title,
                 isPlaying = isPlaying,
+                glowOpacityLight = recordGlowOpacityLight,
+                glowOpacityDark = recordGlowOpacityDark,
+                glowOpacityHighContrastDark = recordGlowOpacityHighContrastDark,
+                shadowOpacityLight = recordShadowOpacityLight,
+                shadowOpacityDark = recordShadowOpacityDark,
+                shadowOpacityHighContrastDark = recordShadowOpacityHighContrastDark,
+                shadowBlurDpLight = recordShadowBlurDpLight,
+                shadowBlurDpDark = recordShadowBlurDpDark,
+                shadowBlurDpHighContrastDark = recordShadowBlurDpHighContrastDark,
+                onRecordTripleTap = onRecordTripleTap,
             )
         }
 

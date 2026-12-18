@@ -18,6 +18,9 @@ import dev.anilbeesetti.nextplayer.core.model.AppTheme
 /** 当前实际生效的是否深色，阅读页据此在浅色/深色主题里取一套。 */
 val LocalDarkTheme = staticCompositionLocalOf { false }
 
+/** 当前是否启用高对比度深色主题，供需要单独适配的绘制取用。 */
+val LocalHighContrastDarkTheme = staticCompositionLocalOf { false }
+
 private val lightScheme = lightColorScheme(
     primary = primaryLight,
     onPrimary = onPrimaryLight,
@@ -287,7 +290,10 @@ fun NextPlayerTheme(
         }
     }
 
-    CompositionLocalProvider(LocalDarkTheme provides darkTheme) {
+    CompositionLocalProvider(
+        LocalDarkTheme provides darkTheme,
+        LocalHighContrastDarkTheme provides (darkTheme && highContrastDarkTheme),
+    ) {
         MaterialTheme(
             colorScheme = colorScheme,
             typography = Typography,

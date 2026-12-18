@@ -7,6 +7,7 @@ import dev.anilbeesetti.nextplayer.core.data.repository.MediaRepository
 import dev.anilbeesetti.nextplayer.core.data.repository.PreferencesRepository
 import dev.anilbeesetti.nextplayer.core.domain.GetSortedPlaylistUseCase
 import dev.anilbeesetti.nextplayer.core.model.AI_TRANSLATION_ENGINE_IDS
+import dev.anilbeesetti.nextplayer.core.model.ApplicationPreferences
 import dev.anilbeesetti.nextplayer.core.model.LoopMode
 import dev.anilbeesetti.nextplayer.core.model.MEDIA_AI_KIND_MUSIC
 import dev.anilbeesetti.nextplayer.core.model.MEDIA_AI_KIND_VIDEO
@@ -94,6 +95,17 @@ class PlayerViewModel(
                 } else {
                     preferences.copy(musicLyricsTextSizeSp = coerced)
                 }
+            }
+        }
+    }
+
+    /** 临时调试：直接更新应用偏好（唱片光效调试弹窗使用）。 */
+    fun updateApplicationPreferences(
+        transform: (ApplicationPreferences) -> ApplicationPreferences,
+    ) {
+        viewModelScope.launch {
+            preferencesRepository.updateApplicationPreferences { preferences ->
+                transform(preferences)
             }
         }
     }

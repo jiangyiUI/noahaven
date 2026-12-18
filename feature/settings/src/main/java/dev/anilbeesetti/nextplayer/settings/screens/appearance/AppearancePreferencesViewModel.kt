@@ -64,6 +64,83 @@ class AppearancePreferencesViewModel(
 
             is AppearancePreferencesEvent.UpdateTopLevelDestinationOrder ->
                 updateTopLevelDestinationOrder(action.order)
+
+            is AppearancePreferencesEvent.UpdateDebugRecordAppearance ->
+                updateDebugRecordAppearance(action.field, action.value)
+        }
+    }
+
+    private fun updateDebugRecordAppearance(
+        field: DebugRecordAppearanceField,
+        value: Int,
+    ) {
+        viewModelScope.launch {
+            preferencesRepository.updateApplicationPreferences { preferences ->
+                when (field) {
+                    DebugRecordAppearanceField.GLOW_LIGHT ->
+                        if (preferences.debugRecordGlowLightOpacity == value) {
+                            preferences
+                        } else {
+                            preferences.copy(debugRecordGlowLightOpacity = value)
+                        }
+
+                    DebugRecordAppearanceField.GLOW_DARK ->
+                        if (preferences.debugRecordGlowDarkOpacity == value) {
+                            preferences
+                        } else {
+                            preferences.copy(debugRecordGlowDarkOpacity = value)
+                        }
+
+                    DebugRecordAppearanceField.GLOW_HIGH_CONTRAST_DARK ->
+                        if (preferences.debugRecordGlowHighContrastDarkOpacity == value) {
+                            preferences
+                        } else {
+                            preferences.copy(debugRecordGlowHighContrastDarkOpacity = value)
+                        }
+
+                    DebugRecordAppearanceField.SHADOW_LIGHT ->
+                        if (preferences.debugRecordShadowLightOpacity == value) {
+                            preferences
+                        } else {
+                            preferences.copy(debugRecordShadowLightOpacity = value)
+                        }
+
+                    DebugRecordAppearanceField.SHADOW_DARK ->
+                        if (preferences.debugRecordShadowDarkOpacity == value) {
+                            preferences
+                        } else {
+                            preferences.copy(debugRecordShadowDarkOpacity = value)
+                        }
+
+                    DebugRecordAppearanceField.SHADOW_HIGH_CONTRAST_DARK ->
+                        if (preferences.debugRecordShadowHighContrastDarkOpacity == value) {
+                            preferences
+                        } else {
+                            preferences.copy(debugRecordShadowHighContrastDarkOpacity = value)
+                        }
+
+                    DebugRecordAppearanceField.SHADOW_BLUR_LIGHT ->
+                        if (preferences.debugRecordShadowBlurLightDp == value) {
+                            preferences
+                        } else {
+                            preferences.copy(debugRecordShadowBlurLightDp = value)
+                        }
+
+                    DebugRecordAppearanceField.SHADOW_BLUR_DARK ->
+                        if (preferences.debugRecordShadowBlurDarkDp == value) {
+                            preferences
+                        } else {
+                            preferences.copy(debugRecordShadowBlurDarkDp = value)
+                        }
+
+                    DebugRecordAppearanceField.SHADOW_BLUR_HIGH_CONTRAST_DARK ->
+                        if (preferences.debugRecordShadowBlurHighContrastDarkDp == value) {
+                            preferences
+                        } else {
+                            preferences.copy(debugRecordShadowBlurHighContrastDarkDp = value)
+                        }
+                }
+            }
         }
     }
 
@@ -182,6 +259,23 @@ sealed interface AppearancePreferencesEvent {
     data object ToggleUseHighContrastDarkTheme : AppearancePreferencesEvent
     data class ToggleTopLevelDestination(val name: String) : AppearancePreferencesEvent
     data class UpdateTopLevelDestinationOrder(val order: List<String>) : AppearancePreferencesEvent
+    data class UpdateDebugRecordAppearance(
+        val field: DebugRecordAppearanceField,
+        val value: Int,
+    ) : AppearancePreferencesEvent
+}
+
+/** 临时调试：唱片光效参数项。 */
+enum class DebugRecordAppearanceField {
+    GLOW_LIGHT,
+    GLOW_DARK,
+    GLOW_HIGH_CONTRAST_DARK,
+    SHADOW_LIGHT,
+    SHADOW_DARK,
+    SHADOW_HIGH_CONTRAST_DARK,
+    SHADOW_BLUR_LIGHT,
+    SHADOW_BLUR_DARK,
+    SHADOW_BLUR_HIGH_CONTRAST_DARK,
 }
 
 sealed interface AppearancePreferenceDialog {
