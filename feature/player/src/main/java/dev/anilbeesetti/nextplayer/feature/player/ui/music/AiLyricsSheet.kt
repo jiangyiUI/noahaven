@@ -42,15 +42,18 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.rotate
+import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import dev.anilbeesetti.nextplayer.core.model.TRANSLATION_ENGINE_MLKIT
 import dev.anilbeesetti.nextplayer.core.model.TRANSLATION_ENGINE_VOXNEXUS
 import dev.anilbeesetti.nextplayer.core.ui.R
 import dev.anilbeesetti.nextplayer.core.ui.designsystem.NextIcons
+import dev.anilbeesetti.nextplayer.core.ui.theme.LocalAppLightColorScheme
 import dev.anilbeesetti.nextplayer.feature.player.ai.AI_TRANSLATION_COMMON_LANGUAGES
 import dev.anilbeesetti.nextplayer.feature.player.ai.AI_TRANSLATION_LANGUAGE_CODES
 import dev.anilbeesetti.nextplayer.feature.player.ai.AiLyricsDisplayMode
@@ -697,7 +700,18 @@ private fun AiSingleChoiceDialog(
                     ) {
                         RadioButton(selected = code == selected, onClick = null)
                         Spacer(Modifier.width(8.dp))
-                        Text(label, style = MaterialTheme.typography.bodyLarge)
+                        val (labelTitle, labelPurposeTag) =
+                            remember(label) { splitModelName(label) }
+                        Column {
+                            Text(labelTitle, style = MaterialTheme.typography.bodyLarge)
+                            if (labelPurposeTag != null) {
+                                AiOptionTags(
+                                    purposeTag = labelPurposeTag,
+                                    coverage = null,
+                                    modifier = Modifier.padding(top = 4.dp),
+                                )
+                            }
+                        }
                     }
                 }
             }
@@ -776,14 +790,17 @@ private fun TranslationEnginePickerDialog(
                                     .weight(1f)
                                     .padding(top = 12.dp),
                             ) {
+                                val engineName = stringResource(engine.nameRes)
+                                val (engineTitle, enginePurposeTag) =
+                                    remember(engineName) { splitModelName(engineName) }
                                 Text(
-                                    text = stringResource(engine.nameRes),
+                                    text = engineTitle,
                                     style = MaterialTheme.typography.bodyLarge,
                                 )
-                                Text(
-                                    text = stringResource(engine.coverageRes),
-                                    style = MaterialTheme.typography.labelMedium,
-                                    color = MaterialTheme.colorScheme.primary,
+                                AiOptionTags(
+                                    purposeTag = enginePurposeTag,
+                                    coverage = stringResource(engine.coverageRes),
+                                    modifier = Modifier.padding(top = 4.dp),
                                 )
                                 Spacer(Modifier.height(4.dp))
                                 Text(
@@ -1151,14 +1168,17 @@ private fun VadPickerDialog(
                                     .weight(1f)
                                     .padding(top = 12.dp),
                             ) {
+                                val optionName = stringResource(option.nameRes)
+                                val (optionTitle, optionPurposeTag) =
+                                    remember(optionName) { splitModelName(optionName) }
                                 Text(
-                                    text = stringResource(option.nameRes),
+                                    text = optionTitle,
                                     style = MaterialTheme.typography.bodyLarge,
                                 )
-                                Text(
-                                    text = stringResource(option.coverageRes),
-                                    style = MaterialTheme.typography.labelMedium,
-                                    color = MaterialTheme.colorScheme.primary,
+                                AiOptionTags(
+                                    purposeTag = optionPurposeTag,
+                                    coverage = stringResource(option.coverageRes),
+                                    modifier = Modifier.padding(top = 4.dp),
                                 )
                                 Spacer(Modifier.height(4.dp))
                                 Text(
@@ -1969,6 +1989,62 @@ private fun AiModelPickerDialog(
 }
 
 @Composable
+private fun AiModelTag(
+    text: String,
+    containerColor: Color,
+    contentColor: Color,
+) {
+    Text(
+        text = text,
+        style = MaterialTheme.typography.labelSmall,
+        color = contentColor,
+        maxLines = 2,
+        overflow = TextOverflow.Ellipsis,
+        modifier = Modifier
+            .background(color = containerColor, shape = MaterialTheme.shapes.small)
+            .padding(horizontal = 8.dp, vertical = 3.dp),
+    )
+}
+
+private fun splitModelName(fullName: String): Pair<String, String?> {
+    val open = fullName.indexOfFirst { it == '（' || it == '(' }
+    if (open <= 0) return fullName to null
+    val closeChar = if (fullName[open] == '（') '）' else ')'
+    val close = fullName.indexOf(closeChar, open + 1)
+    if (close <= open + 1) return fullName to null
+    return fullName.substring(0, open).trim() to fullName.substring(open + 1, close).trim()
+}
+
+@Composable
+private fun AiOptionTags(
+    purposeTag: String?,
+    coverage: String?,
+    modifier: Modifier = Modifier,
+) {
+    val tagScheme = LocalAppLightColorScheme.current ?: MaterialTheme.colorScheme
+    FlowRow(
+        modifier = modifier,
+        horizontalArrangement = Arrangement.spacedBy(6.dp),
+        verticalArrangement = Arrangement.spacedBy(4.dp),
+    ) {
+        if (purposeTag != null) {
+            AiModelTag(
+                text = purposeTag,
+                containerColor = tagScheme.tertiary,
+                contentColor = Color.White,
+            )
+        }
+        if (coverage != null) {
+            AiModelTag(
+                text = coverage,
+                containerColor = tagScheme.primary,
+                contentColor = Color.White,
+            )
+        }
+    }
+}
+
+@Composable
 private fun AiModelOptionCard(
     spec: AiModelSpec,
     selected: Boolean,
@@ -2001,12 +2077,14 @@ private fun AiModelOptionCard(
                     .weight(1f)
                     .padding(top = 12.dp),
             ) {
+                val fullName = stringResource(spec.nameRes)
+                val (modelName, purposeTag) = remember(fullName) { splitModelName(fullName) }
                 Row(
                     modifier = Modifier.fillMaxWidth(),
                     horizontalArrangement = Arrangement.SpaceBetween,
                 ) {
                     Text(
-                        text = stringResource(spec.nameRes),
+                        text = modelName,
                         style = MaterialTheme.typography.bodyLarge,
                         modifier = Modifier
                             .weight(1f)
@@ -2020,10 +2098,10 @@ private fun AiModelOptionCard(
                         modifier = Modifier.alignByBaseline(),
                     )
                 }
-                Text(
-                    text = stringResource(spec.coverageRes),
-                    style = MaterialTheme.typography.labelMedium,
-                    color = MaterialTheme.colorScheme.primary,
+                AiOptionTags(
+                    purposeTag = purposeTag,
+                    coverage = stringResource(spec.coverageRes),
+                    modifier = Modifier.padding(top = 4.dp),
                 )
                 if (spec.requiresProxy) {
                     Text(

@@ -40,6 +40,15 @@ class WhisperVadMathTest {
     }
 
     @Test
+    fun `quiet onset before trigger is backtracked`() {
+        val probs = FloatArray(10) { 0f } +
+            FloatArray(8) { 0.32f } +
+            FloatArray(30) { 0.6f } +
+            FloatArray(20) { 0.1f }
+        assertSegments(probs, listOf(9 to 49))
+    }
+
+    @Test
     fun `short bursts are dropped`() {
         val tooShort = FloatArray(100) { 0.1f } +
             FloatArray(5) { 0.52f } +

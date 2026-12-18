@@ -9,6 +9,8 @@ const val AI_LYRICS_PARAMS_VERSION = "asmr-v7"
 const val AI_LYRICS_SAMPLE_RATE = 16_000
 const val AI_LYRICS_CHUNK_MS = 45_000L
 const val AI_LYRICS_BLOCK_MS = 30_000L
+// 每个块多解码一小段后续上下文，避免对白刚好跨过 30 秒边界时被截断。
+const val AI_LYRICS_BLOCK_LOOKAHEAD_MS = 2_000L
 // Silero VAD 默认参数面向剧集/视频对白：较高阈值压 BGM、放长 max 避免长句被频繁切碎。
 // ASMR / 轻语走独立的 Whisper-ASMR VAD 参数，不受这组配置影响。
 const val AI_LYRICS_VAD_WINDOW_SAMPLES = 512
@@ -22,7 +24,11 @@ const val AI_LYRICS_MAX_THREADS = 2
 const val AI_DEFAULT_MODEL_ID = "sense-voice"
 
 /** 已从模型列表移除的旧模型 id，启动时清理其残留目录以释放手机空间。 */
-val AI_RETIRED_MODEL_IDS = listOf("moonshine-tiny-en", "nemo-parakeet-tdt-v3")
+val AI_RETIRED_MODEL_IDS = listOf(
+    "moonshine-tiny-en",
+    "nemo-parakeet-tdt-v3",
+    "nemo-fast-conformer-eu",
+)
 
 // 所有 ASR 模型共用的 Silero VAD（由 sherpa-onnx 内置 Silero 推理）。
 const val AI_VAD_URL =
@@ -162,8 +168,10 @@ object AiModelCatalog {
         "csukuangfj/sherpa-onnx-paraformer-zh-2024-03-09"
     private const val PARAFORMER_MODELSCOPE_REPO =
         "pengzhendong/sherpa-onnx-paraformer-zh"
-    private const val NEMO_FAST_REPO =
-        "csukuangfj/sherpa-onnx-nemo-fast-conformer-transducer-be-de-en-es-fr-hr-it-pl-ru-uk-20k"
+    private const val PARAKEET_TDT_V2_REPO =
+        "csukuangfj/sherpa-onnx-nemo-parakeet-tdt-0.6b-v2-int8"
+    private const val PARAKEET_TDT_V2_MODELSCOPE_REPO =
+        "kouichi1993/parakeet-tdt-v2-en-sherpa-onnx"
     private const val HAAS_JA_DIALOGUE_REPO =
         "mikasa0231/Haas-ja-v1.0-dialogue-onnx-quantized"
     private const val HAAS_JA_DIALOGUE_MODELSCOPE_REPO =
@@ -249,41 +257,45 @@ object AiModelCatalog {
         ),
     )
 
-    // 官方 int8 仓库目前只有 .gitattributes，改用官方 FP32 仓库的文件（约 463 MB）。
-    val nemoFastConformer = AiModelSpec(
-        id = "nemo-fast-conformer-eu",
+    // NVIDIA Parakeet-TDT 0.6B v2 英语专精（sherpa-onnx 官方 int8 导出，约 631 MB）。
+    val parakeetTdtV2 = AiModelSpec(
+        id = "parakeet-tdt-v2-en",
         type = AiModelType.NEMO_TRANSDUCER,
-        nameRes = R.string.music_ai_model_nemo_fast_name,
-        sizeMb = 463,
-        coverageRes = R.string.music_ai_model_nemo_fast_coverage,
-        descriptionRes = R.string.music_ai_model_nemo_fast_desc,
+        nameRes = R.string.music_ai_model_parakeet_v2_name,
+        sizeMb = 631,
+        coverageRes = R.string.music_ai_model_parakeet_v2_coverage,
+        descriptionRes = R.string.music_ai_model_parakeet_v2_desc,
+        fixedLanguage = "en",
         files = listOf(
             file(
-                NEMO_FAST_REPO,
-                "encoder.onnx",
-                456_051_081L,
-                "9fa2e25289439d2268e0dbfe2ccc9d4b23f61a32d7247bcceed8b897fb9de1c5",
+                PARAKEET_TDT_V2_REPO,
+                "encoder.int8.onnx",
+                652_282_309L,
+                "92a10bd9c23936ea0566c29f963bc57c2a5df4261b6a8921c39abea66557ca8b",
+                PARAKEET_TDT_V2_MODELSCOPE_REPO,
             ),
             file(
-                NEMO_FAST_REPO,
-                "decoder.onnx",
-                19_685_246L,
-                "a4f9c320939fd01bd0d66cc9616623db3a5a746a31a5b2eaa7fd3491c7bf5c46",
+                PARAKEET_TDT_V2_REPO,
+                "decoder.int8.onnx",
+                7_257_753L,
+                "4d097bae3bac5c96018d5293ba39f1b657296102b142affda40378f38b020f41",
+                PARAKEET_TDT_V2_MODELSCOPE_REPO,
             ),
             file(
-                NEMO_FAST_REPO,
-                "joiner.onnx",
-                9_522_338L,
-                "b7e6d636781a04bfb26a0bcd74d634f49de4173000a32d81a50da225a1b3413f",
+                PARAKEET_TDT_V2_REPO,
+                "joiner.int8.onnx",
+                1_739_080L,
+                "77a29f3e5ac7d37074e0af465391b80f314015d5b97f0f90c6c7767f1d56f428",
+                PARAKEET_TDT_V2_MODELSCOPE_REPO,
             ),
             file(
-                NEMO_FAST_REPO,
+                PARAKEET_TDT_V2_REPO,
                 "tokens.txt",
-                24_057L,
-                "bc7068b51c00a995dd9562385768b45a9f8ca41fffa5cb11137bdbcc04e7f6f0",
+                9_384L,
+                "ec182b70dd42113aff6c5372c75cac58c952443eb22322f57bbd7f53977d497d",
+                PARAKEET_TDT_V2_MODELSCOPE_REPO,
             ),
         ),
-        requiresProxy = true,
     )
 
     // Qwen3-ASR 0.6B：仅 ModelScope 提供逐文件直链（含 tokenizer 子目录），无对应 HuggingFace 仓库。
@@ -428,7 +440,7 @@ object AiModelCatalog {
     val models: List<AiModelSpec> = listOf(
         senseVoice,
         paraformer,
-        nemoFastConformer,
+        parakeetTdtV2,
         haasJaDialogue,
         animeWhisper,
         qwen3Asr,

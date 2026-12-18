@@ -1052,9 +1052,9 @@
     <string name="music_ai_model_paraformer_name">Paraformer-Large (Chinese Dramas / ZH-EN)</string>
     <string name="music_ai_model_paraformer_coverage">Mandarin Chinese / English</string>
     <string name="music_ai_model_paraformer_desc">Alibaba DAMO industrial-grade Chinese/English model. Very accurate on Chinese dramas, documentaries, fast-paced variety shows and mixed Chinese-English dialogue, with character-level timestamps for better subtitle alignment.</string>
-    <string name="music_ai_model_nemo_fast_name">NeMo FastConformer (Western Dramas)</string>
-    <string name="music_ai_model_nemo_fast_coverage">10 languages incl. EN / FR / DE / ES / IT / RU / UK / PL</string>
-    <string name="music_ai_model_nemo_fast_desc">NVIDIA multilingual model. Very fast and hallucination-free on background music; ideal for US and European shows.</string>
+    <string name="music_ai_model_parakeet_v2_name">Parakeet-TDT v2 (English Specialist)</string>
+    <string name="music_ai_model_parakeet_v2_coverage">English only</string>
+    <string name="music_ai_model_parakeet_v2_desc">NVIDIA English-only TDT model with strong accuracy and speed. Avoids cross-language leakage; ideal for US/UK shows and English movies.</string>
     <string name="music_ai_model_qwen3_name">Qwen3-ASR-0.6B (Soft Voice / Music)</string>
     <string name="music_ai_model_qwen3_coverage">30+ languages incl. ZH / EN / JA / KO / YUE + Chinese dialects</string>
     <string name="music_ai_model_qwen3_desc">Qwen 0.6B LLM-based ASR, strong on quiet Chinese speech, whispers, ASMR and singing voice with built-in punctuation. Large download and slower inference; may heat up in batch runs.</string>

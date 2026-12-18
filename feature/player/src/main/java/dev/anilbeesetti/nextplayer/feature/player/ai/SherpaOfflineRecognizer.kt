@@ -19,7 +19,7 @@ internal data class AiAsrResult(
 )
 
 /**
- * sherpa-onnx 离线识别封装：SenseVoice / Dolphin / Paraformer / NeMo Transducer /
+ * sherpa-onnx 离线识别封装：SenseVoice / Dolphin / Paraformer / Parakeet(NeMo Transducer) /
  * Qwen3-ASR / Whisper 都走同一套片段级离线识别接口，VAD 切段后直接送入这里。
  */
 internal class SherpaOfflineRecognizer(

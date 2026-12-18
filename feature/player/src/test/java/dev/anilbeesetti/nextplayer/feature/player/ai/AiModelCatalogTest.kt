@@ -24,6 +24,10 @@ class AiModelCatalogTest {
             "anime-whisper",
             AiModelCatalog.resolve("anime-whisper").id,
         )
+        assertEquals(
+            "parakeet-tdt-v2-en",
+            AiModelCatalog.resolve("parakeet-tdt-v2-en").id,
+        )
         assertEquals(AI_DEFAULT_MODEL_ID, AiModelCatalog.resolve("unknown").id)
     }
 
@@ -33,7 +37,7 @@ class AiModelCatalogTest {
             listOf(
                 "sense-voice",
                 "paraformer-zh",
-                "nemo-fast-conformer-eu",
+                "parakeet-tdt-v2-en",
                 "haas-ja-dialogue",
                 "anime-whisper",
             ),
@@ -61,9 +65,7 @@ class AiModelCatalogTest {
             .map { it.id }
             .toSet()
         assertEquals(
-            setOf(
-                "nemo-fast-conformer-eu",
-            ),
+            emptySet<String>(),
             proxyModels,
         )
     }

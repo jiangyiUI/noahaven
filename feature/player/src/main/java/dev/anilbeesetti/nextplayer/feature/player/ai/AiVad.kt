@@ -112,30 +112,44 @@ internal class WhisperAsmVadDetector(modelPath: String) : AiVadDetector {
     }
 
     override fun detect(samples: FloatArray, context: CoroutineContext): List<AiVadSegment> {
-        val segments = ArrayList<AiVadSegment>()
+        if (samples.isEmpty()) return emptyList()
+        val totalFrames =
+            (samples.size + WHISPER_VAD_FRAME_SAMPLES - 1) / WHISPER_VAD_FRAME_SAMPLES
+        val probabilities = FloatArray(totalFrames)
+        val overlaps = IntArray(totalFrames)
         var offset = 0
         while (offset < samples.size) {
             context.ensureActive()
             val valid = min(WHISPER_VAD_CHUNK_SAMPLES, samples.size - offset)
             val chunk = FloatArray(WHISPER_VAD_CHUNK_SAMPLES)
             samples.copyInto(chunk, 0, offset, offset + valid)
-            val probabilities = inferProbabilities(chunk)
+            val windowProbabilities = inferProbabilities(chunk)
             val frameCount = min(
                 WHISPER_VAD_FRAMES,
                 (valid + WHISPER_VAD_FRAME_SAMPLES - 1) / WHISPER_VAD_FRAME_SAMPLES,
             )
-            val frameSegments = whisperVadFrameSegments(probabilities, frameCount)
-            for (segment in frameSegments) {
-                val start = offset + segment[0] * WHISPER_VAD_FRAME_SAMPLES
-                val end = min(
-                    offset + valid,
-                    offset + segment[1] * WHISPER_VAD_FRAME_SAMPLES,
-                )
-                if (end > start) {
-                    segments += AiVadSegment(start, end)
-                }
+            val baseFrame = offset / WHISPER_VAD_FRAME_SAMPLES
+            for (frame in 0 until frameCount) {
+                val globalFrame = baseFrame + frame
+                if (globalFrame >= totalFrames) break
+                probabilities[globalFrame] += windowProbabilities[frame]
+                overlaps[globalFrame]++
             }
-            offset += valid
+            if (offset + valid >= samples.size) break
+            offset += WHISPER_VAD_CHUNK_STRIDE_SAMPLES
+        }
+        for (frame in probabilities.indices) {
+            val count = overlaps[frame]
+            if (count > 0) probabilities[frame] /= count.toFloat()
+        }
+        val frameSegments = whisperVadFrameSegments(probabilities, totalFrames)
+        val segments = ArrayList<AiVadSegment>(frameSegments.size)
+        for (segment in frameSegments) {
+            val start = segment[0] * WHISPER_VAD_FRAME_SAMPLES
+            val end = min(samples.size, segment[1] * WHISPER_VAD_FRAME_SAMPLES)
+            if (end > start) {
+                segments += AiVadSegment(start, end)
+            }
         }
         return segments
     }

@@ -203,6 +203,10 @@ class AiLyricsGenerator(
                             identity.durationMs,
                         )
                         if (blockEnd <= blockStart) break
+                        val decodeEnd = minOf(
+                            blockEnd + AI_LYRICS_BLOCK_LOOKAHEAD_MS,
+                            identity.durationMs,
+                        )
 
                         updateProgress(
                             mediaId = mediaId,
@@ -218,7 +222,7 @@ class AiLyricsGenerator(
                             val decoded = AiAudioDecoder.decodeBlock(
                                 path = identity.path,
                                 requestedStartMs = blockStart,
-                                requestedEndMs = blockEnd,
+                                requestedEndMs = decodeEnd,
                                 coroutineContext = coroutineContext + job,
                             )
                             currentCoroutineContext().ensureActive()
@@ -240,8 +244,17 @@ class AiLyricsGenerator(
                             continue
                         }
 
+                        // 上一块借助尾部上下文识别出的跨边界句子可能延伸进本块，
+                        // 本块从边界重新切出的句尾片段需要丢弃，避免重复字幕。
+                        val carryOverEndMs = snapshot.lines
+                            .asSequence()
+                            .filter { it.startMs < blockStart && it.endMs > blockStart }
+                            .maxOfOrNull { it.endMs }
+                            ?: Long.MIN_VALUE
                         val incoming = recognized.filter { line ->
-                            line.startMs >= blockStart && line.startMs < blockEnd
+                            line.startMs >= blockStart &&
+                                line.startMs < blockEnd &&
+                                line.startMs >= carryOverEndMs
                         }
                         val mergedLines = AiLyricsTimeline.mergeLines(
                             existing = snapshot.lines,

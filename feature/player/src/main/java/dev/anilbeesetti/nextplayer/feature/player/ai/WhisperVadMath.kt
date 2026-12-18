@@ -10,6 +10,8 @@ import kotlin.math.sin
 
 internal const val WHISPER_VAD_SAMPLE_RATE = 16_000
 internal const val WHISPER_VAD_CHUNK_SAMPLES = 480_000
+// 30s 窗口之间保留 2s 重叠并拼接概率帧，避免模型窗口边界把语音段截断。
+internal const val WHISPER_VAD_CHUNK_STRIDE_SAMPLES = 448_000
 internal const val WHISPER_VAD_FRAME_SAMPLES = 320
 internal const val WHISPER_VAD_FRAMES = 1_500
 internal const val WHISPER_VAD_MEL_BINS = 80
@@ -22,6 +24,10 @@ internal const val AI_WHISPER_VAD_MIN_SPEECH_FRAMES = 12
 internal const val AI_WHISPER_VAD_MIN_SILENCE_FRAMES = 5
 internal const val AI_WHISPER_VAD_PAD_FRAMES = 1
 internal const val AI_WHISPER_VAD_MAX_SPEECH_FRAMES = 1000
+// 轻声/气声开头可能只有中等概率，等达到主阈值时句首已经过去一段：
+// 触发后向前回溯最多 0.8s，把连续高于该阈值的轻声帧一起并入语音段。
+internal const val AI_WHISPER_VAD_ONSET_BACKTRACK_THRESHOLD = 0.30f
+internal const val AI_WHISPER_VAD_ONSET_BACKTRACK_MAX_FRAMES = 40
 // 单个 VAD 段最长 7 秒：避免长段里 SenseVoice 时间戳漂移/在空白处编字后整段节奏失真。
 // 超长段优先在概率最低的停顿处切开，而不是固定长度硬切。
 internal const val AI_WHISPER_VAD_MAX_SEGMENT_FRAMES = 350
@@ -164,6 +170,8 @@ internal fun whisperVadFrameSegments(
     padFrames: Int = AI_WHISPER_VAD_PAD_FRAMES,
     maxSpeechFrames: Int = AI_WHISPER_VAD_MAX_SPEECH_FRAMES,
     maxSegmentFrames: Int = AI_WHISPER_VAD_MAX_SEGMENT_FRAMES,
+    onsetBacktrackThreshold: Float = AI_WHISPER_VAD_ONSET_BACKTRACK_THRESHOLD,
+    onsetBacktrackMaxFrames: Int = AI_WHISPER_VAD_ONSET_BACKTRACK_MAX_FRAMES,
 ): List<IntArray> {
     val count = min(frameCount, probs.size)
     if (count <= 0) return emptyList()
@@ -176,7 +184,12 @@ internal fun whisperVadFrameSegments(
         val probability = probs[i]
         if (probability >= threshold && !triggered) {
             triggered = true
-            start = i
+            start = backtrackOnsetStart(
+                probs = probs,
+                triggerFrame = i,
+                threshold = onsetBacktrackThreshold,
+                maxFrames = onsetBacktrackMaxFrames,
+            )
             tempEnd = 0
             continue
         }
@@ -227,6 +240,21 @@ internal fun whisperVadFrameSegments(
         }
     }
     return speeches
+}
+
+private fun backtrackOnsetStart(
+    probs: FloatArray,
+    triggerFrame: Int,
+    threshold: Float,
+    maxFrames: Int,
+): Int {
+    if (maxFrames <= 0) return triggerFrame
+    var start = triggerFrame
+    val limit = max(0, triggerFrame - maxFrames)
+    while (start > limit && probs[start - 1] >= threshold) {
+        start--
+    }
+    return start
 }
 
 private fun splitLongSpeech(

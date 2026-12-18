@@ -3,6 +3,7 @@ package dev.anilbeesetti.nextplayer.core.ui.theme
 import android.os.Build
 import androidx.annotation.ChecksSdkIntAtLeast
 import androidx.compose.foundation.isSystemInDarkTheme
+import androidx.compose.material3.ColorScheme
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.MotionScheme
 import androidx.compose.material3.darkColorScheme
@@ -11,6 +12,7 @@ import androidx.compose.material3.dynamicLightColorScheme
 import androidx.compose.material3.lightColorScheme
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
+import androidx.compose.runtime.remember
 import androidx.compose.runtime.staticCompositionLocalOf
 import androidx.compose.ui.platform.LocalContext
 import dev.anilbeesetti.nextplayer.core.model.AppTheme
@@ -20,6 +22,9 @@ val LocalDarkTheme = staticCompositionLocalOf { false }
 
 /** 当前是否启用高对比度深色主题，供需要单独适配的绘制取用。 */
 val LocalHighContrastDarkTheme = staticCompositionLocalOf { false }
+
+/** 当前主题对应的浅色配色，深色模式下也保持固定的强调色。 */
+val LocalAppLightColorScheme = staticCompositionLocalOf<ColorScheme?> { null }
 
 private val lightScheme = lightColorScheme(
     primary = primaryLight,
@@ -256,9 +261,16 @@ fun NextPlayerTheme(
     appTheme: AppTheme = AppTheme.LAVENDER,
     content: @Composable () -> Unit,
 ) {
+    val context = LocalContext.current
+    val lightScheme = remember(appTheme, context) {
+        if (appTheme.isDynamic && supportsDynamicTheming()) {
+            dynamicLightColorScheme(context = context)
+        } else {
+            appTheme.colorScheme(darkTheme = false)
+        }
+    }
     val colorScheme = when {
         appTheme.isDynamic && supportsDynamicTheming() -> {
-            val context = LocalContext.current
             when {
                 darkTheme && highContrastDarkTheme -> dynamicDarkColorScheme(
                     context = context,
@@ -293,6 +305,7 @@ fun NextPlayerTheme(
     CompositionLocalProvider(
         LocalDarkTheme provides darkTheme,
         LocalHighContrastDarkTheme provides (darkTheme && highContrastDarkTheme),
+        LocalAppLightColorScheme provides lightScheme,
     ) {
         MaterialTheme(
             colorScheme = colorScheme,
