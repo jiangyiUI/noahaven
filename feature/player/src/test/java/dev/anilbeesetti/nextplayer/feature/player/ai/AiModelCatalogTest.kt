@@ -1,6 +1,7 @@
 package dev.anilbeesetti.nextplayer.feature.player.ai
 
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Test
 
@@ -12,14 +13,45 @@ class AiModelCatalogTest {
         assertEquals(7, AiModelCatalog.models.map { it.id }.distinct().size)
         assertEquals(AI_DEFAULT_MODEL_ID, AiModelCatalog.resolve(null).id)
         assertEquals(
-            "nemo-parakeet-tdt-v3",
-            AiModelCatalog.resolve("nemo-parakeet-tdt-v3").id,
-        )
-        assertEquals(
             "qwen3-asr-0.6b",
             AiModelCatalog.resolve("qwen3-asr-0.6b").id,
         )
+        assertEquals(
+            "haas-ja-dialogue",
+            AiModelCatalog.resolve("haas-ja-dialogue").id,
+        )
+        assertEquals(
+            "anime-whisper",
+            AiModelCatalog.resolve("anime-whisper").id,
+        )
         assertEquals(AI_DEFAULT_MODEL_ID, AiModelCatalog.resolve("unknown").id)
+    }
+
+    @Test
+    fun `primary models are listed first and more models stay in the collapsed group`() {
+        assertEquals(
+            listOf(
+                "sense-voice",
+                "paraformer-zh",
+                "nemo-fast-conformer-eu",
+                "haas-ja-dialogue",
+                "anime-whisper",
+            ),
+            AiModelCatalog.primaryModels.map { it.id },
+        )
+        assertEquals(
+            listOf("qwen3-asr-0.6b", "dolphin-base"),
+            AiModelCatalog.moreModels.map { it.id },
+        )
+        assertEquals(AiModelCatalog.models, AiModelCatalog.primaryModels + AiModelCatalog.moreModels)
+    }
+
+    @Test
+    fun `retired models are no longer supported and fall back to the default model`() {
+        AI_RETIRED_MODEL_IDS.forEach { retiredId ->
+            assertNull(AiModelCatalog.find(retiredId))
+            assertEquals(AI_DEFAULT_MODEL_ID, AiModelCatalog.resolve(retiredId).id)
+        }
     }
 
     @Test
@@ -31,8 +63,6 @@ class AiModelCatalogTest {
         assertEquals(
             setOf(
                 "nemo-fast-conformer-eu",
-                "moonshine-tiny-en",
-                "nemo-parakeet-tdt-v3",
             ),
             proxyModels,
         )
@@ -51,6 +81,7 @@ class AiModelCatalogTest {
             assertTrue(
                 spec.files.all {
                     it.fileName.endsWith(".onnx") ||
+                        it.fileName.endsWith(".data") ||
                         it.fileName == "tokens.txt" ||
                         it.fileName.startsWith("tokenizer/")
                 },
@@ -67,8 +98,9 @@ class AiModelCatalogTest {
     fun `sense voice keeps legacy version while other models use their own id`() {
         assertEquals(AI_LYRICS_MODEL_VERSION, aiModelVersionFor(AI_DEFAULT_MODEL_ID))
         assertEquals("dolphin-base", aiModelVersionFor("dolphin-base"))
-        assertEquals("nemo-parakeet-tdt-v3", aiModelVersionFor("nemo-parakeet-tdt-v3"))
+        assertEquals("paraformer-zh", aiModelVersionFor("paraformer-zh"))
         assertEquals("qwen3-asr-0.6b", aiModelVersionFor("qwen3-asr-0.6b"))
+        assertEquals("anime-whisper", aiModelVersionFor("anime-whisper"))
     }
 
     @Test

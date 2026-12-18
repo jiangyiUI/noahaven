@@ -19,7 +19,6 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.produceState
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
-import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
@@ -268,9 +267,6 @@ internal fun MediaPlayerContent(
     val aiTranslationTarget = aiConfig.targetLanguage
     val aiTranslationEngine = aiConfig.translationEngine
     val aiDisplayMode = AiLyricsDisplayMode.fromId(aiConfig.displayMode)
-    val currentAiMediaId by rememberUpdatedState(aiMediaId)
-    val currentAiEnabled by rememberUpdatedState(aiEnabled)
-    val currentAiTranslationEnabled by rememberUpdatedState(aiTranslationEnabled)
     var showAiSubtitleSheet by remember { mutableStateOf(false) }
     val aiScope = rememberCoroutineScope()
     val aiGenerator: AiLyricsGenerator? = if (isPreview) null else koinInject()
@@ -484,35 +480,14 @@ internal fun MediaPlayerContent(
             onClearSongCache = {
                 aiScope.launch {
                     val requestMediaId = aiMediaId
-                    val path = aiSession.path
                     aiTranslationCoordinator?.stopAndWait(requestMediaId)
-                    val cleared = aiGenerator?.clearCurrentCache(requestMediaId, aiLanguage) == true
-                    val stillCurrent = currentAiMediaId == requestMediaId
-                    val duration = player.duration.takeIf { it > 0L } ?: 0L
-                    if (cleared && stillCurrent && currentAiEnabled && path != null && duration > 0L) {
-                        if (currentAiTranslationEnabled) {
-                            aiTranslationCoordinator?.configure(
-                                mediaId = requestMediaId,
-                                path = path,
-                                durationMs = duration,
-                                recognitionLanguage = aiLanguage,
-                                vad = aiVad,
-                                targetLanguage = aiTranslationTarget,
-                                engineId = aiTranslationEngine,
-                                enabled = true,
-                                positionMs = player.currentPosition,
-                            )
-                        }
-                        aiGenerator?.retry(
-                            mediaId = requestMediaId,
-                            path = path,
-                            durationMs = duration,
-                            positionMs = player.currentPosition,
-                            language = aiLanguage,
-                            vad = aiVad,
-                            modelId = aiModelId,
-                        )
-                    }
+                    aiGenerator?.clearCacheForMedia(
+                        mediaId = requestMediaId,
+                        path = aiSession.path,
+                        durationMs = player.duration.takeIf { it > 0L } ?: 0L,
+                    )
+                    // 清除后关闭开关，避免立即重新识别把缓存又写回来；由用户手动再次开启。
+                    onVideoAiLyricsEnabledChanged(requestMediaId, false)
                 }
             },
             onDeleteOwnedSrt = {

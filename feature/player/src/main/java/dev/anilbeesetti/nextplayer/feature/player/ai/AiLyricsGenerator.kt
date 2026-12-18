@@ -414,16 +414,24 @@ class AiLyricsGenerator(
         }
     }
 
-    suspend fun clearCurrentCache(mediaId: String, language: String): Boolean =
-        srtMutex.withLock {
-            val identity = currentIdentity?.takeIf { mediaId == activeMediaId }
-                ?: return@withLock false
+    suspend fun clearCacheForMedia(
+        mediaId: String,
+        path: String?,
+        durationMs: Long,
+    ): Boolean = srtMutex.withLock {
+        val activeIdentity = currentIdentity?.takeIf { mediaId == activeMediaId }
+        val identity = activeIdentity ?: path?.let { mediaPath ->
+            runCatching { AiAudioDecoder.resolveIdentity(mediaPath, durationMs) }.getOrNull()
+        } ?: return@withLock false
+        if (activeIdentity != null) {
             val job = runJob
             stop(mediaId)
             job?.join()
-            store.clear(identity)
-            translationStore.clear(identity)
         }
+        val clearedLyrics = store.clear(identity)
+        val clearedTranslation = translationStore.clear(identity)
+        clearedLyrics || clearedTranslation
+    }
 
     suspend fun deleteOwnedSrt(mediaId: String): Boolean = srtMutex.withLock {
         val requestGeneration = generation
@@ -478,8 +486,14 @@ class AiLyricsGenerator(
                 ?: snapshot
             if (latestSnapshot.lines.isEmpty()) return
             val targetState = srtOutput.inspect(identity.path, latestSnapshot.srtSha256)
-            val knownGenerated = latestSnapshot.srtAutoUpdateApproved &&
-                srtOutput.isKnownGenerated(identity.path, latestSnapshot.srtKnownHashes)
+            val knownGenerated = if (targetState == AiSrtTargetState.FOREIGN) {
+                (
+                    latestSnapshot.srtAutoUpdateApproved &&
+                        srtOutput.isKnownGenerated(identity.path, latestSnapshot.srtKnownHashes)
+                    ) || srtOutput.isKnownGenerated(identity.path, store.knownSrtHashes(identity))
+            } else {
+                false
+            }
             if (targetState == AiSrtTargetState.FOREIGN &&
                 overwriteMode != OverwriteMode.APPROVED && !knownGenerated
             ) {

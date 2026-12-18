@@ -91,10 +91,7 @@ internal class AiSpeechRecognizer(
         return emptyList()
     }
 
-    private fun fixedSourceLanguage(): String? = when (modelSpec.type) {
-        AiModelType.MOONSHINE -> "en"
-        else -> null
-    }
+    private fun fixedSourceLanguage(): String? = modelSpec.fixedLanguage
 
     private var lineConsumer: ((AiLyricLine) -> Unit)? = null
     private val collectedLines = ArrayList<AiLyricLine>()

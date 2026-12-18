@@ -857,29 +857,13 @@ internal fun MusicPlayerScreen(
                 aiScope.launch {
                     val path = resolvedPath
                     aiTranslationCoordinator?.stopAndWait(mediaId)
-                    val cleared = aiGenerator?.clearCurrentCache(mediaId, aiLanguage) == true
-                    if (cleared && aiEnabled && path != null) {
-                        aiTranslationCoordinator?.configure(
-                            mediaId = mediaId,
-                            path = path,
-                            durationMs = progressState.durationMs,
-                            recognitionLanguage = aiLanguage,
-                            vad = aiVad,
-                            targetLanguage = aiTranslationTarget,
-                            engineId = aiTranslationEngine,
-                            enabled = aiTranslationEnabled,
-                            positionMs = player.currentPosition,
-                        )
-                        aiGenerator?.retry(
-                            mediaId = mediaId,
-                            path = path,
-                            durationMs = progressState.durationMs,
-                            positionMs = player.currentPosition,
-                            language = aiLanguage,
-                            vad = aiVad,
-                            modelId = aiModelId,
-                        )
-                    }
+                    aiGenerator?.clearCacheForMedia(
+                        mediaId = mediaId,
+                        path = path,
+                        durationMs = progressState.durationMs,
+                    )
+                    // 清除后关闭开关，避免立即重新识别把缓存又写回来；由用户手动再次开启。
+                    onAiLyricsEnabledChanged(mediaId, false)
                 }
             },
             onDeleteOwnedSrt = {

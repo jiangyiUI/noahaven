@@ -102,14 +102,14 @@ class MediaAiSubtitleConfigTest {
         val preferences = ApplicationPreferences(
             musicAiLyricsModel = "dolphin-base",
             mediaAiSubtitleConfigs = mapOf(
-                key to MediaAiSubtitleConfig(model = "nemo-parakeet-tdt-v3"),
+                key to MediaAiSubtitleConfig(model = "paraformer-zh"),
             ),
         )
 
         val video = preferences.mediaAiSubtitleConfig(MEDIA_AI_KIND_VIDEO, "video-model")
         val other = preferences.mediaAiSubtitleConfig(MEDIA_AI_KIND_VIDEO, "video-other")
 
-        assertEquals("nemo-parakeet-tdt-v3", video.model)
+        assertEquals("paraformer-zh", video.model)
         assertEquals("dolphin-base", other.model)
     }
 }

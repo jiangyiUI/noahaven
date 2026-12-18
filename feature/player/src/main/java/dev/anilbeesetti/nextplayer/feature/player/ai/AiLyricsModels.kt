@@ -21,6 +21,9 @@ const val AI_LYRICS_MAX_THREADS = 2
 
 const val AI_DEFAULT_MODEL_ID = "sense-voice"
 
+/** 已从模型列表移除的旧模型 id，启动时清理其残留目录以释放手机空间。 */
+val AI_RETIRED_MODEL_IDS = listOf("moonshine-tiny-en", "nemo-parakeet-tdt-v3")
+
 // 所有 ASR 模型共用的 Silero VAD（由 sherpa-onnx 内置 Silero 推理）。
 const val AI_VAD_URL =
     "https://modelscope.cn/models/pengzhendong/silero-vad/resolve/master/silero_vad.onnx"
@@ -73,8 +76,14 @@ enum class AiModelType {
     DOLPHIN,
     PARAFORMER,
     NEMO_TRANSDUCER,
-    MOONSHINE,
     QWEN3_ASR,
+    WHISPER,
+}
+
+/** 模型选择器分组：主要模型默认展示，更多场景折叠收纳低频模型。 */
+enum class AiModelGroup {
+    MAIN,
+    MORE,
 }
 
 data class AiModelFileSpec(
@@ -92,6 +101,12 @@ data class AiModelSpec(
     @StringRes val coverageRes: Int,
     @StringRes val descriptionRes: Int,
     val files: List<AiModelFileSpec>,
+    /** 选择器分组，默认属于主要模型。 */
+    val group: AiModelGroup = AiModelGroup.MAIN,
+    /** 模型训练时的特征维度，默认 80；Haas-ja 使用 128 维 fbank。 */
+    val featureDim: Int = 80,
+    /** 仅支持单一语言的模型固定输出语言，避免自动模式下语言标记为空。 */
+    val fixedLanguage: String? = null,
     /** 没有 ModelScope 镜像，只能从 HuggingFace / hf-mirror 下载，需要代理。 */
     val requiresProxy: Boolean = false,
 ) {
@@ -149,12 +164,14 @@ object AiModelCatalog {
         "pengzhendong/sherpa-onnx-paraformer-zh"
     private const val NEMO_FAST_REPO =
         "csukuangfj/sherpa-onnx-nemo-fast-conformer-transducer-be-de-en-es-fr-hr-it-pl-ru-uk-20k"
-    private const val MOONSHINE_REPO =
-        "csukuangfj/sherpa-onnx-moonshine-tiny-en-int8"
-    private const val PARAKEET_REPO =
-        "csukuangfj/sherpa-onnx-nemo-parakeet-tdt-0.6b-v3-int8"
+    private const val HAAS_JA_DIALOGUE_REPO =
+        "mikasa0231/Haas-ja-v1.0-dialogue-onnx-quantized"
+    private const val HAAS_JA_DIALOGUE_MODELSCOPE_REPO =
+        "kouichi1993/haas-ja-dialogue-sherpa-onnx"
     private const val QWEN3_ASR_MODELSCOPE_REPO =
         "zengshuishui/Qwen3-ASR-onnx"
+    private const val ANIME_WHISPER_REPO =
+        "kouichi1993/anime-whisper-sherpa-onnx"
 
     val senseVoice = AiModelSpec(
         id = AI_DEFAULT_MODEL_ID,
@@ -184,6 +201,7 @@ object AiModelCatalog {
     val dolphin = AiModelSpec(
         id = "dolphin-base",
         type = AiModelType.DOLPHIN,
+        group = AiModelGroup.MORE,
         nameRes = R.string.music_ai_model_dolphin_name,
         sizeMb = 99,
         coverageRes = R.string.music_ai_model_dolphin_coverage,
@@ -268,88 +286,11 @@ object AiModelCatalog {
         requiresProxy = true,
     )
 
-    val moonshine = AiModelSpec(
-        id = "moonshine-tiny-en",
-        type = AiModelType.MOONSHINE,
-        nameRes = R.string.music_ai_model_moonshine_name,
-        sizeMb = 124,
-        coverageRes = R.string.music_ai_model_moonshine_coverage,
-        descriptionRes = R.string.music_ai_model_moonshine_desc,
-        files = listOf(
-            file(
-                MOONSHINE_REPO,
-                "preprocess.onnx",
-                6_800_738L,
-                "f33addce61a143460fe753b5ee5b7db255e5140b5b779c065b94f6c83ff0bf4e",
-            ),
-            file(
-                MOONSHINE_REPO,
-                "encode.int8.onnx",
-                18_249_187L,
-                "8774dfba578de027ec6595c2c654a0836434489bc963a0db124a7f181f571acb",
-            ),
-            file(
-                MOONSHINE_REPO,
-                "cached_decode.int8.onnx",
-                45_264_830L,
-                "2aff28bba6a03d8dcf5c9feac45462629bae37317442299f28115ad09da773f6",
-            ),
-            file(
-                MOONSHINE_REPO,
-                "uncached_decode.int8.onnx",
-                53_216_096L,
-                "216737000dd5881a17aa043f6bbd286add33e4c3b0ae257153e2ec15438bdc41",
-            ),
-            file(
-                MOONSHINE_REPO,
-                "tokens.txt",
-                436_688L,
-                "1165c2aeb9f72f457a83be2d459a09054f27490acd9b41bd43794dfd25e296ea",
-            ),
-        ),
-        requiresProxy = true,
-    )
-
-    val parakeet = AiModelSpec(
-        id = "nemo-parakeet-tdt-v3",
-        type = AiModelType.NEMO_TRANSDUCER,
-        nameRes = R.string.music_ai_model_parakeet_name,
-        sizeMb = 640,
-        coverageRes = R.string.music_ai_model_parakeet_coverage,
-        descriptionRes = R.string.music_ai_model_parakeet_desc,
-        files = listOf(
-            file(
-                PARAKEET_REPO,
-                "encoder.int8.onnx",
-                653_312_901L,
-                "269c3819b33395c9a85b68afa6378d76cb52ccb2f38cb9e657285c23e0a1ebe8",
-            ),
-            file(
-                PARAKEET_REPO,
-                "decoder.int8.onnx",
-                11_845_274L,
-                "0222a86147299d4dee90edf95b6d13827edb42ad8b7c9cf0b2582f030937c0b5",
-            ),
-            file(
-                PARAKEET_REPO,
-                "joiner.int8.onnx",
-                6_355_277L,
-                "cbd02f3696e9944970111fb439d9c3fd365a80374565f13f2b9c7007d253fc98",
-            ),
-            file(
-                PARAKEET_REPO,
-                "tokens.txt",
-                93_939L,
-                "d58544679ea4bc6ac563d1f545eb7d474bd6cfa467f0a6e2c1dc1c7d37e3c35d",
-            ),
-        ),
-        requiresProxy = true,
-    )
-
     // Qwen3-ASR 0.6B：仅 ModelScope 提供逐文件直链（含 tokenizer 子目录），无对应 HuggingFace 仓库。
     val qwen3Asr = AiModelSpec(
         id = "qwen3-asr-0.6b",
         type = AiModelType.QWEN3_ASR,
+        group = AiModelGroup.MORE,
         nameRes = R.string.music_ai_model_qwen3_name,
         sizeMb = 941,
         coverageRes = R.string.music_ai_model_qwen3_coverage,
@@ -400,15 +341,105 @@ object AiModelCatalog {
         ),
     )
 
+    // DeNA Haas-ja-v1.0-dialogue：日语口语/对话特化，社区转好的 sherpa-onnx 量化版（约 480 MB）。
+    val haasJaDialogue = AiModelSpec(
+        id = "haas-ja-dialogue",
+        type = AiModelType.NEMO_TRANSDUCER,
+        nameRes = R.string.music_ai_model_haas_ja_name,
+        sizeMb = 480,
+        coverageRes = R.string.music_ai_model_haas_ja_coverage,
+        descriptionRes = R.string.music_ai_model_haas_ja_desc,
+        featureDim = 128,
+        fixedLanguage = "ja",
+        files = listOf(
+            file(
+                HAAS_JA_DIALOGUE_REPO,
+                "encoder.quantized.onnx",
+                42_261_250L,
+                "2b301ce80878527bc52dec77ac620a20e077660f4ca7b90c0f829adea590ece0",
+                HAAS_JA_DIALOGUE_MODELSCOPE_REPO,
+            ),
+            file(
+                HAAS_JA_DIALOGUE_REPO,
+                "encoder.data",
+                410_744_064L,
+                "294be28537630aa2e856f492cd67214c4da8f103989344c99fe4976da173e062",
+                HAAS_JA_DIALOGUE_MODELSCOPE_REPO,
+            ),
+            file(
+                HAAS_JA_DIALOGUE_REPO,
+                "decoder.onnx",
+                15_661_602L,
+                "a4bcafebb27eec6512ccd101dae28bd41ec27986c27498e0ee437fac40de703f",
+                HAAS_JA_DIALOGUE_MODELSCOPE_REPO,
+            ),
+            file(
+                HAAS_JA_DIALOGUE_REPO,
+                "joiner.onnx",
+                12_158_641L,
+                "76546009d99643f8605fdefa3effb4e5b428b707343c56aee0c5fbea49c5b6f0",
+                HAAS_JA_DIALOGUE_MODELSCOPE_REPO,
+            ),
+            file(
+                HAAS_JA_DIALOGUE_REPO,
+                "tokens.txt",
+                28_704L,
+                "ec78b13c5d9f156cf0d5fdbd6b5aec5785680f319c92630c11d5d11b14b83a84",
+                HAAS_JA_DIALOGUE_MODELSCOPE_REPO,
+            ),
+        ),
+    )
+
+    // litagin/anime-whisper 的 sherpa-onnx int8 转换版：日漫/Galgame 日语对白特化（约 938 MiB）。
+    val animeWhisper = AiModelSpec(
+        id = "anime-whisper",
+        type = AiModelType.WHISPER,
+        nameRes = R.string.music_ai_model_anime_whisper_name,
+        sizeMb = 938,
+        coverageRes = R.string.music_ai_model_anime_whisper_coverage,
+        descriptionRes = R.string.music_ai_model_anime_whisper_desc,
+        featureDim = 128,
+        fixedLanguage = "ja",
+        files = listOf(
+            modelScopeFile(
+                ANIME_WHISPER_REPO,
+                "encoder.int8.onnx",
+                "encoder.int8.onnx",
+                668_053_301L,
+                "6821ea6b669bee6e1702a7b820f5fd0ffd7f43ee19780322cfcf12304d39af07",
+            ),
+            modelScopeFile(
+                ANIME_WHISPER_REPO,
+                "decoder.int8.onnx",
+                "decoder.int8.onnx",
+                314_866_022L,
+                "3313d689b43464a3cb1d04bf7830e9a37f20c2092c92896697be4891a3d4fa3d",
+            ),
+            modelScopeFile(
+                ANIME_WHISPER_REPO,
+                "tokens.txt",
+                "tokens.txt",
+                866_987L,
+                "febeed8e568f92d9ca984580bc2e6b605b867dc5ba4486f9646de381b44a8226",
+            ),
+        ),
+    )
+
     val models: List<AiModelSpec> = listOf(
         senseVoice,
-        dolphin,
         paraformer,
-        qwen3Asr,
         nemoFastConformer,
-        moonshine,
-        parakeet,
+        haasJaDialogue,
+        animeWhisper,
+        qwen3Asr,
+        dolphin,
     )
+
+    val primaryModels: List<AiModelSpec>
+        get() = models.filter { it.group == AiModelGroup.MAIN }
+
+    val moreModels: List<AiModelSpec>
+        get() = models.filter { it.group == AiModelGroup.MORE }
 
     fun find(id: String?): AiModelSpec? = models.firstOrNull { it.id == id }
 

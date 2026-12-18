@@ -41,6 +41,7 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.rotate
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.res.stringResource
@@ -55,6 +56,7 @@ import dev.anilbeesetti.nextplayer.feature.player.ai.AI_TRANSLATION_LANGUAGE_COD
 import dev.anilbeesetti.nextplayer.feature.player.ai.AiLyricsDisplayMode
 import dev.anilbeesetti.nextplayer.feature.player.ai.AiModelCatalog
 import dev.anilbeesetti.nextplayer.feature.player.ai.AiModelDownloadState
+import dev.anilbeesetti.nextplayer.feature.player.ai.AiModelGroup
 import dev.anilbeesetti.nextplayer.feature.player.ai.AiModelSpec
 import dev.anilbeesetti.nextplayer.feature.player.ai.AiModelState
 import dev.anilbeesetti.nextplayer.feature.player.ai.AiModelStatus
@@ -1887,6 +1889,11 @@ private fun AiModelPickerDialog(
     onCancel: (String) -> Unit,
     onDelete: (String) -> Unit,
 ) {
+    var showMore by remember {
+        mutableStateOf(
+            AiModelCatalog.find(selectedModelId)?.group == AiModelGroup.MORE,
+        )
+    }
     AlertDialog(
         onDismissRequest = onDismiss,
         title = { Text(stringResource(R.string.music_ai_model_picker_title)) },
@@ -1897,7 +1904,13 @@ private fun AiModelPickerDialog(
                     .heightIn(max = 520.dp)
                     .verticalScroll(rememberScrollState()),
             ) {
-                AiModelCatalog.models.forEachIndexed { index, spec ->
+                Text(
+                    text = stringResource(R.string.music_ai_model_group_main),
+                    style = MaterialTheme.typography.labelLarge,
+                    color = MaterialTheme.colorScheme.primary,
+                    modifier = Modifier.padding(bottom = 8.dp),
+                )
+                AiModelCatalog.primaryModels.forEach { spec ->
                     AiModelOptionCard(
                         spec = spec,
                         selected = spec.id == selectedModelId,
@@ -1907,8 +1920,42 @@ private fun AiModelPickerDialog(
                         onCancel = { onCancel(spec.id) },
                         onDelete = { onDelete(spec.id) },
                     )
-                    if (index != AiModelCatalog.models.lastIndex) {
-                        HorizontalDivider()
+                    HorizontalDivider()
+                }
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .clickable { showMore = !showMore }
+                        .padding(vertical = 8.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
+                    Text(
+                        text = stringResource(R.string.music_ai_model_group_more),
+                        style = MaterialTheme.typography.labelLarge,
+                        color = MaterialTheme.colorScheme.primary,
+                        modifier = Modifier.weight(1f),
+                    )
+                    Icon(
+                        imageVector = NextIcons.ArrowDropDown,
+                        contentDescription = null,
+                        modifier = Modifier.rotate(if (showMore) 180f else 0f),
+                    )
+                }
+                if (showMore) {
+                    val moreModels = AiModelCatalog.moreModels
+                    moreModels.forEachIndexed { index, spec ->
+                        AiModelOptionCard(
+                            spec = spec,
+                            selected = spec.id == selectedModelId,
+                            state = modelState.model(spec.id),
+                            onSelected = { onSelected(spec.id) },
+                            onDownload = { onDownload(spec.id) },
+                            onCancel = { onCancel(spec.id) },
+                            onDelete = { onDelete(spec.id) },
+                        )
+                        if (index != moreModels.lastIndex) {
+                            HorizontalDivider()
+                        }
                     }
                 }
             }

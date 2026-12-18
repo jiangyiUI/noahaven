@@ -3,13 +3,13 @@ package dev.anilbeesetti.nextplayer.feature.player.ai
 import com.k2fsa.sherpa.onnx.FeatureConfig
 import com.k2fsa.sherpa.onnx.OfflineDolphinModelConfig
 import com.k2fsa.sherpa.onnx.OfflineModelConfig
-import com.k2fsa.sherpa.onnx.OfflineMoonshineModelConfig
 import com.k2fsa.sherpa.onnx.OfflineParaformerModelConfig
 import com.k2fsa.sherpa.onnx.OfflineQwen3AsrModelConfig
 import com.k2fsa.sherpa.onnx.OfflineRecognizer
 import com.k2fsa.sherpa.onnx.OfflineRecognizerConfig
 import com.k2fsa.sherpa.onnx.OfflineSenseVoiceModelConfig
 import com.k2fsa.sherpa.onnx.OfflineTransducerModelConfig
+import com.k2fsa.sherpa.onnx.OfflineWhisperModelConfig
 import java.io.File
 
 internal data class AiAsrResult(
@@ -19,8 +19,8 @@ internal data class AiAsrResult(
 )
 
 /**
- * sherpa-onnx 离线识别封装：SenseVoice / Dolphin / Paraformer / Moonshine / NeMo Transducer /
- * Qwen3-ASR 都走同一套片段级离线识别接口，VAD 切段后直接送入这里。
+ * sherpa-onnx 离线识别封装：SenseVoice / Dolphin / Paraformer / NeMo Transducer /
+ * Qwen3-ASR / Whisper 都走同一套片段级离线识别接口，VAD 切段后直接送入这里。
  */
 internal class SherpaOfflineRecognizer(
     private val spec: AiModelSpec,
@@ -33,7 +33,7 @@ internal class SherpaOfflineRecognizer(
         val config = OfflineRecognizerConfig(
             featConfig = FeatureConfig(
                 sampleRate = AI_LYRICS_SAMPLE_RATE,
-                featureDim = 80,
+                featureDim = spec.featureDim,
                 dither = 0f,
             ),
             modelConfig = buildModelConfig(spec, modelDir, language),
@@ -139,19 +139,6 @@ internal class SherpaOfflineRecognizer(
                 debug = false,
             )
 
-            AiModelType.MOONSHINE -> OfflineModelConfig(
-                moonshine = OfflineMoonshineModelConfig(
-                    preprocessor = path("preprocess.onnx"),
-                    encoder = path("encode.int8.onnx"),
-                    uncachedDecoder = path("uncached_decode.int8.onnx"),
-                    cachedDecoder = path("cached_decode.int8.onnx"),
-                ),
-                tokens = tokens,
-                numThreads = AI_LYRICS_MAX_THREADS,
-                provider = "cpu",
-                debug = false,
-            )
-
             AiModelType.QWEN3_ASR -> OfflineModelConfig(
                 qwen3Asr = OfflineQwen3AsrModelConfig(
                     convFrontend = path("conv_frontend.onnx"),
@@ -168,6 +155,26 @@ internal class SherpaOfflineRecognizer(
                 provider = "cpu",
                 debug = false,
             )
+
+            AiModelType.WHISPER -> {
+                // sherpa-onnx 的 Whisper 不接受 "auto"，必须指定具体语种；
+                // 固定语种模型（如 anime-whisper）始终按模型语种解码。
+                val whisperLanguage = spec.fixedLanguage
+                    ?: language.takeIf { it.isNotBlank() && it != "auto" }
+                    ?: "en"
+                OfflineModelConfig(
+                    whisper = OfflineWhisperModelConfig(
+                        encoder = path("encoder.int8.onnx"),
+                        decoder = path("decoder.int8.onnx"),
+                        language = whisperLanguage,
+                        task = "transcribe",
+                    ),
+                    tokens = tokens,
+                    numThreads = AI_LYRICS_MAX_THREADS,
+                    provider = "cpu",
+                    debug = false,
+                )
+            }
         }
     }
 

@@ -46,6 +46,15 @@ class AiModelManager(
     private val workspaceDir: File
         get() = File(context.filesDir, "ai-lyrics")
 
+    init {
+        // 已下架模型不再提供识别支持，启动时清理其残留目录，避免继续占用手机空间。
+        applicationScope.launch(ioDispatcher) {
+            AI_RETIRED_MODEL_IDS.forEach { retiredId ->
+                runCatching { File(workspaceDir, retiredId).deleteRecursively() }
+            }
+        }
+    }
+
     /** 旧版 SenseVoice 目录，沿用其中已下载的 Silero VAD 与 Whisper-ASMR VAD。 */
     private val legacyDir: File
         get() = File(workspaceDir, AI_LYRICS_MODEL_VERSION)

@@ -191,6 +191,21 @@ class AiLyricsStore(
         cacheDir.listFiles().orEmpty().sumOf { it.length() }
     }
 
+    /** 收集该媒体在任意模型/语种/VAD 缓存中记录过的 SRT 哈希，用于识别换 ASR 后的旧 AI 字幕。 */
+    suspend fun knownSrtHashes(identity: AiAudioIdentity): Set<String> = withContext(ioDispatcher) {
+        val prefix = "${identity.cacheKey}-"
+        val hashes = mutableSetOf<String>()
+        cacheDir.listFiles().orEmpty()
+            .asSequence()
+            .filter { it.isFile && it.name.startsWith(prefix) && it.name.endsWith(".json") }
+            .mapNotNull { readSnapshotFile(it) }
+            .forEach { snapshot ->
+                snapshot.srtSha256?.takeIf { it.isNotBlank() }?.let(hashes::add)
+                hashes += snapshot.srtKnownHashes.filter { it.isNotBlank() }
+            }
+        hashes
+    }
+
     /**
      * 将旧版本生成、仍标记为 AI 所有的同名 SRT 迁移到 AI 专用后缀，
      * 避免升级后关闭 AI 字幕时仍被普通字幕自动加载。
