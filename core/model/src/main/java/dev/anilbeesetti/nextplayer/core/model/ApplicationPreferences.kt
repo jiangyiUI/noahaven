@@ -4,6 +4,16 @@ import kotlinx.serialization.EncodeDefault
 import kotlinx.serialization.ExperimentalSerializationApi
 import kotlinx.serialization.Serializable
 
+const val DEFAULT_RECORD_GLOW_LIGHT_OPACITY = 70
+const val DEFAULT_RECORD_GLOW_DARK_OPACITY = 50
+const val DEFAULT_RECORD_GLOW_HIGH_CONTRAST_DARK_OPACITY = 60
+const val DEFAULT_RECORD_SHADOW_LIGHT_OPACITY = 40
+const val DEFAULT_RECORD_SHADOW_DARK_OPACITY = 50
+const val DEFAULT_RECORD_SHADOW_HIGH_CONTRAST_DARK_OPACITY = 70
+const val DEFAULT_RECORD_SHADOW_BLUR_LIGHT_DP = 40
+const val DEFAULT_RECORD_SHADOW_BLUR_DARK_DP = 40
+const val DEFAULT_RECORD_SHADOW_BLUR_HIGH_CONTRAST_DARK_DP = 40
+
 @Serializable
 data class ApplicationPreferences(
     val sortBy: Sort.By = Sort.By.TITLE,
@@ -11,17 +21,19 @@ data class ApplicationPreferences(
     val themeConfig: ThemeConfig = ThemeConfig.SYSTEM,
     val useHighContrastDarkTheme: Boolean = false,
     /** 临时调试：唱片 4 个模糊光斑不透明度（0-100），按浅色/深色/高对比深色区分。 */
-    val debugRecordGlowLightOpacity: Int = 70,
-    val debugRecordGlowDarkOpacity: Int = 50,
-    val debugRecordGlowHighContrastDarkOpacity: Int = 60,
+    val debugRecordGlowLightOpacity: Int = DEFAULT_RECORD_GLOW_LIGHT_OPACITY,
+    val debugRecordGlowDarkOpacity: Int = DEFAULT_RECORD_GLOW_DARK_OPACITY,
+    val debugRecordGlowHighContrastDarkOpacity: Int = DEFAULT_RECORD_GLOW_HIGH_CONTRAST_DARK_OPACITY,
     /** 临时调试：唱片底部投影不透明度（0-100），按浅色/深色/高对比深色区分。 */
-    val debugRecordShadowLightOpacity: Int = 40,
-    val debugRecordShadowDarkOpacity: Int = 50,
-    val debugRecordShadowHighContrastDarkOpacity: Int = 70,
+    val debugRecordShadowLightOpacity: Int = DEFAULT_RECORD_SHADOW_LIGHT_OPACITY,
+    val debugRecordShadowDarkOpacity: Int = DEFAULT_RECORD_SHADOW_DARK_OPACITY,
+    val debugRecordShadowHighContrastDarkOpacity: Int =
+        DEFAULT_RECORD_SHADOW_HIGH_CONTRAST_DARK_OPACITY,
     /** 临时调试：唱片底部投影模糊半径（dp），按浅色/深色/高对比深色区分。 */
-    val debugRecordShadowBlurLightDp: Int = 40,
-    val debugRecordShadowBlurDarkDp: Int = 40,
-    val debugRecordShadowBlurHighContrastDarkDp: Int = 40,
+    val debugRecordShadowBlurLightDp: Int = DEFAULT_RECORD_SHADOW_BLUR_LIGHT_DP,
+    val debugRecordShadowBlurDarkDp: Int = DEFAULT_RECORD_SHADOW_BLUR_DARK_DP,
+    val debugRecordShadowBlurHighContrastDarkDp: Int =
+        DEFAULT_RECORD_SHADOW_BLUR_HIGH_CONTRAST_DARK_DP,
     // 必须显式持久化默认的薰衣草，否则读取时会因字段缺失被误判为旧数据并迁移成动态取色。
     @OptIn(ExperimentalSerializationApi::class)
     @EncodeDefault
@@ -224,3 +236,16 @@ data class ApplicationPreferences(
         const val DEFAULT_THUMBNAIL_FRAME_POSITION = 0.33f
     }
 }
+
+/** 把唱片光效临时调试参数恢复为默认值。 */
+fun ApplicationPreferences.withDefaultRecordDebugValues(): ApplicationPreferences = copy(
+    debugRecordGlowLightOpacity = DEFAULT_RECORD_GLOW_LIGHT_OPACITY,
+    debugRecordGlowDarkOpacity = DEFAULT_RECORD_GLOW_DARK_OPACITY,
+    debugRecordGlowHighContrastDarkOpacity = DEFAULT_RECORD_GLOW_HIGH_CONTRAST_DARK_OPACITY,
+    debugRecordShadowLightOpacity = DEFAULT_RECORD_SHADOW_LIGHT_OPACITY,
+    debugRecordShadowDarkOpacity = DEFAULT_RECORD_SHADOW_DARK_OPACITY,
+    debugRecordShadowHighContrastDarkOpacity = DEFAULT_RECORD_SHADOW_HIGH_CONTRAST_DARK_OPACITY,
+    debugRecordShadowBlurLightDp = DEFAULT_RECORD_SHADOW_BLUR_LIGHT_DP,
+    debugRecordShadowBlurDarkDp = DEFAULT_RECORD_SHADOW_BLUR_DARK_DP,
+    debugRecordShadowBlurHighContrastDarkDp = DEFAULT_RECORD_SHADOW_BLUR_HIGH_CONTRAST_DARK_DP,
+)

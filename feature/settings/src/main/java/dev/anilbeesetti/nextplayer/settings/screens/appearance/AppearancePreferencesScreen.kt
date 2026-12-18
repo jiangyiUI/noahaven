@@ -7,7 +7,10 @@ import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.lazy.items
@@ -19,7 +22,10 @@ import androidx.compose.material3.FilledTonalIconButton
 import androidx.compose.material3.Icon
 import androidx.compose.material3.ListItemDefaults
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.FilledTonalButton
 import androidx.compose.material3.Scaffold
+import androidx.compose.material3.Slider
+import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.ui.Alignment
@@ -32,11 +38,14 @@ import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.tooling.preview.PreviewLightDark
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import dev.anilbeesetti.nextplayer.core.model.ApplicationPreferences
 import dev.anilbeesetti.nextplayer.core.model.ThemeConfig
 import dev.anilbeesetti.nextplayer.core.ui.R
+import dev.anilbeesetti.nextplayer.core.ui.components.ClickablePreferenceItem
+import dev.anilbeesetti.nextplayer.core.ui.components.DoneButton
 import dev.anilbeesetti.nextplayer.core.ui.components.ListSectionTitle
+import dev.anilbeesetti.nextplayer.core.ui.components.NextDialog
 import dev.anilbeesetti.nextplayer.core.ui.components.NextTopAppBar
-import dev.anilbeesetti.nextplayer.core.ui.components.PreferenceSlider
 import dev.anilbeesetti.nextplayer.core.ui.components.PreferenceSwitch
 import dev.anilbeesetti.nextplayer.core.ui.components.PreferenceSwitchWithDivider
 import dev.anilbeesetti.nextplayer.core.ui.components.RadioTextButton
@@ -122,111 +131,41 @@ private fun AppearancePreferencesScreenContent(
                     },
                     isFirstItem = true,
                 )
-                PreferenceSwitch(
-                    title = stringResource(R.string.high_contrast_dark_theme),
-                    description = stringResource(R.string.high_contrast_dark_theme_desc),
-                    icon = NextIcons.Contrast,
-                    isChecked = state.preferences.useHighContrastDarkTheme,
-                    onClick = {
-                        onAction(AppearancePreferencesEvent.ToggleUseHighContrastDarkTheme)
-                    },
-                    isLastItem = true,
-                )
-            }
-
-            // 临时调试：唱片光效参数，由关于页彩蛋（showLegacyShelfImport）控制显隐。
-            if (state.preferences.showLegacyShelfImport) {
-            ListSectionTitle(text = "临时调试：唱片光效")
-            val debugSliders = listOf(
-                DebugRecordSliderSpec(
-                    title = "模糊光斑不透明度（浅色）",
-                    description = "${state.preferences.debugRecordGlowLightOpacity}%",
-                    value = state.preferences.debugRecordGlowLightOpacity.toFloat(),
-                    valueRange = 0f..100f,
-                    field = DebugRecordAppearanceField.GLOW_LIGHT,
-                ),
-                DebugRecordSliderSpec(
-                    title = "模糊光斑不透明度（深色）",
-                    description = "${state.preferences.debugRecordGlowDarkOpacity}%",
-                    value = state.preferences.debugRecordGlowDarkOpacity.toFloat(),
-                    valueRange = 0f..100f,
-                    field = DebugRecordAppearanceField.GLOW_DARK,
-                ),
-                DebugRecordSliderSpec(
-                    title = "模糊光斑不透明度（高对比深色）",
-                    description =
-                        "${state.preferences.debugRecordGlowHighContrastDarkOpacity}%",
-                    value = state.preferences.debugRecordGlowHighContrastDarkOpacity.toFloat(),
-                    valueRange = 0f..100f,
-                    field = DebugRecordAppearanceField.GLOW_HIGH_CONTRAST_DARK,
-                ),
-                DebugRecordSliderSpec(
-                    title = "唱片底部投影不透明度（浅色）",
-                    description = "${state.preferences.debugRecordShadowLightOpacity}%",
-                    value = state.preferences.debugRecordShadowLightOpacity.toFloat(),
-                    valueRange = 0f..100f,
-                    field = DebugRecordAppearanceField.SHADOW_LIGHT,
-                ),
-                DebugRecordSliderSpec(
-                    title = "唱片底部投影不透明度（深色）",
-                    description = "${state.preferences.debugRecordShadowDarkOpacity}%",
-                    value = state.preferences.debugRecordShadowDarkOpacity.toFloat(),
-                    valueRange = 0f..100f,
-                    field = DebugRecordAppearanceField.SHADOW_DARK,
-                ),
-                DebugRecordSliderSpec(
-                    title = "唱片底部投影不透明度（高对比深色）",
-                    description =
-                        "${state.preferences.debugRecordShadowHighContrastDarkOpacity}%",
-                    value = state.preferences.debugRecordShadowHighContrastDarkOpacity.toFloat(),
-                    valueRange = 0f..100f,
-                    field = DebugRecordAppearanceField.SHADOW_HIGH_CONTRAST_DARK,
-                ),
-                DebugRecordSliderSpec(
-                    title = "唱片底部投影模糊（浅色）",
-                    description = "${state.preferences.debugRecordShadowBlurLightDp} dp",
-                    value = state.preferences.debugRecordShadowBlurLightDp.toFloat(),
-                    valueRange = 0f..40f,
-                    field = DebugRecordAppearanceField.SHADOW_BLUR_LIGHT,
-                ),
-                DebugRecordSliderSpec(
-                    title = "唱片底部投影模糊（深色）",
-                    description = "${state.preferences.debugRecordShadowBlurDarkDp} dp",
-                    value = state.preferences.debugRecordShadowBlurDarkDp.toFloat(),
-                    valueRange = 0f..40f,
-                    field = DebugRecordAppearanceField.SHADOW_BLUR_DARK,
-                ),
-                DebugRecordSliderSpec(
-                    title = "唱片底部投影模糊（高对比深色）",
-                    description =
-                        "${state.preferences.debugRecordShadowBlurHighContrastDarkDp} dp",
-                    value = state.preferences.debugRecordShadowBlurHighContrastDarkDp.toFloat(),
-                    valueRange = 0f..40f,
-                    field = DebugRecordAppearanceField.SHADOW_BLUR_HIGH_CONTRAST_DARK,
-                ),
-            )
-            Column(
-                verticalArrangement = Arrangement.spacedBy(ListItemDefaults.SegmentedGap),
-            ) {
-                debugSliders.forEachIndexed { index, slider ->
-                    PreferenceSlider(
-                        title = slider.title,
-                        description = slider.description,
-                        value = slider.value,
-                        valueRange = slider.valueRange,
-                        onValueChange = {
+                if (state.preferences.showLegacyShelfImport) {
+                    PreferenceSwitchWithDivider(
+                        title = stringResource(R.string.high_contrast_dark_theme),
+                        description = stringResource(R.string.high_contrast_dark_theme_desc),
+                        icon = NextIcons.Contrast,
+                        isChecked = state.preferences.useHighContrastDarkTheme,
+                        onClick = {
+                            onAction(AppearancePreferencesEvent.ToggleUseHighContrastDarkTheme)
+                        },
+                    )
+                    ClickablePreferenceItem(
+                        title = "调试：唱片光效",
+                        description = "调整光斑与投影参数",
+                        icon = NextIcons.Sensitivity,
+                        onClick = {
                             onAction(
-                                AppearancePreferencesEvent.UpdateDebugRecordAppearance(
-                                    field = slider.field,
-                                    value = it.roundToInt(),
+                                AppearancePreferencesEvent.ShowDialog(
+                                    AppearancePreferenceDialog.RecordDebug,
                                 ),
                             )
                         },
-                        isFirstItem = index == 0,
-                        isLastItem = index == debugSliders.lastIndex,
+                        isLastItem = true,
+                    )
+                } else {
+                    PreferenceSwitch(
+                        title = stringResource(R.string.high_contrast_dark_theme),
+                        description = stringResource(R.string.high_contrast_dark_theme_desc),
+                        icon = NextIcons.Contrast,
+                        isChecked = state.preferences.useHighContrastDarkTheme,
+                        onClick = {
+                            onAction(AppearancePreferencesEvent.ToggleUseHighContrastDarkTheme)
+                        },
+                        isLastItem = true,
                     )
                 }
-            }
             }
 
             ListSectionTitle(text = stringResource(R.string.app_theme))
@@ -334,6 +273,7 @@ private fun AppearancePreferencesScreenContent(
                     )
                 }
             }
+
         }
 
         state.showDialog?.let { showDialog ->
@@ -361,6 +301,16 @@ private fun AppearancePreferencesScreenContent(
                         }
                     }
                 }
+
+                AppearancePreferenceDialog.RecordDebug -> {
+                    RecordDebugDialog(
+                        preferences = state.preferences,
+                        onAction = onAction,
+                        onDismiss = {
+                            onAction(AppearancePreferencesEvent.ShowDialog(value = null))
+                        },
+                    )
+                }
             }
         }
     }
@@ -380,14 +330,141 @@ private val navBarToggles = listOf(
     NavBarToggle(name = "BOOKS", labelRes = R.string.books, icon = NextIcons.Books),
 )
 
-/** 临时调试：唱片光效滑块配置。 */
-private data class DebugRecordSliderSpec(
-    val title: String,
-    val description: String,
-    val value: Float,
-    val valueRange: ClosedFloatingPointRange<Float>,
-    val field: DebugRecordAppearanceField,
-)
+@Composable
+private fun RecordDebugDialog(
+    preferences: ApplicationPreferences,
+    onAction: (AppearancePreferencesEvent) -> Unit,
+    onDismiss: () -> Unit,
+) {
+    NextDialog(
+        onDismissRequest = onDismiss,
+        title = { Text(text = "调试：唱片光效") },
+        content = {
+            Column(
+                modifier = Modifier
+                    .verticalScroll(rememberScrollState())
+                    .padding(vertical = 8.dp),
+            ) {
+                RecordDebugDialogSlider(
+                    label = "模糊光斑不透明度（浅色）",
+                    value = preferences.debugRecordGlowLightOpacity,
+                    unit = "%",
+                    valueRange = 0f..100f,
+                    field = DebugRecordAppearanceField.GLOW_LIGHT,
+                    onAction = onAction,
+                )
+                RecordDebugDialogSlider(
+                    label = "模糊光斑不透明度（深色）",
+                    value = preferences.debugRecordGlowDarkOpacity,
+                    unit = "%",
+                    valueRange = 0f..100f,
+                    field = DebugRecordAppearanceField.GLOW_DARK,
+                    onAction = onAction,
+                )
+                RecordDebugDialogSlider(
+                    label = "模糊光斑不透明度（高对比深色）",
+                    value = preferences.debugRecordGlowHighContrastDarkOpacity,
+                    unit = "%",
+                    valueRange = 0f..100f,
+                    field = DebugRecordAppearanceField.GLOW_HIGH_CONTRAST_DARK,
+                    onAction = onAction,
+                )
+                RecordDebugDialogSlider(
+                    label = "唱片底部投影不透明度（浅色）",
+                    value = preferences.debugRecordShadowLightOpacity,
+                    unit = "%",
+                    valueRange = 0f..100f,
+                    field = DebugRecordAppearanceField.SHADOW_LIGHT,
+                    onAction = onAction,
+                )
+                RecordDebugDialogSlider(
+                    label = "唱片底部投影不透明度（深色）",
+                    value = preferences.debugRecordShadowDarkOpacity,
+                    unit = "%",
+                    valueRange = 0f..100f,
+                    field = DebugRecordAppearanceField.SHADOW_DARK,
+                    onAction = onAction,
+                )
+                RecordDebugDialogSlider(
+                    label = "唱片底部投影不透明度（高对比深色）",
+                    value = preferences.debugRecordShadowHighContrastDarkOpacity,
+                    unit = "%",
+                    valueRange = 0f..100f,
+                    field = DebugRecordAppearanceField.SHADOW_HIGH_CONTRAST_DARK,
+                    onAction = onAction,
+                )
+                RecordDebugDialogSlider(
+                    label = "唱片底部投影模糊（浅色）",
+                    value = preferences.debugRecordShadowBlurLightDp,
+                    unit = " dp",
+                    valueRange = 0f..40f,
+                    field = DebugRecordAppearanceField.SHADOW_BLUR_LIGHT,
+                    onAction = onAction,
+                )
+                RecordDebugDialogSlider(
+                    label = "唱片底部投影模糊（深色）",
+                    value = preferences.debugRecordShadowBlurDarkDp,
+                    unit = " dp",
+                    valueRange = 0f..40f,
+                    field = DebugRecordAppearanceField.SHADOW_BLUR_DARK,
+                    onAction = onAction,
+                )
+                RecordDebugDialogSlider(
+                    label = "唱片底部投影模糊（高对比深色）",
+                    value = preferences.debugRecordShadowBlurHighContrastDarkDp,
+                    unit = " dp",
+                    valueRange = 0f..40f,
+                    field = DebugRecordAppearanceField.SHADOW_BLUR_HIGH_CONTRAST_DARK,
+                    onAction = onAction,
+                )
+                FilledTonalButton(
+                    onClick = {
+                        onAction(AppearancePreferencesEvent.ResetDebugRecordAppearance)
+                    },
+                    modifier = Modifier.fillMaxWidth(),
+                ) {
+                    Text(text = "重置为默认值")
+                }
+            }
+        },
+        confirmButton = {
+            DoneButton(onClick = onDismiss)
+        },
+    )
+}
+
+@Composable
+private fun RecordDebugDialogSlider(
+    label: String,
+    value: Int,
+    unit: String,
+    valueRange: ClosedFloatingPointRange<Float>,
+    field: DebugRecordAppearanceField,
+    onAction: (AppearancePreferencesEvent) -> Unit,
+) {
+    Text(
+        text = label,
+        style = MaterialTheme.typography.bodyMedium,
+    )
+    Slider(
+        value = value.toFloat(),
+        onValueChange = {
+            onAction(
+                AppearancePreferencesEvent.UpdateDebugRecordAppearance(
+                    field = field,
+                    value = it.roundToInt(),
+                ),
+            )
+        },
+        valueRange = valueRange,
+    )
+    Text(
+        text = "$value$unit",
+        style = MaterialTheme.typography.bodySmall,
+        color = MaterialTheme.colorScheme.onSurfaceVariant,
+    )
+    Spacer(Modifier.height(8.dp))
+}
 
 @PreviewLightDark
 @Composable

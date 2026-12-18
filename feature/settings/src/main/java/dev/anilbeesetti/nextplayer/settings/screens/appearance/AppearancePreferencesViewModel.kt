@@ -6,6 +6,7 @@ import dev.anilbeesetti.nextplayer.core.data.repository.PreferencesRepository
 import dev.anilbeesetti.nextplayer.core.model.AppTheme
 import dev.anilbeesetti.nextplayer.core.model.ApplicationPreferences
 import dev.anilbeesetti.nextplayer.core.model.ThemeConfig
+import dev.anilbeesetti.nextplayer.core.model.withDefaultRecordDebugValues
 import dev.anilbeesetti.nextplayer.core.ui.base.MviViewModel
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
@@ -67,6 +68,17 @@ class AppearancePreferencesViewModel(
 
             is AppearancePreferencesEvent.UpdateDebugRecordAppearance ->
                 updateDebugRecordAppearance(action.field, action.value)
+
+            is AppearancePreferencesEvent.ResetDebugRecordAppearance ->
+                resetDebugRecordAppearance()
+        }
+    }
+
+    private fun resetDebugRecordAppearance() {
+        viewModelScope.launch {
+            preferencesRepository.updateApplicationPreferences { preferences ->
+                preferences.withDefaultRecordDebugValues()
+            }
         }
     }
 
@@ -263,6 +275,8 @@ sealed interface AppearancePreferencesEvent {
         val field: DebugRecordAppearanceField,
         val value: Int,
     ) : AppearancePreferencesEvent
+
+    data object ResetDebugRecordAppearance : AppearancePreferencesEvent
 }
 
 /** 临时调试：唱片光效参数项。 */
@@ -280,4 +294,5 @@ enum class DebugRecordAppearanceField {
 
 sealed interface AppearancePreferenceDialog {
     data object Theme : AppearancePreferenceDialog
+    data object RecordDebug : AppearancePreferenceDialog
 }

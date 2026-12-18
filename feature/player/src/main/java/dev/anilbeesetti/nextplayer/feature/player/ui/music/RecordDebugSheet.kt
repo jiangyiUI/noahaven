@@ -2,10 +2,12 @@ package dev.anilbeesetti.nextplayer.feature.player.ui.music
 
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
+import androidx.compose.material3.FilledTonalButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Slider
 import androidx.compose.material3.Text
@@ -32,6 +34,7 @@ internal enum class RecordDebugField {
 internal fun RecordDebugSheet(
     preferences: ApplicationPreferences,
     onValueChange: (RecordDebugField, Int) -> Unit,
+    onReset: () -> Unit,
     onDismiss: () -> Unit,
 ) {
     MusicModalBottomSheet(
@@ -113,6 +116,12 @@ internal fun RecordDebugSheet(
                     onValueChange(RecordDebugField.SHADOW_BLUR_HIGH_CONTRAST_DARK, it)
                 },
             )
+            FilledTonalButton(
+                onClick = onReset,
+                modifier = Modifier.fillMaxWidth(),
+            ) {
+                Text(text = "重置为默认值")
+            }
         }
     }
 }

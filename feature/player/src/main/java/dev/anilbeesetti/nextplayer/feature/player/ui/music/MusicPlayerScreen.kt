@@ -128,6 +128,7 @@ import dev.anilbeesetti.nextplayer.core.media.services.AudioArtwork
 import dev.anilbeesetti.nextplayer.core.model.ApplicationPreferences
 import dev.anilbeesetti.nextplayer.core.model.MediaInfo
 import dev.anilbeesetti.nextplayer.core.model.mediaAiSubtitleConfig
+import dev.anilbeesetti.nextplayer.core.model.withDefaultRecordDebugValues
 import dev.anilbeesetti.nextplayer.core.ui.R
 import dev.anilbeesetti.nextplayer.core.ui.designsystem.NextIcons
 import dev.anilbeesetti.nextplayer.core.ui.extensions.copy
@@ -925,6 +926,11 @@ internal fun MusicPlayerScreen(
                         RecordDebugField.SHADOW_BLUR_HIGH_CONTRAST_DARK ->
                             preferences.copy(debugRecordShadowBlurHighContrastDarkDp = value)
                     }
+                }
+            },
+            onReset = {
+                onUpdateApplicationPreferences { preferences ->
+                    preferences.withDefaultRecordDebugValues()
                 }
             },
             onDismiss = { showRecordDebugSheet = false },
