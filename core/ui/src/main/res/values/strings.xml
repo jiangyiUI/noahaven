@@ -1059,6 +1059,9 @@
     <string name="music_ai_model_parakeet_name">Parakeet-TDT v3 (EU 25-language flagship)</string>
     <string name="music_ai_model_parakeet_coverage">25 European languages (incl. PT / NL / SV / EL / CS / RO…)</string>
     <string name="music_ai_model_parakeet_desc">NVIDIA flagship high-accuracy model with built-in punctuation and capitalization. More accurate than Whisper large-v3 (large download, Wi-Fi recommended).</string>
+    <string name="music_ai_model_qwen3_name">Qwen3-ASR-0.6B (Soft Voice / Music)</string>
+    <string name="music_ai_model_qwen3_coverage">30+ languages incl. ZH / EN / JA / KO / YUE + Chinese dialects</string>
+    <string name="music_ai_model_qwen3_desc">Qwen 0.6B LLM-based ASR, strong on quiet Chinese speech, whispers, ASMR and singing voice with built-in punctuation. Large download and slower inference; may heat up in batch runs.</string>
     <string name="music_ai_download_or_retry">Download / retry</string>
     <string name="music_ai_delete_model">Delete model</string>
     <string name="music_ai_clear_song_cache">Clear song cache</string>

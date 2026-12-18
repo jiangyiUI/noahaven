@@ -996,6 +996,9 @@
     <string name="music_ai_model_parakeet_name">Parakeet-TDT v3 (欧洲25语旗舰)</string>
     <string name="music_ai_model_parakeet_coverage">全欧洲 25 语 (含葡/荷/瑞/希/捷/罗等)</string>
     <string name="music_ai_model_parakeet_desc">NVIDIA 旗舰高精度模型，自带标点与大小写，精度超越 Whisper large-v3（体积较大，建议 Wi-Fi 下载）</string>
+    <string name="music_ai_model_qwen3_name">Qwen3-ASR-0.6B (轻声/音乐特化)</string>
+    <string name="music_ai_model_qwen3_coverage">中 / 英 / 日 / 韩 / 粤 等 30+ 语与中文方言</string>
+    <string name="music_ai_model_qwen3_desc">通义千问 0.6B 大模型 ASR，擅长中文轻声、耳语、ASMR 与歌词人声，低音量下仍保持连贯识别并自带标点；体积大、推理较慢，批量生成时注意发热</string>
     <string name="music_ai_download_or_retry">下载 / 重试</string>
     <string name="music_ai_delete_model">删除模型</string>
     <string name="music_ai_clear_song_cache">清除本曲缓存</string>

@@ -15,6 +15,12 @@ internal object AiLyricsTimeline {
 
     private const val MAX_LINE_DURATION_MS = 7_000L
     private const val MAX_LINE_CHARS = 22
+    // 英文/拉丁文本按整句成行，避免一句话被 22 字符/7 秒切成多个小行后分别翻译。
+    private const val MAX_LATIN_LINE_DURATION_MS = 30_000L
+    private const val MAX_LATIN_LINE_CHARS = 300
+    // 日文按整句成行，保留 60 字/15 秒兜底，防止 ASR 漏句号时超长段长时间占屏。
+    private const val MAX_JAPANESE_LINE_DURATION_MS = 15_000L
+    private const val MAX_JAPANESE_LINE_CHARS = 60
     private const val TOKEN_HOLD_MS = 240L
     private const val MIN_LINE_DURATION_MS = 500L
     private const val STRONG_END_CHARS = "。！？!?；;…."
@@ -108,7 +114,21 @@ internal object AiLyricsTimeline {
         }
 
         val sentences = splitByStrongPunctuation(merged)
-        val groups = sentences.flatMap { splitLongBlock(it) }
+        val groups = sentences.flatMap { sentence ->
+            when {
+                isJapaneseText(sentence) -> splitLongBlock(
+                    block = sentence,
+                    maxDurationMs = MAX_JAPANESE_LINE_DURATION_MS,
+                    maxChars = MAX_JAPANESE_LINE_CHARS,
+                )
+                isLatinText(sentence) -> splitLongBlock(
+                    block = sentence,
+                    maxDurationMs = MAX_LATIN_LINE_DURATION_MS,
+                    maxChars = MAX_LATIN_LINE_CHARS,
+                )
+                else -> splitLongBlock(sentence)
+            }
+        }
         val lines = ArrayList<AiLyricLine>(groups.size)
         for (index in groups.indices) {
             val line = buildLine(
@@ -143,12 +163,16 @@ internal object AiLyricsTimeline {
         return result.filter { it.isNotEmpty() }
     }
 
-    private fun splitLongBlock(block: List<AiLyricToken>): List<List<AiLyricToken>> {
+    private fun splitLongBlock(
+        block: List<AiLyricToken>,
+        maxDurationMs: Long = MAX_LINE_DURATION_MS,
+        maxChars: Int = MAX_LINE_CHARS,
+    ): List<List<AiLyricToken>> {
         if (block.size <= 1) return listOf(block)
         val firstStart = block.first().startMs
         val lastEnd = block.last().endMs
         val charCount = block.sumOf { it.text.trim().length }
-        if (lastEnd - firstStart <= MAX_LINE_DURATION_MS && charCount <= MAX_LINE_CHARS) {
+        if (lastEnd - firstStart <= maxDurationMs && charCount <= maxChars) {
             return listOf(block)
         }
         val midpoint = firstStart + (lastEnd - firstStart) / 2
@@ -177,8 +201,30 @@ internal object AiLyricsTimeline {
             }
         }
         val split = if (weakSplit > 0) weakSplit else balancedSplit
-        return splitLongBlock(block.subList(0, split)) +
-            splitLongBlock(block.subList(split, block.size))
+        return splitLongBlock(block.subList(0, split), maxDurationMs, maxChars) +
+            splitLongBlock(block.subList(split, block.size), maxDurationMs, maxChars)
+    }
+
+    private fun isJapaneseText(tokens: List<AiLyricToken>): Boolean =
+        tokens.any { token ->
+            token.text.any { ch ->
+                ch in '\u3040'..'\u30FF' || ch in '\uFF66'..'\uFF9F'
+            }
+        }
+
+    private fun isLatinText(tokens: List<AiLyricToken>): Boolean {
+        var latin = 0
+        var cjk = 0
+        for (token in tokens) {
+            for (ch in token.text) {
+                when {
+                    ch in 'A'..'Z' || ch in 'a'..'z' || ch in '\u00C0'..'\u024F' -> latin++
+                    ch in '\u3040'..'\u30FF' || ch in '\u4E00'..'\u9FFF' ||
+                        ch in '\uAC00'..'\uD7AF' -> cjk++
+                }
+            }
+        }
+        return latin > 0 && latin >= cjk
     }
 
     private fun buildLine(

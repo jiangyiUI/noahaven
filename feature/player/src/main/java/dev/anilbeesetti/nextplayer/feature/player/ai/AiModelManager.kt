@@ -626,6 +626,7 @@ class AiModelManager(
         onProgress: (Long) -> Unit,
         onPreparing: () -> Unit,
     ) {
+        destination.parentFile?.mkdirs()
         val partial = File(destination.parentFile, "${destination.name}.part")
         partial.delete()
         onProgress(0L)
@@ -690,8 +691,8 @@ class AiModelManager(
 
     private fun cleanupTemporaryFiles(modelId: String) {
         val modelDir = modelDirectory(modelId)
-        modelDir.listFiles().orEmpty()
-            .filter { it.name.endsWith(".part") }
+        modelDir.walkTopDown()
+            .filter { it.isFile && it.name.endsWith(".part") }
             .forEach { runCatching { it.delete() } }
         val otherModelActive = modelJobs.any { (id, job) -> id != modelId && job.isActive }
         if (!otherModelActive) {

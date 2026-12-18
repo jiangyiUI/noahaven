@@ -5,6 +5,7 @@ import com.k2fsa.sherpa.onnx.OfflineDolphinModelConfig
 import com.k2fsa.sherpa.onnx.OfflineModelConfig
 import com.k2fsa.sherpa.onnx.OfflineMoonshineModelConfig
 import com.k2fsa.sherpa.onnx.OfflineParaformerModelConfig
+import com.k2fsa.sherpa.onnx.OfflineQwen3AsrModelConfig
 import com.k2fsa.sherpa.onnx.OfflineRecognizer
 import com.k2fsa.sherpa.onnx.OfflineRecognizerConfig
 import com.k2fsa.sherpa.onnx.OfflineSenseVoiceModelConfig
@@ -18,8 +19,8 @@ internal data class AiAsrResult(
 )
 
 /**
- * sherpa-onnx 离线识别封装：SenseVoice / Dolphin / Paraformer / Moonshine / NeMo Transducer
- * 都走同一套片段级离线识别接口，VAD 切段后直接送入这里。
+ * sherpa-onnx 离线识别封装：SenseVoice / Dolphin / Paraformer / Moonshine / NeMo Transducer /
+ * Qwen3-ASR 都走同一套片段级离线识别接口，VAD 切段后直接送入这里。
  */
 internal class SherpaOfflineRecognizer(
     private val spec: AiModelSpec,
@@ -56,10 +57,17 @@ internal class SherpaOfflineRecognizer(
             val result = recognizer.getResult(stream)
             val tokenTexts = result.tokens
             val timestamps = result.timestamps
-            val tokens = ArrayList<AiRawToken>(tokenTexts.size)
-            for (index in tokenTexts.indices) {
-                val timestamp = if (index < timestamps.size) timestamps[index] else -1f
-                tokens += AiRawToken(tokenTexts[index], timestamp)
+            // Qwen3-ASR 等自回归模型只返回文本 token，不提供逐 token 时间戳；
+            // 此时不返回 token，交给上层按 VAD 片段整段对齐，避免所有 token 叠在片段起点。
+            val tokens: List<AiRawToken> = if (timestamps.isEmpty()) {
+                emptyList()
+            } else {
+                val list = ArrayList<AiRawToken>(tokenTexts.size)
+                for (index in tokenTexts.indices) {
+                    val timestamp = if (index < timestamps.size) timestamps[index] else -1f
+                    list += AiRawToken(tokenTexts[index], timestamp)
+                }
+                list
             }
             if (result.text.isBlank() && tokens.isEmpty()) return null
             val spokenLanguage = result.lang.trim()
@@ -139,6 +147,23 @@ internal class SherpaOfflineRecognizer(
                     cachedDecoder = path("cached_decode.int8.onnx"),
                 ),
                 tokens = tokens,
+                numThreads = AI_LYRICS_MAX_THREADS,
+                provider = "cpu",
+                debug = false,
+            )
+
+            AiModelType.QWEN3_ASR -> OfflineModelConfig(
+                qwen3Asr = OfflineQwen3AsrModelConfig(
+                    convFrontend = path("conv_frontend.onnx"),
+                    encoder = path("encoder.int8.onnx"),
+                    decoder = path("decoder.int8.onnx"),
+                    tokenizer = path("tokenizer"),
+                    maxTotalLen = 512,
+                    maxNewTokens = 512,
+                    temperature = 1e-6f,
+                    topP = 0.8f,
+                    seed = 42,
+                ),
                 numThreads = AI_LYRICS_MAX_THREADS,
                 provider = "cpu",
                 debug = false,

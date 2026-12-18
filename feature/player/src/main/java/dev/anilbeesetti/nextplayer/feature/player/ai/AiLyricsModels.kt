@@ -5,15 +5,17 @@ import dev.anilbeesetti.nextplayer.core.ui.R
 import kotlinx.serialization.Serializable
 
 const val AI_LYRICS_MODEL_VERSION = "sensevoice-small-int8-2024-07-17"
-const val AI_LYRICS_PARAMS_VERSION = "asmr-v6"
+const val AI_LYRICS_PARAMS_VERSION = "asmr-v7"
 const val AI_LYRICS_SAMPLE_RATE = 16_000
 const val AI_LYRICS_CHUNK_MS = 45_000L
 const val AI_LYRICS_BLOCK_MS = 30_000L
+// Silero VAD 默认参数面向剧集/视频对白：较高阈值压 BGM、放长 max 避免长句被频繁切碎。
+// ASMR / 轻语走独立的 Whisper-ASMR VAD 参数，不受这组配置影响。
 const val AI_LYRICS_VAD_WINDOW_SAMPLES = 512
-const val AI_LYRICS_VAD_THRESHOLD = 0.35f
+const val AI_LYRICS_VAD_THRESHOLD = 0.55f
 const val AI_LYRICS_VAD_MIN_SILENCE_SECONDS = 0.60f
-const val AI_LYRICS_VAD_MIN_SPEECH_SECONDS = 0.20f
-const val AI_LYRICS_VAD_MAX_SPEECH_SECONDS = 8.0f
+const val AI_LYRICS_VAD_MIN_SPEECH_SECONDS = 0.30f
+const val AI_LYRICS_VAD_MAX_SPEECH_SECONDS = 20.0f
 const val AI_LYRICS_INPUT_GAIN = 2.0f
 const val AI_LYRICS_MAX_THREADS = 2
 
@@ -72,6 +74,7 @@ enum class AiModelType {
     PARAFORMER,
     NEMO_TRANSDUCER,
     MOONSHINE,
+    QWEN3_ASR,
 }
 
 data class AiModelFileSpec(
@@ -121,6 +124,19 @@ object AiModelCatalog {
         sha256 = sha256,
     )
 
+    private fun modelScopeFile(
+        modelScopeRepo: String,
+        remotePath: String,
+        fileName: String,
+        expectedBytes: Long,
+        sha256: String,
+    ) = AiModelFileSpec(
+        fileName = fileName,
+        urls = listOf("https://modelscope.cn/models/$modelScopeRepo/resolve/master/$remotePath"),
+        expectedBytes = expectedBytes,
+        sha256 = sha256,
+    )
+
     private const val SENSE_VOICE_REPO =
         "csukuangfj/sherpa-onnx-sense-voice-zh-en-ja-ko-yue-2024-07-17"
     private const val SENSE_VOICE_MODELSCOPE_REPO =
@@ -137,6 +153,8 @@ object AiModelCatalog {
         "csukuangfj/sherpa-onnx-moonshine-tiny-en-int8"
     private const val PARAKEET_REPO =
         "csukuangfj/sherpa-onnx-nemo-parakeet-tdt-0.6b-v3-int8"
+    private const val QWEN3_ASR_MODELSCOPE_REPO =
+        "zengshuishui/Qwen3-ASR-onnx"
 
     val senseVoice = AiModelSpec(
         id = AI_DEFAULT_MODEL_ID,
@@ -328,10 +346,65 @@ object AiModelCatalog {
         requiresProxy = true,
     )
 
+    // Qwen3-ASR 0.6B：仅 ModelScope 提供逐文件直链（含 tokenizer 子目录），无对应 HuggingFace 仓库。
+    val qwen3Asr = AiModelSpec(
+        id = "qwen3-asr-0.6b",
+        type = AiModelType.QWEN3_ASR,
+        nameRes = R.string.music_ai_model_qwen3_name,
+        sizeMb = 941,
+        coverageRes = R.string.music_ai_model_qwen3_coverage,
+        descriptionRes = R.string.music_ai_model_qwen3_desc,
+        files = listOf(
+            modelScopeFile(
+                QWEN3_ASR_MODELSCOPE_REPO,
+                "model_0.6B/conv_frontend.onnx",
+                "conv_frontend.onnx",
+                44_148_281L,
+                "d22dc4423e0940e49884e903d2ea2f7e5567c14fc1aed97e4e26d6b8f208ef9e",
+            ),
+            modelScopeFile(
+                QWEN3_ASR_MODELSCOPE_REPO,
+                "model_0.6B/encoder.int8.onnx",
+                "encoder.int8.onnx",
+                182_491_662L,
+                "60748d3e6744a57c9c91e1b17424a6c2990567e8adceb0783940c03ed98fa9d9",
+            ),
+            modelScopeFile(
+                QWEN3_ASR_MODELSCOPE_REPO,
+                "model_0.6B/decoder.int8.onnx",
+                "decoder.int8.onnx",
+                755_914_231L,
+                "4f6885be5959ae26af3089d38ee7972c5fafbeeb1cf8d5e76eab6d8b61ca5771",
+            ),
+            modelScopeFile(
+                QWEN3_ASR_MODELSCOPE_REPO,
+                "tokenizer/vocab.json",
+                "tokenizer/vocab.json",
+                2_776_833L,
+                "ca10d7e9fb3ed18575dd1e277a2579c16d108e32f27439684afa0e10b1440910",
+            ),
+            modelScopeFile(
+                QWEN3_ASR_MODELSCOPE_REPO,
+                "tokenizer/merges.txt",
+                "tokenizer/merges.txt",
+                1_671_853L,
+                "8831e4f1a044471340f7c0a83d7bd71306a5b867e95fd870f74d0c5308a904d5",
+            ),
+            modelScopeFile(
+                QWEN3_ASR_MODELSCOPE_REPO,
+                "tokenizer/tokenizer_config.json",
+                "tokenizer/tokenizer_config.json",
+                12_487L,
+                "4942d005604266809309cabc9f4e9cb89ce855d59b14681fdc0e1cc62ea26c4c",
+            ),
+        ),
+    )
+
     val models: List<AiModelSpec> = listOf(
         senseVoice,
         dolphin,
         paraformer,
+        qwen3Asr,
         nemoFastConformer,
         moonshine,
         parakeet,

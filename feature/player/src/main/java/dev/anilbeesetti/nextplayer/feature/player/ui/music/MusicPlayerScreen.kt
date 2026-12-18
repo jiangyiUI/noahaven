@@ -298,7 +298,10 @@ internal fun MusicPlayerScreen(
     val uri = remember(uriString) { runCatching { Uri.parse(uriString) }.getOrNull() }
 
     var resolvedPath by remember(mediaId, uriString) { mutableStateOf<String?>(null) }
+    // 区分“路径还在解析中”和“解析完成但不可用”，避免重进播放页首帧误报不支持并中止后台识别。
+    var pathResolved by remember(mediaId, uriString) { mutableStateOf(false) }
     LaunchedEffect(mediaId, uriString) {
+        pathResolved = false
         resolvedPath = if (uri?.scheme?.let { it in NETWORK_SCHEMES } == true) {
             null
         } else {
@@ -313,6 +316,7 @@ internal fun MusicPlayerScreen(
                 ?: findMediaPath(mediaId)?.takeIf(String::isUsablePath)
                 ?: findMediaPath(uriString)?.takeIf(String::isUsablePath)
         }
+        pathResolved = true
     }
 
     val fallbackTitle = remember(uriString, resolvedPath, currentItem) {
@@ -505,12 +509,14 @@ internal fun MusicPlayerScreen(
         aiModelId,
         mediaId,
         resolvedPath,
+        pathResolved,
         progressState.durationMs,
         selectedModelState.status,
         aiModelState.whisperVad.status,
         aiModelState.fsmnVad.status,
     ) {
         if (!aiEnabled) return@LaunchedEffect
+        if (!pathResolved) return@LaunchedEffect
         if (resolvedPath == null) {
             aiGenerator?.reportUnavailable(
                 mediaId,

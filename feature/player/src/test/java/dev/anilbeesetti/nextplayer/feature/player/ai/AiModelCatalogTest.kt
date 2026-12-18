@@ -7,13 +7,17 @@ import org.junit.Test
 class AiModelCatalogTest {
 
     @Test
-    fun `catalog exposes all six models with unique ids`() {
-        assertEquals(6, AiModelCatalog.models.size)
-        assertEquals(6, AiModelCatalog.models.map { it.id }.distinct().size)
+    fun `catalog exposes all seven models with unique ids`() {
+        assertEquals(7, AiModelCatalog.models.size)
+        assertEquals(7, AiModelCatalog.models.map { it.id }.distinct().size)
         assertEquals(AI_DEFAULT_MODEL_ID, AiModelCatalog.resolve(null).id)
         assertEquals(
             "nemo-parakeet-tdt-v3",
             AiModelCatalog.resolve("nemo-parakeet-tdt-v3").id,
+        )
+        assertEquals(
+            "qwen3-asr-0.6b",
+            AiModelCatalog.resolve("qwen3-asr-0.6b").id,
         )
         assertEquals(AI_DEFAULT_MODEL_ID, AiModelCatalog.resolve("unknown").id)
     }
@@ -35,12 +39,22 @@ class AiModelCatalogTest {
     }
 
     @Test
-    fun `every model has tokens and onnx files with verifiable checksums`() {
+    fun `every model has tokens or tokenizer and onnx files with verifiable checksums`() {
         val sha256Pattern = Regex("^[0-9a-f]{64}$")
         AiModelCatalog.models.forEach { spec ->
             assertTrue(spec.totalBytes > 0L)
-            assertTrue(spec.files.any { it.fileName == "tokens.txt" })
-            assertTrue(spec.files.all { it.fileName.endsWith(".onnx") || it.fileName == "tokens.txt" })
+            assertTrue(spec.files.any { it.fileName.endsWith(".onnx") })
+            assertTrue(
+                spec.files.any { it.fileName == "tokens.txt" } ||
+                    spec.files.any { it.fileName == "tokenizer/vocab.json" },
+            )
+            assertTrue(
+                spec.files.all {
+                    it.fileName.endsWith(".onnx") ||
+                        it.fileName == "tokens.txt" ||
+                        it.fileName.startsWith("tokenizer/")
+                },
+            )
             spec.files.forEach { file ->
                 assertTrue(file.urls.isNotEmpty())
                 assertTrue(file.expectedBytes > 0L)
@@ -54,6 +68,7 @@ class AiModelCatalogTest {
         assertEquals(AI_LYRICS_MODEL_VERSION, aiModelVersionFor(AI_DEFAULT_MODEL_ID))
         assertEquals("dolphin-base", aiModelVersionFor("dolphin-base"))
         assertEquals("nemo-parakeet-tdt-v3", aiModelVersionFor("nemo-parakeet-tdt-v3"))
+        assertEquals("qwen3-asr-0.6b", aiModelVersionFor("qwen3-asr-0.6b"))
     }
 
     @Test

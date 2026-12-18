@@ -196,7 +196,7 @@ internal fun rememberVideoAiSubtitleSession(
     }
     DisposableEffect(generator, translationCoordinator, mediaId) {
         onDispose {
-            generator?.stop(mediaId)
+            // 离开播放页（后台仅播放声音等）不中断识别；真正停止播放或切视频时由 PlayerService 停止。
             translationCoordinator?.stop(mediaId)
             cuesState.aiCues = null
         }
