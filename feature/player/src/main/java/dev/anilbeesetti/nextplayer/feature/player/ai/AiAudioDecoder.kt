@@ -100,9 +100,7 @@ internal object AiAudioDecoder {
                         val inputBuffer = codec.getInputBuffer(inputIndex)
                         if (inputBuffer != null) {
                             val sampleTimeUs = extractor.sampleTime
-                            if (sampleTimeUs < 0L ||
-                                sampleTimeUs > requestedEndMs * 1000L
-                            ) {
+                            if (sampleTimeUs > requestedEndMs * 1000L) {
                                 codec.queueInputBuffer(
                                     inputIndex,
                                     0,
@@ -123,11 +121,13 @@ internal object AiAudioDecoder {
                                     )
                                     inputEos = true
                                 } else {
+                                    // AAC 等编码的首包 PTS 可能是负数（编码器延迟），不能当作 EOF；
+                                    // 否则从 0 秒开始的第一个分块会完全解码不出音频。统一钳到 0。
                                     codec.queueInputBuffer(
                                         inputIndex,
                                         0,
                                         sampleSize,
-                                        sampleTimeUs,
+                                        sampleTimeUs.coerceAtLeast(0L),
                                         0,
                                     )
                                     extractor.advance()
