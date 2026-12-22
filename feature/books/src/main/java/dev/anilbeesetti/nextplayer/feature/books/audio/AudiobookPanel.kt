@@ -3,33 +3,49 @@ package dev.anilbeesetti.nextplayer.feature.books.audio
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.rounded.Apps
 import androidx.compose.material.icons.rounded.Headphones
 import androidx.compose.material.icons.rounded.Pause
 import androidx.compose.material.icons.rounded.PlayArrow
 import androidx.compose.material.icons.rounded.SkipNext
 import androidx.compose.material.icons.rounded.SkipPrevious
 import androidx.compose.material.icons.rounded.Stop
+import androidx.compose.material3.BottomSheetDefaults
+import androidx.compose.material3.Checkbox
+import androidx.compose.material3.CheckboxDefaults
+import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.Icon
 import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.ModalBottomSheet
 import androidx.compose.material3.Slider
 import androidx.compose.material3.SliderDefaults
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
+import androidx.compose.material3.rememberModalBottomSheetState
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableFloatStateOf
+import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
@@ -37,11 +53,13 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
 import dev.anilbeesetti.nextplayer.core.ui.designsystem.NextIcons
 import java.util.Locale
 import kotlin.math.roundToInt
@@ -58,6 +76,18 @@ fun AudiobookPanel(
     onClose: () -> Unit,
     onVoiceSelected: (Int) -> Unit,
     onSpeedSelected: (Float) -> Unit,
+    onToggleVoiceEnabled: (Int) -> Unit,
+    onPreviewVoice: (Int) -> Unit,
+    onStopPreview: () -> Unit,
+    onDownloadModel: (ModelDownloadMirror?) -> Unit,
+    onCancelModelDownload: () -> Unit,
+    onSavePronunciationRule: (PronunciationRule) -> Unit,
+    onDeletePronunciationRule: (String) -> Unit,
+    onTogglePronunciationRule: (String, Boolean) -> Unit,
+    onResetPronunciationRules: () -> Unit,
+    onImportPronunciationRules: (String, Boolean) -> Unit,
+    exportPronunciationRules: () -> String,
+    onClearPronunciationNotice: () -> Unit,
     modifier: Modifier = Modifier,
     bottomInset: Dp = 0.dp,
     containerColor: Color = MaterialTheme.colorScheme.surface,
@@ -65,6 +95,17 @@ fun AudiobookPanel(
     accentColor: Color = MaterialTheme.colorScheme.primary,
     onAccentColor: Color = Color.White,
 ) {
+    // 「更多音色」全量选择底部弹窗的可见性仅属于面板 UI 状态，不进入 AudiobookState。
+    var showVoiceSheet by remember { mutableStateOf(false) }
+    // 读音纠错弹窗同理：纯粹的规则管理界面，不参与播放状态机。
+    var showPronunciationSheet by remember { mutableStateOf(false) }
+    // 下载线路选择 / 下载进度弹窗：用户主动点「选择线路」后出现，下载完成自动关闭。
+    var showModelSheet by remember { mutableStateOf(false) }
+
+    LaunchedEffect(state.modelStatus) {
+        if (state.modelStatus is ModelStatus.Ready) showModelSheet = false
+    }
+
     // 底部必须避开手势胶囊 / 三键导航：bottomInset 是进入阅读页时冻结的导航栏高度；
     // 再用 24dp 保底，防止个别机型首帧 inset 尚未分发（冻结为 0）时按钮贴边、与系统返回手势抢触。
     val effectiveBottomInset = if (bottomInset > BottomSafeInsetMin) bottomInset else BottomSafeInsetMin
@@ -104,6 +145,24 @@ fun AudiobookPanel(
                         .padding(start = 8.dp)
                         .weight(1f),
                 )
+                // 入口胶囊：与阅读器目录面板的「正序 / 重新分章」同款样式（全圆角、主题色淡底）。
+                Box(
+                    modifier = Modifier
+                        .clip(CircleShape)
+                        .background(accentColor.copy(alpha = 0.12f))
+                        .clickable { showPronunciationSheet = true }
+                        .padding(horizontal = 12.dp, vertical = 6.dp),
+                    contentAlignment = Alignment.Center,
+                ) {
+                    Text(
+                        text = "读音纠错",
+                        style = MaterialTheme.typography.labelMedium,
+                        fontWeight = FontWeight.SemiBold,
+                        color = accentColor,
+                        maxLines = 1,
+                    )
+                }
+                Spacer(modifier = Modifier.width(6.dp))
                 CircleIconButton(
                     icon = NextIcons.Minimize,
                     contentDescription = "收起听书面板",
@@ -115,20 +174,62 @@ fun AudiobookPanel(
             val status = state.modelStatus
             when (status) {
                 is ModelStatus.Downloading -> {
+                    val stage = status.stage
                     Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
                         Text(
-                            text = "正在下载离线语音模型 ${status.percent}%",
+                            text = if (stage == ModelPrepareStage.DOWNLOAD) {
+                                "${stage.panelTitle} ${status.percent}%"
+                            } else {
+                                stage.panelTitle
+                            },
                             style = MaterialTheme.typography.bodyMedium,
                         )
-                        LinearProgressIndicator(
-                            progress = { status.percent / 100f },
-                            modifier = Modifier.fillMaxWidth(),
-                        )
+                        if (stage.indeterminate) {
+                            // 校验 / 解压 / 引擎加载没有可靠百分比，用循环进度条明确表示「仍在工作」，
+                            // 避免用户在 100% 的静止条前误以为应用卡死。
+                            LinearProgressIndicator(
+                                modifier = Modifier.fillMaxWidth(),
+                                color = accentColor,
+                                trackColor = contentColor.copy(alpha = 0.16f),
+                            )
+                        } else {
+                            LinearProgressIndicator(
+                                progress = { status.percent / 100f },
+                                modifier = Modifier.fillMaxWidth(),
+                                // 与语速滑杆同一套配色：激活段用阅读器主题色，轨道用正文色低透明。
+                                color = accentColor,
+                                trackColor = contentColor.copy(alpha = 0.16f),
+                            )
+                        }
                         Text(
-                            text = "模型约 113MB，仅首次使用需要下载。",
+                            text = stage.panelHint,
                             style = MaterialTheme.typography.bodySmall,
                             color = contentColor.copy(alpha = 0.68f),
                         )
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.spacedBy(8.dp),
+                        ) {
+                            ModelDownloadPill(
+                                text = "线路 / 进度",
+                                filled = true,
+                                onClick = { showModelSheet = true },
+                                contentColor = contentColor,
+                                accentColor = accentColor,
+                                onAccentColor = onAccentColor,
+                                modifier = Modifier.weight(1f),
+                            )
+                            ModelDownloadPill(
+                                text = "取消下载",
+                                filled = false,
+                                enabled = stage == ModelPrepareStage.DOWNLOAD,
+                                onClick = onCancelModelDownload,
+                                contentColor = contentColor,
+                                accentColor = accentColor,
+                                onAccentColor = onAccentColor,
+                                modifier = Modifier.weight(1f),
+                            )
+                        }
                     }
                 }
 
@@ -139,26 +240,43 @@ fun AudiobookPanel(
                             style = MaterialTheme.typography.bodyMedium,
                             color = MaterialTheme.colorScheme.error,
                         )
-                        PanelActionButton(
-                            text = "重试下载",
-                            accentColor = accentColor,
-                            onAccentColor = onAccentColor,
-                            onClick = onTogglePlay,
-                        )
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.spacedBy(8.dp),
+                        ) {
+                            ModelDownloadPill(
+                                text = "选择线路",
+                                filled = true,
+                                onClick = { showModelSheet = true },
+                                contentColor = contentColor,
+                                accentColor = accentColor,
+                                onAccentColor = onAccentColor,
+                                modifier = Modifier.weight(1f),
+                            )
+                            ModelDownloadPill(
+                                text = "自动重试",
+                                filled = false,
+                                onClick = onTogglePlay,
+                                contentColor = contentColor,
+                                accentColor = accentColor,
+                                onAccentColor = onAccentColor,
+                                modifier = Modifier.weight(1f),
+                            )
+                        }
                     }
                 }
 
                 ModelStatus.NotReady -> {
                     Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
                         Text(
-                            text = "首次使用需下载约 113MB 的本地中文语音模型，之后可离线朗读。",
+                            text = "首次使用需下载约 350MB 的 Kokoro 中文语音模型（FP32 完整包，非 int8）。可自行选择直连或国内镜像，下载慢时能取消、换线，之后可离线朗读。",
                             style = MaterialTheme.typography.bodyMedium,
                         )
                         PanelActionButton(
-                            text = "下载并开始听书",
+                            text = "选择线路并下载",
                             accentColor = accentColor,
                             onAccentColor = onAccentColor,
-                            onClick = onTogglePlay,
+                            onClick = { showModelSheet = true },
                         )
                     }
                 }
@@ -211,12 +329,11 @@ fun AudiobookPanel(
                         )
                     }
 
-                    OptionRow(
-                        options = AudiobookVoices.options.map { it.label },
-                        selectedIndex = AudiobookVoices.options.indexOfFirst { it.sid == state.sid },
-                        onSelected = { index ->
-                            AudiobookVoices.options.getOrNull(index)?.let { onVoiceSelected(it.sid) }
-                        },
+                    VoiceChipRow(
+                        voices = AudiobookVoices.optionsFor(state.enabledSids),
+                        selectedSid = state.sid,
+                        onSelect = onVoiceSelected,
+                        onMore = { showVoiceSheet = true },
                         contentColor = contentColor,
                         accentColor = accentColor,
                     )
@@ -228,6 +345,62 @@ fun AudiobookPanel(
                         accentColor = accentColor,
                     )
                 }
+            }
+
+            if (showVoiceSheet) {
+                VoicePickerSheet(
+                    enabledSids = state.enabledSids,
+                    selectedSid = state.sid,
+                    previewingSid = state.previewingSid,
+                    onToggle = onToggleVoiceEnabled,
+                    onPreview = onPreviewVoice,
+                    onSelect = { sid ->
+                        // 点整行 = 直接使用该音色；若尚未勾选，先加入横向音色条再选中。
+                        if (sid !in state.enabledSids) onToggleVoiceEnabled(sid)
+                        onVoiceSelected(sid)
+                    },
+                    onDismiss = {
+                        showVoiceSheet = false
+                        // 关闭弹窗即停止试听，避免弹窗消失后试听声音仍在播放。
+                        onStopPreview()
+                    },
+                    containerColor = containerColor,
+                    contentColor = contentColor,
+                    accentColor = accentColor,
+                    onAccentColor = onAccentColor,
+                )
+            }
+
+            if (showModelSheet) {
+                ModelDownloadSheet(
+                    status = state.modelStatus,
+                    onStart = onDownloadModel,
+                    onCancel = onCancelModelDownload,
+                    onDismiss = { showModelSheet = false },
+                    containerColor = containerColor,
+                    contentColor = contentColor,
+                    accentColor = accentColor,
+                    onAccentColor = onAccentColor,
+                )
+            }
+
+            if (showPronunciationSheet) {
+                PronunciationSheet(
+                    rules = state.pronunciationRules,
+                    notice = state.pronunciationNotice,
+                    onSave = onSavePronunciationRule,
+                    onDelete = onDeletePronunciationRule,
+                    onToggleEnabled = onTogglePronunciationRule,
+                    onReset = onResetPronunciationRules,
+                    onImport = onImportPronunciationRules,
+                    exportText = exportPronunciationRules,
+                    onClearNotice = onClearPronunciationNotice,
+                    onDismiss = { showPronunciationSheet = false },
+                    containerColor = containerColor,
+                    contentColor = contentColor,
+                    accentColor = accentColor,
+                    onAccentColor = onAccentColor,
+                )
             }
         }
     }
@@ -278,40 +451,297 @@ private fun SpeedSlider(
     }
 }
 
+/**
+ * 音色横向滑动条：只展示用户在弹窗中勾选的音色，末尾固定一个「更多音色」入口。
+ * 标签短（2–5 个汉字），不使用 weight 均分，数量多时可左右滑动，选中态用主题色描底。
+ */
 @Composable
-private fun OptionRow(
-    options: List<String>,
-    selectedIndex: Int,
-    onSelected: (Int) -> Unit,
+private fun VoiceChipRow(
+    voices: List<VoiceOption>,
+    selectedSid: Int,
+    onSelect: (Int) -> Unit,
+    onMore: () -> Unit,
     contentColor: Color,
     accentColor: Color,
 ) {
     Row(
-        modifier = Modifier.fillMaxWidth(),
+        modifier = Modifier
+            .fillMaxWidth()
+            .horizontalScroll(rememberScrollState()),
         horizontalArrangement = Arrangement.spacedBy(8.dp),
+        verticalAlignment = Alignment.CenterVertically,
     ) {
-        options.forEachIndexed { index, label ->
-            val selected = index == selectedIndex
+        voices.forEach { voice ->
+            val selected = voice.sid == selectedSid
             Box(
                 modifier = Modifier
-                    .weight(1f)
                     .clip(RoundedCornerShape(10.dp))
                     .background(
                         if (selected) accentColor.copy(alpha = 0.16f)
                         else contentColor.copy(alpha = 0.06f),
                     )
-                    .clickable { onSelected(index) }
-                    .padding(vertical = 7.dp),
+                    .clickable { onSelect(voice.sid) }
+                    .padding(horizontal = 14.dp, vertical = 7.dp),
                 contentAlignment = Alignment.Center,
             ) {
                 Text(
-                    text = label,
+                    text = voice.label,
                     style = MaterialTheme.typography.labelMedium,
                     fontWeight = if (selected) FontWeight.SemiBold else FontWeight.Normal,
                     color = if (selected) accentColor else contentColor.copy(alpha = 0.78f),
                     maxLines = 1,
                 )
             }
+        }
+
+        Row(
+            modifier = Modifier
+                .clip(RoundedCornerShape(10.dp))
+                .background(accentColor.copy(alpha = 0.10f))
+                .clickable(onClick = onMore)
+                .padding(horizontal = 12.dp, vertical = 7.dp),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(4.dp),
+        ) {
+            Icon(
+                imageVector = Icons.Rounded.Apps,
+                contentDescription = null,
+                tint = accentColor,
+                modifier = Modifier.size(15.dp),
+            )
+            Text(
+                text = "更多音色",
+                style = MaterialTheme.typography.labelMedium,
+                fontWeight = FontWeight.SemiBold,
+                color = accentColor,
+                maxLines = 1,
+            )
+        }
+    }
+}
+
+/**
+ * 全量音色选择底部弹窗：与阅读器目录 / 章节规则等面板完全同款的 MD3 ModalBottomSheet——
+ * 默认顶部大圆角、顶部拖拽条，点 scrim、下滑或返回键关闭。按「精选 / 更多女声 / 更多男声」
+ * 分组列出 Kokoro v1.1 全部 103 个音色；每行勾选框决定是否进入横向音色条，右侧按钮试听，
+ * 点击整行直接选用。配色全部沿用阅读器主题，跟随阅读器主题变化。
+ */
+@OptIn(ExperimentalMaterial3Api::class)
+@Composable
+private fun VoicePickerSheet(
+    enabledSids: Set<Int>,
+    selectedSid: Int,
+    previewingSid: Int?,
+    onToggle: (Int) -> Unit,
+    onPreview: (Int) -> Unit,
+    onSelect: (Int) -> Unit,
+    onDismiss: () -> Unit,
+    containerColor: Color,
+    contentColor: Color,
+    accentColor: Color,
+    onAccentColor: Color,
+) {
+    ModalBottomSheet(
+        onDismissRequest = onDismiss,
+        sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true),
+        containerColor = containerColor,
+        contentColor = contentColor,
+        scrimColor = Color.Black.copy(alpha = 0.45f),
+        dragHandle = { BottomSheetDefaults.DragHandle(color = contentColor.copy(alpha = 0.40f)) },
+    ) {
+        // 横向 20dp、底部 24dp 的内边距与 ChapterRuleListSheet / ReaderTocSheet 保持一致；
+        // 导航栏 inset 由 ModalBottomSheet 的 contentWindowInsets 默认处理。
+        Column(
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(horizontal = 20.dp)
+                .padding(bottom = 24.dp),
+        ) {
+            Text(
+                text = "选择音色",
+                style = TextStyle(
+                    color = contentColor,
+                    fontSize = 18.sp,
+                    fontWeight = FontWeight.SemiBold,
+                ),
+                modifier = Modifier.padding(bottom = 4.dp),
+            )
+            Text(
+                text = "精选 6 个音色默认显示在音色条上；其余按女声 / 男声顺序编号，勾选后也会加入音色条，可左右滑动切换。",
+                style = TextStyle(
+                    color = contentColor.copy(alpha = 0.62f),
+                    fontSize = 12.sp,
+                ),
+                modifier = Modifier.padding(bottom = 10.dp),
+            )
+
+            // 与阅读器目录 sheet 相同的做法：标题 / 说明固定，列表最高 520dp 后内部滚动；
+            // 小屏手机上 ModalBottomSheet 给的最大高度会进一步收口，列表不会顶出屏幕。
+            LazyColumn(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .heightIn(max = 520.dp),
+                contentPadding = PaddingValues(bottom = 8.dp),
+                verticalArrangement = Arrangement.spacedBy(2.dp),
+            ) {
+                item(key = "voice_header_featured") {
+                    VoiceGroupHeader(
+                        title = "精选音色（${AudiobookVoices.featured.size}）",
+                        contentColor = contentColor,
+                    )
+                }
+                items(AudiobookVoices.featured, key = { "featured_${it.sid}" }) { voice ->
+                    VoicePickerRow(
+                        voice = voice,
+                        checked = voice.sid in enabledSids,
+                        selected = voice.sid == selectedSid,
+                        previewing = voice.sid == previewingSid,
+                        onToggle = { onToggle(voice.sid) },
+                        onPreview = { onPreview(voice.sid) },
+                        onSelect = { onSelect(voice.sid) },
+                        contentColor = contentColor,
+                        accentColor = accentColor,
+                        onAccentColor = onAccentColor,
+                    )
+                }
+                item(key = "voice_header_female") {
+                    VoiceGroupHeader(
+                        title = "更多女声（${AudiobookVoices.femaleVoices.size}）",
+                        contentColor = contentColor,
+                    )
+                }
+                items(AudiobookVoices.femaleVoices, key = { "female_${it.sid}" }) { voice ->
+                    VoicePickerRow(
+                        voice = voice,
+                        checked = voice.sid in enabledSids,
+                        selected = voice.sid == selectedSid,
+                        previewing = voice.sid == previewingSid,
+                        onToggle = { onToggle(voice.sid) },
+                        onPreview = { onPreview(voice.sid) },
+                        onSelect = { onSelect(voice.sid) },
+                        contentColor = contentColor,
+                        accentColor = accentColor,
+                        onAccentColor = onAccentColor,
+                    )
+                }
+                item(key = "voice_header_male") {
+                    VoiceGroupHeader(
+                        title = "更多男声（${AudiobookVoices.maleVoices.size}）",
+                        contentColor = contentColor,
+                    )
+                }
+                items(AudiobookVoices.maleVoices, key = { "male_${it.sid}" }) { voice ->
+                    VoicePickerRow(
+                        voice = voice,
+                        checked = voice.sid in enabledSids,
+                        selected = voice.sid == selectedSid,
+                        previewing = voice.sid == previewingSid,
+                        onToggle = { onToggle(voice.sid) },
+                        onPreview = { onPreview(voice.sid) },
+                        onSelect = { onSelect(voice.sid) },
+                        contentColor = contentColor,
+                        accentColor = accentColor,
+                        onAccentColor = onAccentColor,
+                    )
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun VoiceGroupHeader(title: String, contentColor: Color) {
+    Text(
+        text = title,
+        style = TextStyle(
+            color = contentColor.copy(alpha = 0.62f),
+            fontSize = 13.sp,
+            fontWeight = FontWeight.SemiBold,
+        ),
+        // 外层 Column 已有 20dp 横向边距，这里只需与行内勾选框的起始内边距对齐。
+        modifier = Modifier.padding(start = 6.dp, end = 12.dp, top = 10.dp, bottom = 4.dp),
+    )
+}
+
+@Composable
+private fun VoicePickerRow(
+    voice: VoiceOption,
+    checked: Boolean,
+    selected: Boolean,
+    previewing: Boolean,
+    onToggle: () -> Unit,
+    onPreview: () -> Unit,
+    onSelect: () -> Unit,
+    contentColor: Color,
+    accentColor: Color,
+    onAccentColor: Color,
+) {
+    // 行容器与阅读器目录 / 规则列表统一：12dp 圆角，选中行铺 accent 10% 底色，无水波纹之外的描边。
+    Row(
+        modifier = Modifier
+            .fillMaxWidth()
+            .clip(RoundedCornerShape(12.dp))
+            .background(if (selected) accentColor.copy(alpha = 0.10f) else Color.Transparent)
+            .clickable(onClick = onSelect)
+            .padding(start = 6.dp, end = 10.dp, top = 4.dp, bottom = 4.dp),
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        Checkbox(
+            checked = checked,
+            onCheckedChange = { onToggle() },
+            colors = CheckboxDefaults.colors(
+                checkedColor = accentColor,
+                uncheckedColor = contentColor.copy(alpha = 0.55f),
+                checkmarkColor = onAccentColor,
+            ),
+        )
+        Column(modifier = Modifier.weight(1f)) {
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                Text(
+                    text = voice.displayName,
+                    style = TextStyle(
+                        color = if (selected) accentColor else contentColor,
+                        fontSize = 15.sp,
+                        fontWeight = if (selected) FontWeight.SemiBold else FontWeight.Medium,
+                    ),
+                    maxLines = 1,
+                )
+                if (selected) {
+                    Text(
+                        text = "使用中",
+                        style = TextStyle(
+                            color = accentColor,
+                            fontSize = 11.sp,
+                            fontWeight = FontWeight.SemiBold,
+                        ),
+                        modifier = Modifier.padding(start = 8.dp),
+                        maxLines = 1,
+                    )
+                }
+            }
+            Text(
+                text = "${voice.rawName} · sid ${voice.sid}",
+                style = TextStyle(
+                    color = contentColor.copy(alpha = 0.50f),
+                    fontSize = 11.sp,
+                ),
+                maxLines = 1,
+            )
+        }
+        Box(
+            modifier = Modifier
+                .size(38.dp)
+                .clip(CircleShape)
+                .background(if (previewing) accentColor else accentColor.copy(alpha = 0.12f))
+                .clickable(onClick = onPreview),
+            contentAlignment = Alignment.Center,
+        ) {
+            Icon(
+                imageVector = if (previewing) Icons.Rounded.Stop else Icons.Rounded.PlayArrow,
+                contentDescription = if (previewing) "停止试听" else "试听 ${voice.displayName}",
+                tint = if (previewing) onAccentColor else accentColor,
+                modifier = Modifier.size(20.dp),
+            )
         }
     }
 }

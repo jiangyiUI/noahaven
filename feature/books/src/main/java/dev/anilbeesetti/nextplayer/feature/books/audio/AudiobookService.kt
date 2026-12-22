@@ -180,9 +180,11 @@ class AudiobookService : Service() {
             state.chunkText.isNotBlank() -> state.chunkText
             state.isPlaying -> "正在朗读"
             state.isPaused -> "已暂停"
-            state.isPreparing -> "正在准备语音…"
+            // 下载 / 校验 / 解压 / 引擎加载期间 isPreparing 也为 true，
+            // 必须先于通用「正在准备语音…」判断，通知才能展示具体阶段与百分比。
             state.modelStatus is ModelStatus.Downloading ->
-                "正在下载语音模型 ${state.modelStatus.percent}%"
+                state.modelStatus.stage.shortStatus(state.modelStatus.percent)
+            state.isPreparing -> "正在准备语音…"
             else -> "听书"
         }
 

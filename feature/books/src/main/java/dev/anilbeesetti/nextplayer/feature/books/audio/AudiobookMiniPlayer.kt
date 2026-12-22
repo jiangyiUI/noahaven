@@ -122,9 +122,10 @@ fun AudiobookMiniPlayer(
                         state.chunkText.isNotBlank() -> state.chunkText
                         state.isPlaying -> "正在朗读"
                         state.isPaused -> "已暂停"
-                        state.isPreparing -> "正在准备语音…"
+                        // 与通知栏同理：下载准备阶段优先展示具体阶段文案，而不是笼统的「正在准备语音…」。
                         state.modelStatus is ModelStatus.Downloading ->
-                            "正在下载语音模型 ${state.modelStatus.percent}%"
+                            state.modelStatus.stage.shortStatus(state.modelStatus.percent)
+                        state.isPreparing -> "正在准备语音…"
                         else -> "听书"
                     }
                     Text(

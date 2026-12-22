@@ -19,6 +19,8 @@ import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
+import java.io.File
+import java.util.UUID
 
 class AudiobookController(context: Context) {
     private val appContext = context.applicationContext
@@ -26,15 +28,55 @@ class AudiobookController(context: Context) {
     private val engine = SherpaTtsEngine()
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.Main.immediate)
 
-    private val _state = MutableStateFlow(AudiobookState())
+    // 音色选择（当前 sid + 横向条上勾选的 sid 集合）持久化在听书自己的偏好文件里，
+    // 与阅读器 / ASR / 字幕 / 翻译的偏好完全隔离。
+    private val voicePrefs = appContext.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
+
+    // 读音纠错规则的独立存储与用户词典文件（拼音规则落地成 Kokoro 词典）。
+    private val ruleStore = PronunciationRuleStore(appContext)
+    private val userLexiconFile: File
+        get() = File(appContext.filesDir, "pronunciation/user-lexicon-zh.txt")
+
+    // 已应用到引擎的用户词典版本；与文件 lastModified 不同说明需要重建引擎。
+    @Volatile
+    private var appliedLexiconStamp: Long = -1L
+
+    private val _state = MutableStateFlow(
+        AudiobookState(
+            sid = loadSelectedSid(),
+            enabledSids = loadEnabledSids(),
+            pronunciationRules = ruleStore.load(),
+        ),
+    )
     val state = _state.asStateFlow()
+
+    init {
+        // 启动即同步规则到运行时：替换规则直接装进 Lexicon，拼音规则落盘成词典文件。
+        applyPronunciationRuntime(rebuildEngine = false)
+    }
 
     private var content: BookContent? = null
     private var playbackJob: Job? = null
     // 模型下载 / 解压阶段的任务：停止时必须一并取消，否则 ensure 返回后仍会调 start() 重新朗读。
     private var prepareJob: Job? = null
+
+    // 用户本次显式选择的线路；下载准备中翻页触发 force 重启时必须沿用，不能偷偷改回自动线路。
+    @Volatile
+    private var currentDownloadMirror: ModelDownloadMirror? = null
+
+    // 每次发起 / 取消 / 停止准备任务都递增；旧任务的延迟进度回调不得覆盖新状态或取消后的状态。
+    @Volatile
+    private var prepareGeneration: Long = 0L
     private var activeTrack: AudioTrack? = null
     private var resumeGate: CompletableDeferred<Unit>? = null
+
+    // —— 音色试听：独立 Job / AudioTrack，与正文播放状态机分离 ——
+    private var previewJob: Job? = null
+    private var previewTrack: AudioTrack? = null
+    // 试听令牌：0 表示当前无试听；每次发起试听递增。正文合成回调据此让位，
+    // 试听协程据此判断自己是否已被更新的试听 / 停止操作取代。
+    @Volatile
+    private var previewToken: Int = 0
 
     @Volatile
     private var active: Boolean = false
@@ -109,7 +151,13 @@ class AudiobookController(context: Context) {
         when {
             active -> start(validChapter, validOffset)
             prepareJob?.isActive == true ->
-                downloadAndStart(book, validChapter, validOffset, force = true)
+                downloadAndStart(
+                    book = book,
+                    chapterIndex = validChapter,
+                    offset = validOffset,
+                    force = true,
+                    mirror = currentDownloadMirror,
+                )
             else -> _state.update {
                 it.copy(
                     chapterIndex = validChapter,
@@ -148,20 +196,64 @@ class AudiobookController(context: Context) {
         }
     }
 
+    fun downloadModel(mirror: ModelDownloadMirror?) {
+        val current = _state.value.modelStatus as? ModelStatus.Downloading
+        // 下载中在弹窗里选另一条线 = 显式换线重启，必须绕过「已有下载任务」保护。
+        if (current != null && current.stage != ModelPrepareStage.DOWNLOAD) return
+        downloadAndStart(
+            mirror = mirror,
+            force = current?.stage == ModelPrepareStage.DOWNLOAD,
+        )
+    }
+
+    fun cancelModelDownload() {
+        val status = _state.value.modelStatus as? ModelStatus.Downloading ?: return
+        // 校验 / 解压 / 加载阶段不再产生网络流量，取消可能留下半成品；下载阶段才提供显式取消。
+        if (status.stage != ModelPrepareStage.DOWNLOAD) return
+
+        prepareGeneration += 1
+        prepareJob?.cancel()
+        // 立刻摘掉任务引用：取消过程中若触发翻页，不应被旧 prepareJob 的 isActive 状态重新拉起下载。
+        prepareJob = null
+        currentDownloadMirror = null
+        active = false
+        paused = false
+        _state.update {
+            it.copy(
+                modelStatus = ModelStatus.NotReady,
+                sessionActive = false,
+                isPreparing = false,
+                isPlaying = false,
+                isPaused = false,
+            )
+        }
+    }
+
     fun downloadAndStart(
         book: BookContent? = content,
         chapterIndex: Int = _state.value.chapterIndex,
         offset: Int = _state.value.chunkStart.coerceAtLeast(0),
         force: Boolean = false,
+        mirror: ModelDownloadMirror? = null,
     ) {
         val targetBook = book ?: return
         attach(targetBook)
         // force=true 用于下载 / 解压过程中用户手动翻页：废弃旧目标，按新页位置重新准备。
         if (!force && _state.value.modelStatus is ModelStatus.Downloading) return
 
+        val mirrorId = mirror?.id ?: ModelDownloadMirrors.AUTO_ID
+        val mirrorLabel = mirror?.label ?: ModelDownloadMirrors.autoOption.label
+        currentDownloadMirror = mirror
+        val generation = ++prepareGeneration
+
         _state.update {
             it.copy(
-                modelStatus = ModelStatus.Downloading(0),
+                modelStatus = ModelStatus.Downloading(
+                    percent = 0,
+                    stage = ModelPrepareStage.DOWNLOAD,
+                    mirrorId = mirrorId,
+                    mirrorLabel = mirrorLabel,
+                ),
                 sessionActive = true,
                 isPreparing = true,
                 error = null,
@@ -175,27 +267,55 @@ class AudiobookController(context: Context) {
         prepareJob?.cancel()
         prepareJob = scope.launch(Dispatchers.IO) {
             try {
-                modelManager.ensure { percent ->
-                    _state.update { state ->
-                        state.copy(modelStatus = ModelStatus.Downloading(percent))
+                modelManager.ensure(preferredMirror = mirror) { stage, percent, downloaded, total ->
+                    if (generation == prepareGeneration) {
+                        _state.update { state ->
+                            val current = state.modelStatus as? ModelStatus.Downloading
+                            state.copy(
+                                modelStatus = ModelStatus.Downloading(
+                                    percent = percent,
+                                    stage = stage,
+                                    downloadedBytes = downloaded,
+                                    totalBytes = total,
+                                    mirrorId = current?.mirrorId ?: mirrorId,
+                                    mirrorLabel = current?.mirrorLabel ?: mirrorLabel,
+                                ),
+                            )
+                        }
                     }
                 }
-                _state.update { it.copy(modelStatus = ModelStatus.Ready) }
+                if (generation != prepareGeneration) return@launch
+
+                // 下载 / 校验 / 解压已完成，但 ONNX 会话与音色包首次加载仍可能耗时数十秒，
+                // 继续展示「正在加载语音引擎」，避免面板突然切回播放器却长时间没有声音与反馈。
+                _state.update { state ->
+                    val current = state.modelStatus as? ModelStatus.Downloading
+                    state.copy(
+                        modelStatus = ModelStatus.Downloading(
+                            percent = 0,
+                            stage = ModelPrepareStage.LOAD,
+                            mirrorId = current?.mirrorId ?: mirrorId,
+                            mirrorLabel = current?.mirrorLabel ?: mirrorLabel,
+                        ),
+                    )
+                }
                 // 播放状态机及其普通变量只在主线程访问。
                 withContext(Dispatchers.Main) {
-                    start(chapterIndex, offset)
+                    if (generation == prepareGeneration) start(chapterIndex, offset)
                 }
             } catch (cancellation: kotlinx.coroutines.CancellationException) {
                 throw cancellation
             } catch (error: Throwable) {
-                _state.update {
-                    it.copy(
-                        modelStatus = ModelStatus.Error(error.message ?: "模型下载或解压失败"),
-                        isPreparing = false,
-                        isPlaying = false,
-                        isPaused = false,
-                        error = error.message ?: "模型下载或解压失败",
-                    )
+                if (generation == prepareGeneration) {
+                    _state.update {
+                        it.copy(
+                            modelStatus = ModelStatus.Error(error.message ?: "模型下载或解压失败"),
+                            isPreparing = false,
+                            isPlaying = false,
+                            isPaused = false,
+                            error = error.message ?: "模型下载或解压失败",
+                        )
+                    }
                 }
             }
         }
@@ -211,6 +331,8 @@ class AudiobookController(context: Context) {
 
     fun resume() {
         if (!active || !paused) return
+        // 用户显式恢复正文朗读：若正在试听，先结束试听，避免两条音轨叠加、native 合成互等。
+        stopPreview()
         paused = false
         runCatching { activeTrack?.play() }
         resumeGate?.complete(Unit)
@@ -221,6 +343,8 @@ class AudiobookController(context: Context) {
         active = false
         paused = false
         resumeGate?.complete(Unit)
+        stopPreview()
+        prepareGeneration += 1
         prepareJob?.cancel()
         prepareJob = null
         val job = playbackJob
@@ -276,6 +400,8 @@ class AudiobookController(context: Context) {
 
     fun setSid(sid: Int) {
         if (sid !in AudiobookVoices.allowedSids) return
+        stopPreview()
+        voicePrefs.edit().putInt(KEY_SELECTED_SID, sid).apply()
         val wasPaused = _state.value.isPaused
         _state.update { it.copy(sid = sid) }
         if (active) {
@@ -285,6 +411,302 @@ class AudiobookController(context: Context) {
                 startPaused = wasPaused,
             )
         }
+    }
+
+    /**
+     * 在「更多音色」弹窗中勾选 / 取消一个音色是否出现在横向音色条。
+     * 至少保留一个音色；若取消的正是当前选中音色，自动切换到剩余集合中 sid 最小的一个
+     * （默认 4 个音色 sid 最小，通常会落回它们）。
+     */
+    fun toggleVoiceEnabled(sid: Int) {
+        if (sid !in AudiobookVoices.allowedSids) return
+        val current = _state.value
+        val newEnabled = if (sid in current.enabledSids) {
+            current.enabledSids - sid
+        } else {
+            current.enabledSids + sid
+        }
+        if (newEnabled.isEmpty()) return
+
+        persistEnabledSids(newEnabled)
+        _state.update { it.copy(enabledSids = newEnabled) }
+
+        if (current.sid !in newEnabled) {
+            val fallbackSid = AudiobookVoices.optionsFor(newEnabled).first().sid
+            // setSid 会持久化、停止试听并在朗读中重启当前句。
+            setSid(fallbackSid)
+        }
+    }
+
+    /**
+     * 试听指定音色：用独立 AudioTrack 播放固定样句，不改动 [sid]、不触碰正文播放进度。
+     * 再次点击正在试听的同一音色（或点击其他音色）会停止旧试听；点新音色随即开始新试听。
+     * 若正文正在朗读，先暂停正文并中断其当前合成（引擎合成由锁串行化），避免声音叠加。
+     */
+    fun previewVoice(sid: Int) {
+        if (sid !in AudiobookVoices.allowedSids) return
+
+        if (_state.value.previewingSid == sid) {
+            stopPreview()
+            return
+        }
+
+        previewJob?.cancel()
+        releasePreviewTrack()
+
+        // 正文播放中（或引擎加载 / 首句合成的准备阶段）先暂停，并靠 previewToken 让正文合成
+        // 回调尽快退出、释放引擎合成锁，避免两个声音叠加。试听结束后不自动恢复，由用户显式按播放。
+        if (active && !paused) pause()
+
+        val token = ++previewToken
+        _state.update { it.copy(previewingSid = sid) }
+
+        previewJob = scope.launch {
+            var track: AudioTrack? = null
+            try {
+                val modelDir = withContext(Dispatchers.IO) {
+                    if (modelManager.isReady()) {
+                        modelManager.modelDirectory()
+                    } else {
+                        modelManager.ensure()
+                    }
+                }
+                withContext(Dispatchers.IO) { loadEngine(modelDir) }
+
+                track = createAudioTrack(engine.sampleRate).also {
+                    previewTrack = it
+                    it.play()
+                }
+
+                val written = withContext(Dispatchers.IO) {
+                    engine.synthesizeAndWrite(
+                        text = PREVIEW_SAMPLE_TEXT,
+                        sid = sid,
+                        speed = 1.0f,
+                        audioTrack = track,
+                        shouldContinue = { previewToken == token },
+                    )
+                }
+                // 阻塞 write 返回时 AudioTrack 缓冲区里可能还压着约 1–2 秒音频，
+                // 等播放头越过已写入的总帧数再释放，避免句尾被截断。
+                awaitPreviewDrain(track, written, token)
+            } catch (cancellation: kotlinx.coroutines.CancellationException) {
+                throw cancellation
+            } catch (_: Throwable) {
+                // 试听失败不影响正文状态机，按钮会随 previewingSid 复位恢复为「试听」。
+            } finally {
+                if (previewTrack === track) previewTrack = null
+                runCatching {
+                    track?.pause()
+                    track?.flush()
+                    track?.stop()
+                    track?.release()
+                }
+                if (previewToken == token) previewToken = 0
+                _state.update {
+                    if (it.previewingSid == sid && previewToken == 0) {
+                        it.copy(previewingSid = null)
+                    } else {
+                        it
+                    }
+                }
+            }
+        }
+    }
+
+    /** 停止当前试听（关闭弹窗、恢复正文、停止 / 释放控制器时调用）。 */
+    fun stopPreview() {
+        previewToken = 0
+        previewJob?.cancel()
+        previewJob = null
+        releasePreviewTrack()
+        if (_state.value.previewingSid != null) {
+            _state.update { it.copy(previewingSid = null) }
+        }
+    }
+
+    private suspend fun awaitPreviewDrain(track: AudioTrack, totalFrames: Int, token: Int) {
+        if (totalFrames <= 0) return
+        val deadline = System.currentTimeMillis() + PREVIEW_DRAIN_TIMEOUT_MS
+        while (previewToken == token) {
+            val headPosition = runCatching { track.playbackHeadPosition }.getOrDefault(0)
+            if (headPosition >= totalFrames) break
+            if (System.currentTimeMillis() > deadline) break
+            delay(40)
+        }
+    }
+
+    private fun releasePreviewTrack() {
+        val track = previewTrack
+        previewTrack = null
+        runCatching {
+            track?.pause()
+            track?.flush()
+            track?.stop()
+            track?.release()
+        }
+    }
+
+    private fun loadEnabledSids(): Set<Int> {
+        val stored = voicePrefs.getString(KEY_ENABLED_SIDS, null)
+            ?.split(",")
+            ?.mapNotNull { it.trim().toIntOrNull() }
+            ?.filter { it in AudiobookVoices.allowedSids }
+            ?.toSet()
+        return stored?.takeIf { it.isNotEmpty() } ?: AudiobookVoices.defaultSids
+    }
+
+    private fun loadSelectedSid(): Int {
+        val enabled = loadEnabledSids()
+        val stored = voicePrefs.getInt(KEY_SELECTED_SID, AudiobookVoices.DEFAULT_SID)
+        return if (stored in enabled) stored else AudiobookVoices.optionsFor(enabled).first().sid
+    }
+
+    private fun persistEnabledSids(sids: Set<Int>) {
+        voicePrefs.edit()
+            .putString(KEY_ENABLED_SIDS, sids.sorted().joinToString(","))
+            .apply()
+    }
+
+    // —— 读音纠错规则 ——
+
+    /** 新增或更新一条规则。内置规则只允许改开关，内容以内置为准。 */
+    fun savePronunciationRule(rule: PronunciationRule) {
+        val current = _state.value.pronunciationRules
+        val existing = current.firstOrNull { it.id == rule.id }
+        val next = when {
+            existing == null -> current + rule.copy(
+                id = if (rule.id.isBlank()) UUID.randomUUID().toString() else rule.id,
+                builtin = false,
+            )
+            existing.builtin -> current.map { if (it.id == existing.id) it.copy(enabled = rule.enabled) else it }
+            else -> current.map { if (it.id == rule.id) rule.copy(builtin = false) else it }
+        }
+        commitPronunciationRules(next)
+    }
+
+    fun deletePronunciationRule(id: String) {
+        commitPronunciationRules(_state.value.pronunciationRules.filterNot { it.id == id })
+    }
+
+    fun setPronunciationRuleEnabled(id: String, enabled: Boolean) {
+        val next = _state.value.pronunciationRules.map {
+            if (it.id == id) it.copy(enabled = enabled) else it
+        }
+        commitPronunciationRules(next)
+    }
+
+    /** 恢复内置规则：补回被删的内置条目，保留用户自建规则。 */
+    fun resetPronunciationRules() {
+        commitPronunciationRules(ruleStore.restoreDefaults(_state.value.pronunciationRules))
+        notifyPronunciation("已恢复内置默认规则")
+    }
+
+    /**
+     * 导入规则文本。
+     * @param merge true = 合并（同原词同类型覆盖，新词追加）；false = 整表覆盖（仅保留文件内的规则）。
+     */
+    fun importPronunciationRules(text: String, merge: Boolean) {
+        val parsed = PronunciationRules.parse(text)
+        if (parsed.rules.isEmpty()) {
+            notifyPronunciation(
+                if (parsed.skipped > 0) "没有可导入的有效规则，已跳过 ${parsed.skipped} 行" else "文件里没有规则",
+            )
+            return
+        }
+
+        val merged = if (merge) {
+            val current = _state.value.pronunciationRules
+            val incoming = parsed.rules.associateBy { it.from to it.kind }
+            val kept = current.map { rule -> incoming[rule.from to rule.kind] ?: rule }
+            val appended = parsed.rules.filter { rule ->
+                current.none { it.from == rule.from && it.kind == rule.kind }
+            }
+            kept + appended
+        } else {
+            parsed.rules
+        }
+        commitPronunciationRules(merged)
+
+        val skipped = if (parsed.skipped > 0) "，跳过 ${parsed.skipped} 行无效内容" else ""
+        notifyPronunciation("已${if (merge) "合并导入" else "覆盖导入"} ${parsed.rules.size} 条$skipped")
+    }
+
+    /** 导出全部规则为 TXT 文本（含内置），供用户在电脑上批量编辑。 */
+    fun exportPronunciationRules(): String = PronunciationRules.export(_state.value.pronunciationRules)
+
+    fun clearPronunciationNotice() {
+        if (_state.value.pronunciationNotice != null) {
+            _state.update { it.copy(pronunciationNotice = null) }
+        }
+    }
+
+    private fun notifyPronunciation(message: String) {
+        _state.update { it.copy(pronunciationNotice = message) }
+    }
+
+    private fun commitPronunciationRules(next: List<PronunciationRule>) {
+        ruleStore.save(next)
+        _state.update { it.copy(pronunciationRules = next) }
+        applyPronunciationRuntime(rebuildEngine = true)
+    }
+
+    /**
+     * 把规则同步到运行时：
+     * - 替换规则直接装进 [PronunciationLexicon]，下一句合成即生效，不打断当前句；
+     * - 拼音规则写成 Kokoro 用户词典；词典内容变化且引擎已加载时重建一次引擎，
+     *   并重启当前句，让新读音立刻可听。
+     */
+    private fun applyPronunciationRuntime(rebuildEngine: Boolean) {
+        PronunciationLexicon.update(_state.value.pronunciationRules)
+
+        scope.launch(Dispatchers.IO) {
+            writeUserLexicon(_state.value.pronunciationRules)
+            if (!rebuildEngine || !engine.isLoaded) return@launch
+            val stamp = userLexiconStamp()
+            if (stamp == appliedLexiconStamp) return@launch
+            val modelDir = runCatching { modelManager.modelDirectory() }.getOrNull() ?: return@launch
+            loadEngine(modelDir)
+            withContext(Dispatchers.Main) {
+                if (active) {
+                    start(
+                        chapterIndex = _state.value.chapterIndex,
+                        offset = _state.value.chunkStart.coerceAtLeast(0),
+                        startPaused = paused,
+                    )
+                }
+            }
+        }
+    }
+
+    /** 按启用的拼音规则重写用户词典；内容未变化时不改文件，避免无谓的引擎重建。 */
+    private fun writeUserLexicon(rules: List<PronunciationRule>) {
+        val file = userLexiconFile
+        val lines = rules.mapNotNull { rule ->
+            if (rule.kind != PronunciationKind.PINYIN || !rule.enabled) return@mapNotNull null
+            PinyinPhonemes.buildLexiconLine(rule.from, rule.to)?.let { "${rule.from} $it" }
+        }
+        if (lines.isEmpty()) {
+            runCatching { if (file.exists()) file.delete() }
+            return
+        }
+        val content = lines.joinToString("\n")
+        if (runCatching { file.readText() }.getOrNull() == content) return
+        runCatching {
+            file.parentFile?.mkdirs()
+            file.writeText(content)
+        }
+    }
+
+    private fun userLexiconStamp(): Long =
+        runCatching { if (userLexiconFile.isFile) userLexiconFile.lastModified() else 0L }.getOrDefault(0L)
+
+    /** 统一加载入口：始终带上最新的用户读音词典与版本戳。 */
+    private fun loadEngine(modelDir: File) {
+        val lexicon = userLexiconFile.takeIf { it.isFile }
+        val stamp = if (lexicon != null) userLexiconStamp() else 0L
+        engine.load(modelDir, lexicon, stamp)
+        appliedLexiconStamp = stamp
     }
 
     fun setSpeed(speed: Float) {
@@ -305,6 +727,8 @@ class AudiobookController(context: Context) {
         active = false
         paused = false
         resumeGate?.complete(Unit)
+        stopPreview()
+        prepareGeneration += 1
         prepareJob?.cancel()
         prepareJob = null
         playbackJob = null
@@ -357,14 +781,27 @@ class AudiobookController(context: Context) {
                 val modelDir = if (modelManager.isReady()) {
                     modelManager.modelDirectory()
                 } else {
-                    modelManager.ensure { percent ->
+                    modelManager.ensure { stage, percent, downloaded, total ->
                         _state.update { state ->
-                            state.copy(modelStatus = ModelStatus.Downloading(percent))
+                            val current = state.modelStatus as? ModelStatus.Downloading
+                            state.copy(
+                                modelStatus = ModelStatus.Downloading(
+                                    percent = percent,
+                                    stage = stage,
+                                    downloadedBytes = downloaded,
+                                    totalBytes = total,
+                                    mirrorId = current?.mirrorId ?: ModelDownloadMirrors.AUTO_ID,
+                                    mirrorLabel = current?.mirrorLabel
+                                        ?: ModelDownloadMirrors.autoOption.label,
+                                ),
+                            )
                         }
                     }
                 }
 
-                withContext(Dispatchers.IO) { engine.load(modelDir) }
+                withContext(Dispatchers.IO) { loadEngine(modelDir) }
+                // 引擎加载成功后才离开下载 / 加载进度界面；首次下载流程在此之前一直停留在 LOAD 阶段。
+                _state.update { it.copy(modelStatus = ModelStatus.Ready) }
                 track = createAudioTrack(engine.sampleRate).also {
                     activeTrack = it
                     it.play()
@@ -431,15 +868,32 @@ class AudiobookController(context: Context) {
                     }
 
                     // native 合成与阻塞式 AudioTrack.write 都不能占用主线程。
+                    // 多音字纠正只作用于合成文本；chunk.text 仍是原文，高亮偏移不受影响。
+                    val spokenText = PronunciationLexicon.normalize(chunk.text)
                     val written = withContext(Dispatchers.IO) {
                         engine.synthesizeAndWrite(
-                            text = chunk.text,
+                            text = spokenText,
                             sid = _state.value.sid,
                             speed = _state.value.speed,
                             audioTrack = currentTrack,
-                            shouldContinue = { active && job?.isActive != false },
+                            // 试听开始（previewToken != 0）时立即中断正文合成，把引擎锁让给试听。
+                            shouldContinue = {
+                                active && job?.isActive != false && previewToken == 0
+                            },
                         )
                     }
+
+                    if (previewToken != 0) {
+                        // 本句是被试听打断而非正常播完：丢弃 AudioTrack 中已写入的半句残片，
+                        // 且不推进 currentOffset。previewVoice 已同步 pause()，循环回到顶部后会
+                        // 挂在播放门上；用户恢复朗读时从本句开头重新合成，避免跳句 / 叠音。
+                        runCatching {
+                            currentTrack.pause()
+                            currentTrack.flush()
+                        }
+                        continue
+                    }
+
                     framesQueued += written
 
                     currentOffset = chunk.end
@@ -453,6 +907,13 @@ class AudiobookController(context: Context) {
                             isPreparing = false,
                             isPlaying = false,
                             isPaused = false,
+                            // 引擎加载 / 播放启动失败时若仍停留在下载进度态，落到错误态展示「重试」，
+                            // 避免面板无限显示「正在加载语音引擎」。
+                            modelStatus = if (it.modelStatus is ModelStatus.Downloading) {
+                                ModelStatus.Error(error.message ?: "语音引擎加载失败，请重试")
+                            } else {
+                                it.modelStatus
+                            },
                             error = error.message ?: "朗读失败",
                         )
                     }
@@ -545,5 +1006,11 @@ class AudiobookController(context: Context) {
 
     private companion object {
         const val BYTES_PER_FLOAT = 4
+        const val PREFS_NAME = "audiobook_voice_prefs"
+        const val KEY_SELECTED_SID = "selected_sid"
+        const val KEY_ENABLED_SIDS = "enabled_sids"
+        // 试听样句很短，但低端机首句合成 + 缓冲排空可能较慢，给一个保护性上限。
+        const val PREVIEW_DRAIN_TIMEOUT_MS = 15_000L
+        const val PREVIEW_SAMPLE_TEXT = "你好呀，这是音色试听。春江潮水连海平，海上明月共潮生。"
     }
 }
