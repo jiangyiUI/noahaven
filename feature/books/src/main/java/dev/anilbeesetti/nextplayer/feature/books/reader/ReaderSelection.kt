@@ -32,7 +32,9 @@ import androidx.compose.ui.draw.drawBehind
 import androidx.compose.ui.draw.shadow
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Rect
+import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.drawscope.DrawScope
 import androidx.compose.ui.hapticfeedback.HapticFeedbackType
 import androidx.compose.ui.input.pointer.PointerEventPass
 import androidx.compose.ui.input.pointer.pointerInput
@@ -376,6 +378,41 @@ internal data class ReaderHandlePosition(
     val top: Float,
 )
 
+/**
+ * 逐句朗读高亮的区间绘制：与长按文本选择完全相同的逐字符紧贴字形画法，
+ * 只给真实字符画背景，跳过换行 / 回车，也不使用 SpanStyle(background)，
+ * 因此不会把行距、段间距以及行尾空白一起点亮。
+ */
+internal fun DrawScope.drawReaderTextRange(
+    layout: TextLayoutResult,
+    startOffset: Int,
+    endOffset: Int,
+    color: Color,
+    style: TextStyle,
+) {
+    if (endOffset <= startOffset || color == Color.Unspecified) return
+    val source = layout.layoutInput.text.text
+    val fontSize = style.fontSize.toPx()
+    for (offset in startOffset until endOffset) {
+        if (offset !in source.indices) continue
+        if (source[offset] == '\n' || source[offset] == '\r') continue
+        val box = runCatching { layout.getBoundingBox(offset) }.getOrNull() ?: continue
+        if (box.right <= box.left) continue
+        val baseline = layout.getLineBaseline(layout.getLineForOffset(offset))
+        drawRect(
+            color = color,
+            topLeft = Offset(box.left, baseline - fontSize * AUDIO_HIGHLIGHT_ASCENT_EM),
+            size = Size(
+                width = box.right - box.left,
+                height = fontSize * AUDIO_HIGHLIGHT_HEIGHT_EM,
+            ),
+        )
+    }
+}
+
+private const val AUDIO_HIGHLIGHT_ASCENT_EM = 0.88f
+private const val AUDIO_HIGHLIGHT_HEIGHT_EM = 1.02f
+
 @Composable
 internal fun ReaderSelectableText(
     text: AnnotatedString,
@@ -383,6 +420,9 @@ internal fun ReaderSelectableText(
     selectionState: ReaderSelectionState,
     blockIndex: Int,
     highlightColor: Color,
+    audioHighlightStart: Int = -1,
+    audioHighlightEnd: Int = -1,
+    audioHighlightColor: Color = Color.Unspecified,
 ) {
     DisposableEffect(selectionState, blockIndex) {
         onDispose { selectionState.remove(blockIndex) }
@@ -398,8 +438,19 @@ internal fun ReaderSelectableText(
                 selectionState.setCoordinates(blockIndex, coordinates)
             }
             .drawBehind {
+                val layout = selectionState.layoutForBlock(blockIndex)
+                // 听书逐句高亮画在选择高亮下层；即使当前没有文本选择也要绘制。
+                if (layout != null) {
+                    drawReaderTextRange(
+                        layout = layout,
+                        startOffset = audioHighlightStart,
+                        endOffset = audioHighlightEnd,
+                        color = audioHighlightColor,
+                        style = style,
+                    )
+                }
                 if (!selectionState.hasSelection) return@drawBehind
-                val result = selectionState.layoutForBlock(blockIndex) ?: return@drawBehind
+                val result = layout ?: return@drawBehind
                 val source = result.layoutInput.text.text
                 val range = selectionState.rangeForBlock(blockIndex, source.length) ?: return@drawBehind
                 val fontSize = style.fontSize.toPx()
@@ -413,13 +464,43 @@ internal fun ReaderSelectableText(
                     drawRect(
                         color = highlightColor,
                         topLeft = Offset(box.left, baseline - fontSize * 0.88f),
-                        size = androidx.compose.ui.geometry.Size(
+                        size = Size(
                             width = box.right - box.left,
                             height = fontSize * 1.02f,
                         ),
                     )
                 }
             },
+    )
+}
+
+/**
+ * 非文本选择模式下的正文：同样用逐字符绘制承载听书高亮，
+ * 保证两种模式下高亮都不会蔓延到段间距。
+ */
+@Composable
+internal fun ReaderAudioHighlightText(
+    text: AnnotatedString,
+    style: TextStyle,
+    audioHighlightStart: Int,
+    audioHighlightEnd: Int,
+    audioHighlightColor: Color,
+) {
+    var layout by remember { mutableStateOf<TextLayoutResult?>(null) }
+    BasicText(
+        text = text,
+        style = style,
+        onTextLayout = { layout = it },
+        modifier = Modifier.drawBehind {
+            val result = layout ?: return@drawBehind
+            drawReaderTextRange(
+                layout = result,
+                startOffset = audioHighlightStart,
+                endOffset = audioHighlightEnd,
+                color = audioHighlightColor,
+                style = style,
+            )
+        },
     )
 }
 

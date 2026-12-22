@@ -82,6 +82,8 @@ import dev.anilbeesetti.nextplayer.core.ui.components.TopLevelFabKey
 import dev.anilbeesetti.nextplayer.core.ui.composables.rememberPersistentLazyGridState
 import dev.anilbeesetti.nextplayer.core.ui.designsystem.NextIcons
 import dev.anilbeesetti.nextplayer.core.model.Folder
+import dev.anilbeesetti.nextplayer.feature.books.audio.AudiobookMiniPlayerHeight
+import dev.anilbeesetti.nextplayer.feature.books.audio.AudiobookSession
 import dev.anilbeesetti.nextplayer.feature.books.data.BookShelfGroup
 import dev.anilbeesetti.nextplayer.feature.videopicker.composables.CenterCircularProgressBar
 import dev.anilbeesetti.nextplayer.feature.videopicker.composables.MediaLibraryEmptyState
@@ -125,6 +127,11 @@ fun ShelfScreen(
     val state by viewModel.state.collectAsStateWithLifecycle(
         minActiveState = Lifecycle.State.RESUMED,
     )
+    // 听书迷你条在书架（书籍 Tab 根页面）可见时，列表底部额外让出迷你条高度，
+    // 避免最后一行书籍被悬浮迷你条盖住（与音乐列表处理一致）。
+    val audiobookState by AudiobookSession.state.collectAsStateWithLifecycle()
+    val audiobookReaderActive by AudiobookSession.readerActive.collectAsStateWithLifecycle()
+    val audiobookMiniVisible = audiobookState.sessionActive && !audiobookReaderActive
     // 屏幕启动时确保「未分组」存在（老用户升级会把第一个顶级分组提升为未分组）
     LaunchedEffect(Unit) { viewModel.ensureUngrouped() }
     // 状态栏 / 进入分组各记一套滚动位置，切换不串
@@ -458,7 +465,14 @@ fun ShelfScreen(
                     showNewGroupDialog = true
                 },
             )
-            val contentPadding = PaddingValues(bottom = if (isHome) fixedNavigationBottomPadding.value else 0.dp)
+            val contentPadding = PaddingValues(
+                bottom = if (isHome) {
+                    fixedNavigationBottomPadding.value +
+                        if (audiobookMiniVisible) AudiobookMiniPlayerHeight + 20.dp else 0.dp
+                } else {
+                    0.dp
+                },
+            )
             // 跟目录滚动条对齐的底部留白（目录靠 ModalBottomSheet 自动加 navigationBars + 自己加 24dp）
             val scrollBottomSafe = if (isHome) 0.dp else run {
                 val navBar = WindowInsets.navigationBars.asPaddingValues().calculateBottomPadding()

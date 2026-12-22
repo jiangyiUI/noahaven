@@ -54,6 +54,14 @@
 -dontwarn com.gemalto.jp2.JP2Decoder
 -dontwarn com.gemalto.jp2.JP2Encoder
 
+# commons-compress 自带的 XZ/Brotli/Zstd/LZ4 等可选压缩格式依赖未打包；
+# 听书模型解压只使用 BZip2 + Tar，缺失的可选类不影响该路径。
+-dontwarn org.tukaani.xz.**
+-dontwarn org.brotli.dec.**
+-dontwarn com.github.luben.zstd.**
+-dontwarn net.jpountz.**
+-dontwarn org.apache.commons.compress.harmony.**
+
 # ONNX Runtime 的 JNI 方法由 native 代码按名称绑定；保留其 Java API 不被混淆/裁剪。
 -keep class ai.onnxruntime.** { *; }
 

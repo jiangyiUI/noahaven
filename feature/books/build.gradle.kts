@@ -44,8 +44,12 @@ dependencies {
     implementation(project(":core:media"))
     implementation(project(":core:database"))
     implementation(project(":core:model"))
+    implementation(project(":core:sherpa"))
     // 复用媒体库公共组件：文件夹条目、快捷设置、多选操作表、文件操作服务等
     implementation(project(":feature:videopicker"))
+
+    // 运行时下载模型后解包 .tar.bz2。
+    implementation("org.apache.commons:commons-compress:1.27.1")
 
     implementation(libs.androidx.core.ktx)
     implementation(libs.androidx.activity.compose)

@@ -20,6 +20,7 @@ import androidx.navigation3.runtime.NavKey
 import dev.anilbeesetti.nextplayer.core.data.repository.PreferencesRepository
 import dev.anilbeesetti.nextplayer.core.media.index.BookFileIndex
 import dev.anilbeesetti.nextplayer.core.ui.R
+import dev.anilbeesetti.nextplayer.feature.books.audio.AudiobookSession
 import dev.anilbeesetti.nextplayer.feature.books.reader.ReaderScreen
 import dev.anilbeesetti.nextplayer.feature.books.reader.ReaderViewModel
 import dev.anilbeesetti.nextplayer.feature.books.reader.pdf.PdfModeDetector
@@ -140,6 +141,11 @@ fun EntryProviderScope<NavKey>.bookReaderEntry(
         val context = LocalContext.current
         val bookFileIndex = org.koin.compose.koinInject<BookFileIndex>()
         val preferencesRepository = org.koin.compose.koinInject<PreferencesRepository>()
+        // 互斥规则：打开另一本书的阅读器时结束当前听书；同一路径（重组 / 旋转 / 返回同一本书）不打断。
+        // 漫画、图片走独立的 images 导航图，不会进入这里，因此看漫画 / 图片时听书继续。
+        LaunchedEffect(route.path) {
+            AudiobookSession.onReaderBookOpened(route.path)
+        }
         LaunchedEffect(route.path, route.fromShelf) {
             val fromShelf = route.fromShelf ?: return@LaunchedEffect
             // 记录入口 tab 的最近打开书籍；全局 lastViewedBookPath 仍由阅读器按原时机维护。

@@ -53,6 +53,8 @@ import dev.anilbeesetti.nextplayer.core.ui.components.NextTopAppBar
 import dev.anilbeesetti.nextplayer.core.ui.components.TopLevelFabKey
 import dev.anilbeesetti.nextplayer.core.ui.composables.AllFilesAccessView
 import dev.anilbeesetti.nextplayer.core.ui.designsystem.NextIcons
+import dev.anilbeesetti.nextplayer.feature.books.audio.AudiobookMiniPlayerHeight
+import dev.anilbeesetti.nextplayer.feature.books.audio.AudiobookSession
 import dev.anilbeesetti.nextplayer.feature.books.data.BookShelfGroup
 import dev.anilbeesetti.nextplayer.feature.books.navigation.PendingBookFolder
 import dev.anilbeesetti.nextplayer.feature.books.navigation.PendingBookLocate
@@ -155,6 +157,10 @@ internal fun BookshelfScreenContent(
     val bookGridState = rememberPersistentLazyGridState(key = state.folderPath)
     val lazyGridState = if (state.folderPath == null) folderGridState else bookGridState
     val navigationBottomPadding = LocalNavigationBottomPadding.current
+    // 听书迷你条在书籍 Tab 可见时，列表底部额外让出迷你条高度（与音乐列表处理一致）。
+    val audiobookState by AudiobookSession.state.collectAsStateWithLifecycle()
+    val audiobookReaderActive by AudiobookSession.readerActive.collectAsStateWithLifecycle()
+    val audiobookMiniVisible = audiobookState.sessionActive && !audiobookReaderActive
     val selectionManager = rememberSelectionManager()
     val contentFocusRequester = remember { FocusRequester() }
     var showQuickSettingsDialog by rememberSaveable { mutableStateOf(false) }
@@ -385,7 +391,13 @@ internal fun BookshelfScreenContent(
                     onRefresh = { viewModel.refresh(force = true) },
                 ) {
                     val contentPadding = PaddingValues(
-                        bottom = scaffoldPadding.calculateBottomPadding() + navigationBottomPadding,
+                        bottom = scaffoldPadding.calculateBottomPadding() +
+                            navigationBottomPadding +
+                            if (audiobookMiniVisible) {
+                                AudiobookMiniPlayerHeight + 20.dp
+                            } else {
+                                0.dp
+                            },
                     )
                     when {
                         state.bookFolders.isEmpty() -> {

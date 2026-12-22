@@ -111,11 +111,8 @@ dependencies {
     implementation(libs.kotlinx.coroutines.guava)
     implementation(libs.kotlinx.serialization.json)
 
-    // 离线 ASR 统一走 sherpa-onnx（内置 Silero VAD）；Whisper-ASMR VAD 直接用 ONNX Runtime。
-    // libs/sherpa-onnx-2.0.4.aar 已剔除自带的 libonnxruntime.so，并把 sherpa native 库的
-    // ORT 符号版本从 VERS_1.28.2 对齐为 VERS_1.28.0，整包只保留下面这一份 ONNX Runtime。
-    implementation(files("libs/sherpa-onnx-2.0.4.aar"))
-    implementation("com.microsoft.onnxruntime:onnxruntime-android:1.28.0")
+    // 离线 ASR/TTS 统一复用 core:sherpa 中的预编译 sherpa-onnx 与 ONNX Runtime。
+    implementation(project(":core:sherpa"))
 
     // ML Kit 端侧翻译：免 API Key，语言包按需下载，下载后可离线翻译。
     implementation("com.google.mlkit:translate:17.0.3")

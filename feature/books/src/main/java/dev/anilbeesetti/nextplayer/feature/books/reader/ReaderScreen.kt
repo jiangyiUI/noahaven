@@ -1,15 +1,21 @@
 package dev.anilbeesetti.nextplayer.feature.books.reader
 
+import android.Manifest
 import android.app.Activity
 import android.content.Context
 import android.content.ContextWrapper
+import android.content.pm.PackageManager
 import android.graphics.BitmapFactory
 import android.graphics.Paint
 import android.graphics.Typeface
 import android.os.BatteryManager
+import android.os.Build
+import android.os.SystemClock
 import android.view.View
 import android.view.WindowManager
 import androidx.activity.compose.BackHandler
+import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.animation.AnimatedContent
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.EnterTransition
@@ -26,9 +32,12 @@ import androidx.compose.animation.togetherWith
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
+import androidx.compose.foundation.clickable
 import coil3.compose.AsyncImage
 import androidx.compose.foundation.focusable
 import androidx.compose.foundation.gestures.animateScrollBy
+import androidx.compose.foundation.interaction.DragInteraction
+import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.gestures.awaitEachGesture
 import androidx.compose.foundation.gestures.awaitFirstDown
 import androidx.compose.foundation.gestures.detectHorizontalDragGestures
@@ -77,12 +86,14 @@ import androidx.compose.material3.SliderDefaults
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.derivedStateOf
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.mutableIntStateOf
+import androidx.compose.runtime.mutableLongStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.produceState
 import androidx.compose.runtime.snapshotFlow
@@ -90,6 +101,7 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.setValue
+import androidx.compose.runtime.staticCompositionLocalOf
 import androidx.compose.runtime.SideEffect
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -141,10 +153,15 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.em
 import androidx.compose.ui.unit.sp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import androidx.core.content.ContextCompat
 import dev.anilbeesetti.nextplayer.core.model.ChapterRule
 import dev.anilbeesetti.nextplayer.core.ui.R
 import dev.anilbeesetti.nextplayer.core.ui.designsystem.NextIcons
 import dev.anilbeesetti.nextplayer.core.ui.theme.LocalDarkTheme
+import dev.anilbeesetti.nextplayer.feature.books.audio.AudiobookCapsule
+import dev.anilbeesetti.nextplayer.feature.books.audio.AudiobookCapsuleHeight
+import dev.anilbeesetti.nextplayer.feature.books.audio.AudiobookPanel
+import dev.anilbeesetti.nextplayer.feature.books.audio.AudiobookSession
 import dev.anilbeesetti.nextplayer.feature.books.model.BookContent
 import java.io.File
 import java.text.SimpleDateFormat
@@ -395,11 +412,79 @@ private fun ReaderContent(
         selectionLock.resetSessions()
     }
 
+    // 听书是进程级会话：退出阅读器不释放 TTS / AudioTrack，由 AudiobookService 前台服务保活；
+    // 阅读器只观察单例状态，离开组合时把 readerActive 置 false，全局迷你条随即出现。
+    val audiobookController = remember(context) { AudiobookSession.init(context) }
+    val audiobookState by AudiobookSession.state.collectAsStateWithLifecycle()
+    DisposableEffect(Unit) {
+        AudiobookSession.setReaderActive(true)
+        onDispose { AudiobookSession.setReaderActive(false) }
+    }
+
+    // 内容加载后同步给会话：绑定控制器，并为全局迷你条 / 通知栏提供书名与封面。
+    LaunchedEffect(content) {
+        AudiobookSession.onContent(content)
+    }
+
+    // 全局迷你条点「展开」回到阅读器后，自动打开听书面板（活动会话下会保留当前朗读句）。
+    val pendingExpand by AudiobookSession.pendingExpand.collectAsStateWithLifecycle()
+    LaunchedEffect(pendingExpand) {
+        if (pendingExpand) {
+            AudiobookSession.consumeExpand()
+            audiobookController.showPanel(
+                content = content,
+                chapterIndex = state.positionChapter,
+                charOffset = state.positionOffset,
+            )
+        }
+    }
+
+    // Android 13+ 通知运行时权限：首次打开听书面板时申请；被拒绝也不影响前台服务与熄屏朗读。
+    val notificationPermissionLauncher = rememberLauncherForActivityResult(
+        ActivityResultContracts.RequestPermission(),
+    ) { }
+    LaunchedEffect(audiobookState.panelVisible) {
+        if (
+            audiobookState.panelVisible &&
+            Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU &&
+            ContextCompat.checkSelfPermission(
+                context,
+                Manifest.permission.POST_NOTIFICATIONS,
+            ) != PackageManager.PERMISSION_GRANTED
+        ) {
+            notificationPermissionLauncher.launch(Manifest.permission.POST_NOTIFICATIONS)
+        }
+    }
+
+    BackHandler(enabled = audiobookState.panelVisible) {
+        audiobookController.hidePanel()
+    }
+
+    // 听书面板打开期间强制收起阅读器顶栏 / 底栏（barsVisible 同时联动系统栏沉浸隐藏），
+    // 听书卡片以 bottom sheet 形态直接贴屏幕底部。
+    // 关闭面板后【不】自动恢复栏：用户要的是干净的正常阅读界面，栏只由点按屏幕中央按需唤出。
+    val chromeVisible = barsVisible && !audiobookState.panelVisible
+    LaunchedEffect(audiobookState.panelVisible) {
+        if (audiobookState.panelVisible) {
+            barsVisible = false
+        }
+    }
+
     // 上下连续滚动模式的滚动状态提升到这里：模式切换、键盘、外部导航都要能驱动它。
     val verticalListState = remember { LazyListState() }
     // 仅在「切入垂直模式 / 外部导航 / 翻章」时自增，作为垂直列表恢复滚动位置的唯一触发；
     // 用户自身滚动停止只更新 positionOffset，不会改变它，避免列表与用户的滚动打架。
     var verticalNavToken by remember { mutableIntStateOf(0) }
+
+    // 垂直模式下标记「即将 / 正在发生的滚动来自用户手势」（手指拖动、单击上下区翻屏、实体音量/键盘翻页）。
+    // 滚动停止回写时据此判断是否要把听书锚点重定位到首个可见块；程序化恢复（scrollToItem）不置位。
+    var verticalUserScrollPending by remember { mutableStateOf(false) }
+
+    // 同一次翻章可能同时走 turnNext() 与垂直滚动停止回调（overscroll 翻章后恢复滚动），
+    // 用「章节+偏移+时间窗」给听书重定位去重，避免同一句被连续重启两次。
+    var lastRelocateChapter by remember { mutableIntStateOf(-1) }
+    var lastRelocateOffset by remember { mutableIntStateOf(-1) }
+    var lastRelocateUptimeMs by remember { mutableLongStateOf(0L) }
 
     // 全文搜索：搜索词与结果保留到退出本书或按清除，跨面板开关不丢失。
     var showSearch by remember { mutableStateOf(false) }
@@ -424,9 +509,41 @@ private fun ReaderContent(
         )
     }
 
+    // 用户手动翻页 / 滚动后，把听书锚点重新对齐到当前阅读位置：
+    // - 会话存活（播放 / 暂停 / 准备中）：立即从新页开头播放；
+    // - 会话未激活但听书面板开着（还没点过播放）：仅同步面板的待播位置，下次播放从新页开始。
+    // 程序化跳转（jumpToBookmark 等，包括听书自动跟随自身触发的跳转）不走这里，避免「音频→翻页→音频」回路。
+    fun relocateAudiobookTo(chapterIndex: Int, charOffset: Int) {
+        val audioState = AudiobookSession.state.value
+        if (audioState.sessionActive) {
+            val now = SystemClock.uptimeMillis()
+            // 同位置短时间内的重复重定位（垂直 overscroll 翻章后，turnNext 与滚动停止回调可能同时到达）只生效一次。
+            if (
+                lastRelocateChapter == chapterIndex &&
+                lastRelocateOffset == charOffset &&
+                now - lastRelocateUptimeMs < RELOCATE_DEDUP_WINDOW_MS
+            ) {
+                return
+            }
+            lastRelocateChapter = chapterIndex
+            lastRelocateOffset = charOffset
+            lastRelocateUptimeMs = now
+            audiobookController.relocateToPage(chapterIndex, charOffset)
+        } else if (audioState.panelVisible) {
+            audiobookController.showPanel(content, chapterIndex, charOffset)
+        }
+    }
+
+    fun relocateAudiobookToCurrentPage() {
+        val current = pager ?: return
+        relocateAudiobookTo(current.chapterIndex, current.currentPage?.startOffset ?: return)
+    }
+
     // 上下连续滚动停止时回写：同步 pager 页索引（顶/底栏、bookPercent 与切回左右模式），
     // 并把首个可见块的精确字符偏移写进状态，比左右模式的页粒度更准。
-    fun onVerticalPositionChanged(chapterIndex: Int, charOffset: Int) {
+    // userInitiated=true 表示这次滚动来自用户手势（拖动 / 单击翻屏 / 键盘翻页），此时还要把听书锚点重定位到该块；
+    // 听书自动跟随 / 外部跳转触发的程序化滚动恢复传 false，防止回路。
+    fun onVerticalPositionChanged(chapterIndex: Int, charOffset: Int, userInitiated: Boolean) {
         val current = pager ?: return
         if (!current.syncTo(chapterIndex = chapterIndex, charOffset = charOffset)) return
         revision++
@@ -438,6 +555,7 @@ private fun ReaderContent(
                 reachedEnd = current.isAtBookEnd,
             ),
         )
+        if (userInitiated) relocateAudiobookTo(chapterIndex, charOffset)
     }
 
     fun turnNext() {
@@ -448,7 +566,9 @@ private fun ReaderContent(
             revision++
             verticalNavToken++
             notifyPosition()
-        } else {
+            // 用户手动翻到下一页：若听书会话存活，朗读立即改为从新页开头播放。
+            relocateAudiobookToCurrentPage()
+        } else if (!audiobookState.panelVisible) {
             barsVisible = true
         }
     }
@@ -461,6 +581,7 @@ private fun ReaderContent(
             revision++
             verticalNavToken++
             notifyPosition()
+            relocateAudiobookToCurrentPage()
         }
     }
 
@@ -481,6 +602,23 @@ private fun ReaderContent(
             revision++
             verticalNavToken++
             notifyPosition()
+        }
+    }
+
+    // 听书朗读到新的一句时，自动翻页 / 滚动到该句所在位置，使高亮始终可见。
+    // 面板收起为胶囊 / 迷你条时朗读仍在继续，因此闸门是会话存活（sessionActive）而非面板可见。
+    LaunchedEffect(
+        audiobookState.sessionActive,
+        audiobookState.chapterIndex,
+        audiobookState.chunkStart,
+        audiobookState.chunkEnd,
+    ) {
+        if (
+            audiobookState.sessionActive &&
+            audiobookState.chunkStart >= 0 &&
+            audiobookState.chunkEnd > audiobookState.chunkStart
+        ) {
+            jumpToBookmark(audiobookState.chapterIndex, audiobookState.chunkStart)
         }
     }
 
@@ -642,6 +780,24 @@ private fun ReaderContent(
         }
     }
 
+    // 只有听书章节与当前渲染章节一致时才下发高亮，避免切章间隙把旧区间画到别的章节上。
+    // 面板收起后会话仍存活，胶囊态同样需要逐句高亮，故用 sessionActive 而非 panelVisible。
+    val audioHighlight = audiobookState
+        .takeIf {
+            it.sessionActive &&
+                it.chunkEnd > it.chunkStart &&
+                (it.isPlaying || it.isPaused || it.isPreparing) &&
+                it.chapterIndex == (snapshot?.chapterIndex ?: state.positionChapter)
+        }
+        ?.let {
+            AudioHighlight(
+                chapterIndex = it.chapterIndex,
+                start = it.chunkStart,
+                end = it.chunkEnd,
+                color = theme.accent.copy(alpha = 0.28f),
+            )
+        }
+
 
     Box(
         modifier = Modifier
@@ -652,6 +808,7 @@ private fun ReaderContent(
                 screenHeightPx = (coords.size.height + coords.positionInWindow().y).toFloat()
             },
     ) {
+        CompositionLocalProvider(LocalAudioHighlight provides audioHighlight) {
         ReaderBackground(theme = theme)
         BoxWithConstraints(
             modifier = Modifier
@@ -742,6 +899,7 @@ private fun ReaderContent(
                     when (event.key) {
                         Key.DirectionLeft, Key.PageUp -> {
                             if (isVertical) {
+                                verticalUserScrollPending = true
                                 uiScope.launch { verticalListState.animateScrollBy(-contentHeightPx.toFloat()) }
                             } else {
                                 turnPrevious()
@@ -751,6 +909,7 @@ private fun ReaderContent(
 
                         Key.DirectionRight, Key.PageDown, Key.Spacebar -> {
                             if (isVertical) {
+                                verticalUserScrollPending = true
                                 uiScope.launch { verticalListState.animateScrollBy(contentHeightPx.toFloat()) }
                             } else {
                                 turnNext()
@@ -784,7 +943,8 @@ private fun ReaderContent(
                         when {
                             offset.x < width * 0.28f -> if (oneHand) turnNext() else turnPrevious()
                             offset.x > width * 0.72f -> turnNext()
-                            else -> barsVisible = !barsVisible
+                            // 听书面板展示期间禁止点按唤出顶 / 底栏（左右翻页仍可用）。
+                            else -> if (!audiobookState.panelVisible) barsVisible = !barsVisible
                         }
                     }
                 }
@@ -842,11 +1002,14 @@ private fun ReaderContent(
                     selectionLock = selectionLock,
                     onSearchSelected = ::searchSelectedText,
                     onPositionSaved = ::onVerticalPositionChanged,
+                    userScrollPending = verticalUserScrollPending,
+                    onUserScrollIntent = { verticalUserScrollPending = true },
+                    onUserScrollHandled = { verticalUserScrollPending = false },
                     onGoNextChapter = ::turnNext,
                     onGoPrevChapter = ::turnPrevious,
-                    onToggleBars = { barsVisible = !barsVisible },
+                    onToggleBars = { if (!audiobookState.panelVisible) barsVisible = !barsVisible },
                     onCollapseBars = { barsVisible = false },
-                    barsVisible = barsVisible,
+                    barsVisible = chromeVisible,
                 )
             } else if (settings.pageTurn == ReaderPageTurn.COVER && currentPager != null && snapshot != null) {
                 CoverPageReader(
@@ -856,9 +1019,9 @@ private fun ReaderContent(
                     flipState = coverFlipState,
                     onTurnNext = ::turnNext,
                     onTurnPrevious = ::turnPrevious,
-                    onToggleBars = { barsVisible = !barsVisible },
+                    onToggleBars = { if (!audiobookState.panelVisible) barsVisible = !barsVisible },
                     onCollapseBars = { barsVisible = false },
-                    barsVisible = barsVisible,
+                    barsVisible = chromeVisible,
                     oneHandMode = settings.oneHandMode,
                     content = content,
                     theme = theme,
@@ -962,9 +1125,9 @@ private fun ReaderContent(
                     screenHeightPx = screenHeightPx,
                     onTurnNext = ::turnNext,
                     onTurnPrevious = ::turnPrevious,
-                    onToggleBars = { barsVisible = !barsVisible },
+                    onToggleBars = { if (!audiobookState.panelVisible) barsVisible = !barsVisible },
                     onCollapseBars = { barsVisible = false },
-                    barsVisible = barsVisible,
+                    barsVisible = chromeVisible,
                     oneHandMode = settings.oneHandMode,
                     content = content,
                     theme = theme,
@@ -1141,7 +1304,7 @@ private fun ReaderContent(
             }
 
             ReaderTopBar(
-                visible = barsVisible,
+                visible = chromeVisible,
                 theme = theme,
                 bookTitle = state.book?.title.orEmpty(),
                 chapterTitle = snapshot?.chapterTitle.orEmpty(),
@@ -1164,7 +1327,7 @@ private fun ReaderContent(
             )
 
             ReaderBottomBar(
-                visible = barsVisible,
+                visible = chromeVisible,
                 theme = theme,
                 percent = snapshot?.percent ?: state.percent,
                 pageIndex = snapshot?.pageIndex ?: 0,
@@ -1178,13 +1341,21 @@ private fun ReaderContent(
                 onNextChapter = ::jumpToNextChapter,
                 onToc = { showToc = true },
                 onSettings = { showSettings = true },
+                onAudiobook = {
+                    val targetChapter = snapshot?.chapterIndex ?: state.positionChapter
+                    val targetOffset = snapshot?.page?.startOffset ?: state.positionOffset
+                    audiobookController.togglePanel(content, targetChapter, targetOffset)
+                },
+                audiobookActive = audiobookState.panelVisible ||
+                    audiobookState.isPlaying ||
+                    audiobookState.isPaused,
                 bottomInset = stableNavBarBottom,
             )
         }
 
         // 顶栏 / 底栏的纯色背景延伸到状态栏 / 导航栏区域，与栏体拼接成一整块，消除系统栏处的割裂
         AnimatedVisibility(
-            visible = barsVisible,
+            visible = chromeVisible,
             modifier = Modifier.align(Alignment.TopCenter),
             enter = fadeIn(tween(200)),
             exit = fadeOut(tween(200)),
@@ -1196,7 +1367,7 @@ private fun ReaderContent(
             )
         }
         AnimatedVisibility(
-            visible = barsVisible,
+            visible = chromeVisible,
             modifier = Modifier.align(Alignment.BottomCenter),
             enter = fadeIn(tween(200)),
             exit = fadeOut(tween(200)),
@@ -1209,6 +1380,88 @@ private fun ReaderContent(
             )
         }
     }
+
+        // 听书面板展开时，在阅读器区域铺一层透明点击捕获层（位于阅读器之上、面板之下）：
+        // 点面板外的正文任意区域直接收起为胶囊，不必非点右上角收起按钮，行为对齐 BottomSheet scrim；
+        // 同时消费本次点击，避免误触翻页 / 唤出顶底栏。面板在该层之后绘制，其按钮、滑块照常响应。
+        if (audiobookState.panelVisible) {
+            Box(
+                modifier = Modifier
+                    .fillMaxSize()
+                    .clickable(
+                        interactionSource = remember { MutableInteractionSource() },
+                        indication = null,
+                        onClick = audiobookController::hidePanel,
+                    ),
+            )
+        }
+
+        // 听书控制卡片：面板打开时顶栏 / 底栏已整体收起，卡片以 bottom sheet 形态直接居底；
+        // 横向避开导航栏侧边 inset，底部安全区间距由 Panel 内部用 stableNavBarBottom 补齐。
+        AnimatedVisibility(
+            visible = audiobookState.panelVisible,
+            modifier = Modifier
+                .align(Alignment.BottomCenter)
+                .windowInsetsPadding(
+                    WindowInsets.navigationBars.only(WindowInsetsSides.Horizontal),
+                ),
+            enter = slideInVertically(animationSpec = tween(220)) { it } + fadeIn(tween(180)),
+            exit = slideOutVertically(animationSpec = tween(180)) { it } + fadeOut(tween(160)),
+        ) {
+            AudiobookPanel(
+                state = audiobookState,
+                onTogglePlay = audiobookController::togglePlay,
+                onPrevious = audiobookController::seekPreviousChunk,
+                onNext = audiobookController::seekNextChunk,
+                onStop = audiobookController::stop,
+                onClose = audiobookController::hidePanel,
+                onVoiceSelected = audiobookController::setSid,
+                onSpeedSelected = audiobookController::setSpeed,
+                bottomInset = stableNavBarBottom,
+                containerColor = theme.surface,
+                contentColor = theme.text,
+                accentColor = theme.accent,
+                onAccentColor = theme.onAccent,
+            )
+        }
+
+        // 听书会话活动且面板收起时，在页脚行中央显示胶囊（播放/暂停、停止、展开）。
+        // 胶囊中心与页码 / 百分比页脚行中心对齐：页脚中心距底 = PageBottomPadding + PageFooterHeight/2。
+        // 唤出顶 / 底栏（chromeVisible）时胶囊让位，避免与 ReaderBottomBar 重叠。
+        AnimatedVisibility(
+            visible = audiobookState.sessionActive &&
+                !audiobookState.panelVisible &&
+                !chromeVisible,
+            modifier = Modifier
+                .align(Alignment.BottomCenter)
+                .windowInsetsPadding(
+                    WindowInsets.navigationBars.only(WindowInsetsSides.Horizontal),
+                ),
+            enter = fadeIn(tween(160)),
+            exit = fadeOut(tween(140)),
+        ) {
+            AudiobookCapsule(
+                isPlaying = audiobookState.isPlaying,
+                isPreparing = audiobookState.isPreparing,
+                onTogglePlay = audiobookController::togglePlay,
+                onStop = audiobookController::stop,
+                onExpand = {
+                    audiobookController.showPanel(
+                        content = content,
+                        chapterIndex = snapshot?.chapterIndex ?: state.positionChapter,
+                        charOffset = snapshot?.page?.startOffset ?: state.positionOffset,
+                    )
+                },
+                accentColor = theme.accent,
+                onAccentColor = theme.onAccent,
+                modifier = Modifier.padding(
+                    bottom = PageBottomPadding +
+                        PageFooterHeight / 2 -
+                        AudiobookCapsuleHeight / 2,
+                ),
+            )
+        }
+        }
     }
 }
 
@@ -1370,6 +1623,16 @@ internal data class ReaderSnapshot(
     val percent: Float,
 )
 
+/** 听书当前朗读句的高亮区间，偏移相对当前章节原文。 */
+private data class AudioHighlight(
+    val chapterIndex: Int,
+    val start: Int,
+    val end: Int,
+    val color: Color,
+)
+
+private val LocalAudioHighlight = staticCompositionLocalOf<AudioHighlight?> { null }
+
 /**
  * 单个内容块（标题 / 正文 / 图片）的渲染，左右分页与上下连续滚动共用。
  * [isLast] 为 true 时不再追加该块尾部的段间距 / 标题间距：
@@ -1425,6 +1688,23 @@ private fun PageBlockContent(
                     else -> AnnotatedString(text = block.text)
                 }
             }
+            // 听书当前句高亮：把章节级字符区间换算成块内区间，只给真正相交的文本块下发。
+            // 实际由 ReaderSelectableText / ReaderAudioHighlightText 逐字符紧贴字形绘制
+            //（与长按选择同一套画法），避免 SpanStyle 背景点亮行距与段间距。
+            val audioHighlight = LocalAudioHighlight.current
+            var audioLocalStart = -1
+            var audioLocalEnd = -1
+            if (audioHighlight != null) {
+                val localStart = (audioHighlight.start - block.startOffset)
+                    .coerceIn(0, block.text.length)
+                val localEnd = (audioHighlight.end - block.startOffset)
+                    .coerceIn(0, block.text.length)
+                if (localEnd > localStart) {
+                    audioLocalStart = localStart
+                    audioLocalEnd = localEnd
+                }
+            }
+            val audioHighlightColor = audioHighlight?.color ?: Color.Unspecified
             if (selectionState != null) {
                 ReaderSelectableText(
                     text = annotated,
@@ -1432,11 +1712,17 @@ private fun PageBlockContent(
                     selectionState = selectionState,
                     blockIndex = blockIndex,
                     highlightColor = selectionHighlight,
+                    audioHighlightStart = audioLocalStart,
+                    audioHighlightEnd = audioLocalEnd,
+                    audioHighlightColor = audioHighlightColor,
                 )
             } else {
-                Text(
+                ReaderAudioHighlightText(
                     text = annotated,
                     style = bodyStyle,
+                    audioHighlightStart = audioLocalStart,
+                    audioHighlightEnd = audioLocalEnd,
+                    audioHighlightColor = audioHighlightColor,
                 )
             }
             if (!isLast) {
@@ -1507,7 +1793,10 @@ private fun ReaderVerticalPager(
     showTimeBattery: Boolean,
     selectionLock: ReaderSelectionLock,
     onSearchSelected: (String) -> Unit,
-    onPositionSaved: (chapterIndex: Int, charOffset: Int) -> Unit,
+    onPositionSaved: (chapterIndex: Int, charOffset: Int, userInitiated: Boolean) -> Unit,
+    userScrollPending: Boolean,
+    onUserScrollIntent: () -> Unit,
+    onUserScrollHandled: () -> Unit,
     onGoNextChapter: () -> Unit,
     onGoPrevChapter: () -> Unit,
     onToggleBars: () -> Unit,
@@ -1538,21 +1827,43 @@ private fun ReaderVerticalPager(
 
     // 滚动停止时回写首个可见块的精确字符偏移（存进度 + 切回左右模式定位）。
     // 仅在发生过真实滚动后才保存，避免初始组合就覆盖位置。
+    // userInitiated 只有在「滚动周期开始时存在用户手势意图」且「本周期没有被程序化恢复打断」时才为 true：
+    // 听书自动跟随 / 外部跳转触发的 scrollToItem 会自增 restoreSignal，使本次停止不触发听书重定位，防止回路。
     val positionState = rememberUpdatedState(onPositionSaved)
+    val userScrollPendingState = rememberUpdatedState(userScrollPending)
+    val userScrollHandledState = rememberUpdatedState(onUserScrollHandled)
+    var restoreSignal by remember { mutableIntStateOf(0) }
     LaunchedEffect(listState, items) {
         var hasScrolled = false
+        var userCycle = false
+        var handledRestoreSignal = restoreSignal
         snapshotFlow { listState.isScrollInProgress }
             .collect { inProgress ->
                 if (inProgress) {
                     hasScrolled = true
+                    // 滚动一开始就消费意图标志：若意图没有成功发起滚动，也不把残留标志留给后续程序化周期。
+                    userCycle = userScrollPendingState.value
+                    if (userCycle) userScrollHandledState.value()
                 } else if (hasScrolled) {
                     hasScrolled = false
+                    val contaminatedByRestore = restoreSignal != handledRestoreSignal
+                    handledRestoreSignal = restoreSignal
+                    val userInitiated = userCycle && !contaminatedByRestore
+                    userCycle = false
                     val first = listState.firstVisibleItemIndex
                     items.getOrNull(first)?.let {
-                        positionState.value(chapterIndex, it.block.startOffset)
+                        positionState.value(chapterIndex, it.block.startOffset, userInitiated)
                     }
                 }
             }
+    }
+
+    // 手指拖动 / 快速滑动开始即标记为用户滚动（fling 的停止晚于手指抬起，不能只靠按压状态判断）。
+    val userScrollIntentState = rememberUpdatedState(onUserScrollIntent)
+    LaunchedEffect(listState) {
+        listState.interactionSource.interactions.collect { interaction ->
+            if (interaction is DragInteraction.Start) userScrollIntentState.value()
+        }
     }
 
     // 外部导航 / 切入垂直模式时，把列表滚到目标偏移所在块。
@@ -1561,6 +1872,7 @@ private fun ReaderVerticalPager(
     LaunchedEffect(restoreKey) {
         if (items.isEmpty()) return@LaunchedEffect
         val index = items.indexOfLast { it.block.startOffset <= targetOffset }.coerceAtLeast(0)
+        restoreSignal++
         listState.scrollToItem(index)
     }
 
@@ -1627,11 +1939,15 @@ private fun ReaderVerticalPager(
                     }
                     val height = size.height.toFloat()
                     when {
-                        offset.y < height * 0.30f ->
+                        offset.y < height * 0.30f -> {
+                            onUserScrollIntent()
                             scope.launch { listState.animateScrollBy(-oneScreenPx.toFloat()) }
+                        }
 
-                        offset.y > height * 0.70f ->
+                        offset.y > height * 0.70f -> {
+                            onUserScrollIntent()
                             scope.launch { listState.animateScrollBy(oneScreenPx.toFloat()) }
+                        }
 
                         else -> onToggleBars()
                     }
@@ -2482,6 +2798,8 @@ private fun BoxScope.ReaderBottomBar(
     onNextChapter: () -> Unit,
     onToc: () -> Unit,
     onSettings: () -> Unit,
+    onAudiobook: () -> Unit,
+    audiobookActive: Boolean,
     bottomInset: Dp,
 ) {
     val isChapterProgress = progressScope == ReaderProgressScope.CHAPTER
@@ -2658,6 +2976,23 @@ private fun BoxScope.ReaderBottomBar(
                     Spacer(modifier = Modifier.width(6.dp))
                     Text(text = stringResource(R.string.reader_settings), color = theme.text)
                 }
+                TextButton(
+                    onClick = onAudiobook,
+                    modifier = Modifier.weight(1f),
+                    colors = functionButtonColors,
+                ) {
+                    Icon(
+                        imageVector = NextIcons.Headset,
+                        contentDescription = null,
+                        tint = if (audiobookActive) theme.accent else theme.text,
+                        modifier = Modifier.size(18.dp),
+                    )
+                    Spacer(modifier = Modifier.width(6.dp))
+                    Text(
+                        text = "听书",
+                        color = if (audiobookActive) theme.accent else theme.text,
+                    )
+                }
             }
         }
     }
@@ -2668,3 +3003,6 @@ internal val PageBottomPadding = 30.dp
 internal val PageFooterHeight = 22.dp
 // 正文与页头 / 页脚之间的呼吸间距（正文渲染区域上下各内缩这么多）。
 internal val PageContentVerticalGap = 8.dp
+
+// 听书翻页重定位去重窗口：同章节同偏移在此窗口内的重复请求只执行一次。
+private const val RELOCATE_DEDUP_WINDOW_MS = 1_000L

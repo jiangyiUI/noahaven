@@ -25,6 +25,7 @@ import androidx.compose.foundation.layout.consumeWindowInsets
 import androidx.compose.foundation.layout.displayCutout
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.only
 import androidx.compose.foundation.layout.padding
 import androidx.compose.material3.MaterialTheme
@@ -73,9 +74,14 @@ import dev.anilbeesetti.nextplayer.core.ui.components.LocalCurrentTopLevelStackR
 import dev.anilbeesetti.nextplayer.core.ui.components.LocalNavigationBottomPadding
 import dev.anilbeesetti.nextplayer.core.ui.components.LocalTopLevelBottomBarVisibleSetter
 import dev.anilbeesetti.nextplayer.core.ui.components.LocalTopLevelFabSetter
+import dev.anilbeesetti.nextplayer.core.ui.components.TopLevelFabKey
 import dev.anilbeesetti.nextplayer.core.ui.components.TopLevelFabState
 import dev.anilbeesetti.nextplayer.core.ui.components.thenIf
 import dev.anilbeesetti.nextplayer.core.ui.theme.NextPlayerTheme
+import dev.anilbeesetti.nextplayer.feature.books.audio.AudiobookMiniPlayer
+import dev.anilbeesetti.nextplayer.feature.books.audio.AudiobookSession
+import dev.anilbeesetti.nextplayer.feature.books.navigation.BookReaderRoute
+import dev.anilbeesetti.nextplayer.feature.books.navigation.navigateToBookReader
 import dev.anilbeesetti.nextplayer.navigation.NextNavigationBar
 import dev.anilbeesetti.nextplayer.navigation.NextNavigationRail
 import dev.anilbeesetti.nextplayer.navigation.TopLevelDestination
@@ -120,6 +126,8 @@ class MainActivity : FragmentActivity() {
     @OptIn(ExperimentalPermissionsApi::class)
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
+        // 听书进程级会话（内部使用 applicationContext 创建控制器 / 后台服务绑定）。
+        AudiobookSession.init(applicationContext)
         if (savedInstanceState == null) {
             pendingPlaylistId = PlaylistShortcut.playlistId(intent = intent)
         }
@@ -252,10 +260,18 @@ class MainActivity : FragmentActivity() {
                     val topLevelFabStates =
                         remember { mutableStateMapOf<String, TopLevelFabState>() }
                     var showTopLevelBottomBar by remember { mutableStateOf(value = true) }
+                    // 听书迷你条只在书籍 Tab 显示（与音乐迷你条挂在音乐页同一逻辑）。
+                    val audiobookState by AudiobookSession.state.collectAsStateWithLifecycle()
+                    val audiobookReaderActive by AudiobookSession.readerActive
+                        .collectAsStateWithLifecycle()
+                    val audiobookMiniVisible = audiobookState.sessionActive &&
+                        !audiobookReaderActive &&
+                        navState.topLevelRoute == TopLevelDestination.BOOKS.route
                     NavigationLayout(
                         state = navState,
                         fabStates = topLevelFabStates,
                         showBottomBar = showTopLevelBottomBar,
+                        hideBookFab = audiobookMiniVisible,
                         onMoveTopLevelDestination = viewModel::moveTopLevelDestination,
                     ) { layoutPaddingValues ->
                         val railPadding = layoutPaddingValues.calculateStartPadding(
@@ -323,6 +339,58 @@ class MainActivity : FragmentActivity() {
                                     )
                                 },
                             )
+
+                            // 听书迷你条：退出阅读器后只在书籍 Tab 浮在底部导航栏之上；
+                            // 阅读器在前台时（readerActive）隐藏，阅读器内改用页脚胶囊 / 听书面板。
+                            // 挂载参数与音乐迷你条完全一致（MusicScreen）：水平边距 16dp；
+                            // 应用底栏可见时底部留「底栏高度 + 12dp」；底栏被页面隐藏（书籍分组内页 /
+                            // 选择模式等）时只留 12dp 并补 navigationBarsPadding 避开系统手势条。
+                            val navigationBottomPadding =
+                                LocalNavigationBottomPadding.current
+                            if (audiobookMiniVisible) {
+                                AudiobookMiniPlayer(
+                                    state = audiobookState,
+                                    title = AudiobookSession.meta?.title.orEmpty(),
+                                    coverFile = AudiobookSession.meta?.coverFile,
+                                    onTogglePlay = {
+                                        AudiobookSession.controller.togglePlay()
+                                    },
+                                    onStop = { AudiobookSession.controller.stop() },
+                                    onExpand = {
+                                        val activePath = AudiobookSession.meta?.path
+                                        navState.switchTo(TopLevelDestination.BOOKS.route)
+                                        if (
+                                            activePath != null &&
+                                            booksStack.none { key ->
+                                                key is BookReaderRoute && key.path == activePath
+                                            }
+                                        ) {
+                                            booksStack.navigateToBookReader(
+                                                path = activePath,
+                                                fromShelf = true,
+                                            )
+                                        }
+                                        AudiobookSession.requestExpand()
+                                    },
+                                    modifier = Modifier
+                                        .align(Alignment.BottomCenter)
+                                        .padding(horizontal = 16.dp)
+                                        .padding(
+                                            bottom = if (showTopLevelBottomBar) {
+                                                navigationBottomPadding + 12.dp
+                                            } else {
+                                                12.dp
+                                            },
+                                        )
+                                        .then(
+                                            if (showTopLevelBottomBar) {
+                                                Modifier
+                                            } else {
+                                                Modifier.navigationBarsPadding()
+                                            },
+                                        ),
+                                )
+                            }
                         }
                     }
 
@@ -352,6 +420,7 @@ fun NavigationLayout(
     state: TopLevelNavState,
     fabStates: SnapshotStateMap<String, TopLevelFabState>,
     showBottomBar: Boolean,
+    hideBookFab: Boolean = false,
     onMoveTopLevelDestination: (Int, Int) -> Unit = { _, _ -> },
     windowSizeClass: WindowSizeClass = currentWindowAdaptiveInfoV2().windowSizeClass,
     content: @Composable (PaddingValues) -> Unit,
@@ -381,6 +450,15 @@ fun NavigationLayout(
         // 这里保留上一个非空状态，避免底栏在那一帧里丢失 FAB 槽位导致胶囊位置跳动闪烁。
         if (selectedFabState != null) displayedFabState = selectedFabState
     }
+    // 听书迷你条显示期间隐藏书籍 Tab 的「继续阅读」FAB（两者都悬浮在底部同一区域）。
+    val effectiveFabState = if (
+        hideBookFab &&
+        state.destinations[state.selectedIndex].fabKey == TopLevelFabKey.BOOKS
+    ) {
+        displayedFabState?.copy(visible = false)
+    } else {
+        displayedFabState
+    }
 
     Box(modifier = Modifier.fillMaxSize()) {
         Scaffold(
@@ -393,7 +471,7 @@ fun NavigationLayout(
                 ) {
                     NextNavigationBar(
                         state = state,
-                        fabState = displayedFabState,
+                        fabState = effectiveFabState,
                         contentFocusRequester = contentFocusRequester,
                         fabFocusRequester = fabFocusRequester,
                         imageLibraryFirstTab = imageLibraryFirstTab,
@@ -416,7 +494,7 @@ fun NavigationLayout(
                                     onExit = {
                                         if (requestedFocusDirection == FocusDirection.Down &&
                                             showNavigation && showBottomBar &&
-                                            displayedFabState?.visible == true
+                                            effectiveFabState?.visible == true
                                         ) {
                                             fabFocusRequester.requestFocus()
                                         }
