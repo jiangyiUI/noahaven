@@ -23,7 +23,8 @@ enum class PronunciationKind {
  * @param from 书籍原文中要命中的词。
  * @param to [PronunciationKind.REPLACE] 时为替换文本；[PronunciationKind.PINYIN] 时为数字声调拼音，
  *   如 `hang2 zhang3`（声调 1–4，轻声 5）。
- * @param builtin 内置规则可删除（「恢复默认」可找回），但不可编辑。
+ * @param builtin 内置规则随 App 词库提供，不可删除 / 编辑，只能切换单条开关；
+ *   是否实际生效还受「默认规则总开关」与单条开关的 AND 闸控制。
  */
 data class PronunciationRule(
     val id: String,
@@ -60,8 +61,9 @@ object PronunciationRules {
     const val PINYIN_TAG = "[拼音]"
 
     /**
-     * 内置默认规则：一条对一个读音问题，全部为经过真机验证的同音 / 改写替换。
-     * 用户可删除任意一条，通过弹窗里的「恢复默认」找回。
+     * 旧版内置的 10 条精选规则：一条对一个读音问题，全部为经过真机验证的同音 / 改写替换。
+     * 完整词库另外打包在 assets/pronunciation_defaults.txt，由 [PronunciationRuleStore] 合并；
+     * 这里保留旧 id（builtin_pron_N）以兼容老版本持久化数据。
      */
     val defaults: List<PronunciationRule> = listOf(
         builtin(1, "调教", "条教", "tiáo jiào"),
@@ -150,18 +152,6 @@ object PronunciationRules {
             }
             appendLine()
         }
-    }
-
-    /** 「恢复默认」：补回被删的内置规则，保留用户自建规则与其开关状态。 */
-    fun restoreDefaults(current: List<PronunciationRule>): List<PronunciationRule> {
-        val existingById = current.associateBy { it.id }
-        val builtins = defaults.map { default -> existingById[default.id] ?: default }
-        // 导入过整表文件的用户会得到一份内置规则的自建副本（id 不同），
-        // 这里按「原词 + 类型」去重，避免列表里出现两条一模一样的内置规则。
-        val builtinKeys = defaults.mapTo(HashSet()) { it.from to it.kind }
-        val customs = current.filter { rule -> !rule.builtin && (rule.from to rule.kind) !in builtinKeys }
-        // 自建规则排在内置之后：同名时构建替换表会以后者为准，符合「用户覆盖默认」的直觉。
-        return builtins + customs
     }
 
     private fun builtin(index: Int, from: String, to: String, note: String): PronunciationRule =

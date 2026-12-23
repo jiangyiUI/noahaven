@@ -197,6 +197,8 @@ data class AudiobookState(
     val previewingSid: Int? = null,
     // 读音纠错规则（内置 + 用户自建），持久化在 Controller 的独立 SharedPreferences。
     val pronunciationRules: List<PronunciationRule> = emptyList(),
+    // 内置默认规则的总开关，与每条默认规则自己的 enabled 相互独立；实际生效 = 总开关 && 单条开关。
+    val defaultsMasterEnabled: Boolean = true,
     // 导入 / 导出 / 恢复默认等操作的即时反馈文案；null 表示无提示。由弹窗消费后清空。
     val pronunciationNotice: String? = null,
     // Kokoro 的 speed 以 1.0 为正常语速（>1 更快），不同于旧 VITS 模型 0.6 的舒适值。

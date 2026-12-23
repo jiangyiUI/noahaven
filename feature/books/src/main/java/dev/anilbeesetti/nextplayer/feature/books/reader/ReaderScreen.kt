@@ -1425,6 +1425,8 @@ private fun ReaderContent(
                 onSavePronunciationRule = audiobookController::savePronunciationRule,
                 onDeletePronunciationRule = audiobookController::deletePronunciationRule,
                 onTogglePronunciationRule = audiobookController::setPronunciationRuleEnabled,
+                onSetDefaultsMaster = audiobookController::setDefaultsMaster,
+                onClearCustomPronunciationRules = audiobookController::clearCustomPronunciationRules,
                 onResetPronunciationRules = audiobookController::resetPronunciationRules,
                 onImportPronunciationRules = audiobookController::importPronunciationRules,
                 exportPronunciationRules = audiobookController::exportPronunciationRules,

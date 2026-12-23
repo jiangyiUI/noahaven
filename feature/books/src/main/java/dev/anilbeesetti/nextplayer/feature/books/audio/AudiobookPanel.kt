@@ -84,6 +84,8 @@ fun AudiobookPanel(
     onSavePronunciationRule: (PronunciationRule) -> Unit,
     onDeletePronunciationRule: (String) -> Unit,
     onTogglePronunciationRule: (String, Boolean) -> Unit,
+    onSetDefaultsMaster: (Boolean) -> Unit,
+    onClearCustomPronunciationRules: () -> Unit,
     onResetPronunciationRules: () -> Unit,
     onImportPronunciationRules: (String, Boolean) -> Unit,
     exportPronunciationRules: () -> String,
@@ -387,10 +389,13 @@ fun AudiobookPanel(
             if (showPronunciationSheet) {
                 PronunciationSheet(
                     rules = state.pronunciationRules,
+                    defaultsMaster = state.defaultsMasterEnabled,
                     notice = state.pronunciationNotice,
                     onSave = onSavePronunciationRule,
                     onDelete = onDeletePronunciationRule,
                     onToggleEnabled = onTogglePronunciationRule,
+                    onSetDefaultsMaster = onSetDefaultsMaster,
+                    onClearCustom = onClearCustomPronunciationRules,
                     onReset = onResetPronunciationRules,
                     onImport = onImportPronunciationRules,
                     exportText = exportPronunciationRules,

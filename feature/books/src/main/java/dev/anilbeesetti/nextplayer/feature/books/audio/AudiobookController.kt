@@ -46,6 +46,7 @@ class AudiobookController(context: Context) {
             sid = loadSelectedSid(),
             enabledSids = loadEnabledSids(),
             pronunciationRules = ruleStore.load(),
+            defaultsMasterEnabled = ruleStore.loadDefaultsMaster(),
         ),
     )
     val state = _state.asStateFlow()
@@ -596,15 +597,52 @@ class AudiobookController(context: Context) {
         commitPronunciationRules(next)
     }
 
-    /** 恢复内置规则：补回被删的内置条目，保留用户自建规则。 */
+    /**
+     * 「恢复默认」：把默认规则总开关与全部内置规则的单条开关一键恢复为开启；
+     * 用户自定义规则原样保留。内置规则已不可删除，因此不再需要「找回被删内置」。
+     */
     fun resetPronunciationRules() {
-        commitPronunciationRules(ruleStore.restoreDefaults(_state.value.pronunciationRules))
-        notifyPronunciation("已恢复内置默认规则")
+        ruleStore.saveDefaultsMaster(true)
+        _state.update { it.copy(defaultsMasterEnabled = true) }
+        val next = _state.value.pronunciationRules.map { rule ->
+            if (rule.builtin) rule.copy(enabled = true) else rule
+        }
+        commitPronunciationRules(next)
+        notifyPronunciation("已恢复：默认规则总开关与全部单条开关均开启")
+    }
+
+    /**
+     * 默认规则总开关。关闭后全部内置规则被总闸强制停用，
+     * 但每条规则自己的开关位置保持不变；重新打开时，之前单独关闭的仍保持关闭（AND 闸）。
+     */
+    fun setDefaultsMaster(enabled: Boolean) {
+        if (_state.value.defaultsMasterEnabled == enabled) return
+        ruleStore.saveDefaultsMaster(enabled)
+        _state.update { it.copy(defaultsMasterEnabled = enabled) }
+        applyPronunciationRuntime(rebuildEngine = true)
+        notifyPronunciation(
+            if (enabled) "默认规则总开关已开启" else "默认规则已全部停用，单条开关状态保留",
+        )
+    }
+
+    /** 清空全部用户自建 / 导入的自定义规则；内置默认规则一条不动。 */
+    fun clearCustomPronunciationRules() {
+        val all = _state.value.pronunciationRules
+        val customCount = all.count { !it.builtin }
+        if (customCount == 0) {
+            notifyPronunciation("没有自定义规则可清空，默认规则不受影响")
+            return
+        }
+        val defaultCount = all.count { it.builtin }
+        commitPronunciationRules(all.filter { it.builtin })
+        notifyPronunciation("已清空 $customCount 条自定义规则，$defaultCount 条默认规则保留")
     }
 
     /**
      * 导入规则文本。
-     * @param merge true = 合并（同原词同类型覆盖，新词追加）；false = 整表覆盖（仅保留文件内的规则）。
+     * @param merge true = 合并（保留现有自定义，同原词同类型以文件为准）；
+     *   false = 覆盖（用文件中的新键替换全部自定义规则）。
+     *   两种模式下内置默认规则都始终保留：文件中与内置同键的条目只同步单条开关，内容以内置词库为准。
      */
     fun importPronunciationRules(text: String, merge: Boolean) {
         val parsed = PronunciationRules.parse(text)
@@ -615,16 +653,32 @@ class AudiobookController(context: Context) {
             return
         }
 
+        val current = _state.value.pronunciationRules
         val merged = if (merge) {
-            val current = _state.value.pronunciationRules
-            val incoming = parsed.rules.associateBy { it.from to it.kind }
-            val kept = current.map { rule -> incoming[rule.from to rule.kind] ?: rule }
-            val appended = parsed.rules.filter { rule ->
-                current.none { it.from == rule.from && it.kind == rule.kind }
+            val incomingByKey = parsed.rules.associateBy { it.from to it.kind }
+            val kept = current.map { existing ->
+                val incoming = incomingByKey[existing.from to existing.kind] ?: return@map existing
+                if (existing.builtin) {
+                    // 内置内容以 App 词库为准，导入文件只用来继承 / 同步该条的启用状态。
+                    existing.copy(enabled = incoming.enabled)
+                } else {
+                    existing.copy(to = incoming.to, enabled = incoming.enabled, note = incoming.note)
+                }
             }
+            val existingKeys = current.mapTo(HashSet()) { it.from to it.kind }
+            val appended = parsed.rules.filter { (it.from to it.kind) !in existingKeys }
             kept + appended
         } else {
-            parsed.rules
+            val builtinKeys = current.filter { it.builtin }.mapTo(HashSet()) { it.from to it.kind }
+            val fileByKey = parsed.rules.associateBy { it.from to it.kind }
+            val syncedBuiltins = current.mapNotNull { existing ->
+                if (!existing.builtin) return@mapNotNull null
+                val incoming = fileByKey[existing.from to existing.kind]
+                if (incoming != null) existing.copy(enabled = incoming.enabled) else existing
+            }
+            // 文件中命中内置键的条目不重复加入；其余条目整体替换旧自定义规则。
+            val newCustoms = parsed.rules.filter { (it.from to it.kind) !in builtinKeys }
+            syncedBuiltins + newCustoms
         }
         commitPronunciationRules(merged)
 
@@ -652,16 +706,28 @@ class AudiobookController(context: Context) {
     }
 
     /**
+     * 实际下发到运行时的规则视图：内置规则必须同时通过「默认规则总开关」与自身单条开关；
+     * 这里只构造临时副本，绝不把 AND 结果写回 state / 持久化，以保留用户单条开关的原始位置。
+     */
+    private fun effectiveRuntimeRules(): List<PronunciationRule> {
+        val masterOn = _state.value.defaultsMasterEnabled
+        return _state.value.pronunciationRules.map { rule ->
+            if (rule.builtin && (!masterOn || !rule.enabled)) rule.copy(enabled = false) else rule
+        }
+    }
+
+    /**
      * 把规则同步到运行时：
      * - 替换规则直接装进 [PronunciationLexicon]，下一句合成即生效，不打断当前句；
      * - 拼音规则写成 Kokoro 用户词典；词典内容变化且引擎已加载时重建一次引擎，
      *   并重启当前句，让新读音立刻可听。
      */
     private fun applyPronunciationRuntime(rebuildEngine: Boolean) {
-        PronunciationLexicon.update(_state.value.pronunciationRules)
+        val activeRules = effectiveRuntimeRules()
+        PronunciationLexicon.update(activeRules)
 
         scope.launch(Dispatchers.IO) {
-            writeUserLexicon(_state.value.pronunciationRules)
+            writeUserLexicon(activeRules)
             if (!rebuildEngine || !engine.isLoaded) return@launch
             val stamp = userLexiconStamp()
             if (stamp == appliedLexiconStamp) return@launch

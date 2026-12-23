@@ -1,9 +1,11 @@
 package dev.anilbeesetti.nextplayer.feature.books.audio
 
+import androidx.activity.compose.BackHandler
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -44,6 +46,7 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.font.FontWeight
@@ -63,10 +66,13 @@ import kotlinx.coroutines.delay
 @Composable
 internal fun PronunciationSheet(
     rules: List<PronunciationRule>,
+    defaultsMaster: Boolean,
     notice: String?,
     onSave: (PronunciationRule) -> Unit,
     onDelete: (String) -> Unit,
     onToggleEnabled: (String, Boolean) -> Unit,
+    onSetDefaultsMaster: (Boolean) -> Unit,
+    onClearCustom: () -> Unit,
     onReset: () -> Unit,
     onImport: (String, Boolean) -> Unit,
     exportText: () -> String,
@@ -82,6 +88,15 @@ internal fun PronunciationSheet(
     var pendingDelete by remember { mutableStateOf<PronunciationRule?>(null) }
     var pendingImportText by remember { mutableStateOf<String?>(null) }
     var confirmReset by remember { mutableStateOf(false) }
+    var confirmClear by remember { mutableStateOf(false) }
+    // 主页面 / 「默认规则」二级搜索页之间的切换仅属于弹窗内部 UI 状态。
+    var showDefaultsPage by remember { mutableStateOf(false) }
+
+    val defaultRules = rules.filter { it.builtin }
+    val customRules = rules.filter { !it.builtin }
+
+    // 二级页打开时，系统返回键先退回主页面，而不是直接关掉整个弹窗。
+    BackHandler(enabled = showDefaultsPage) { showDefaultsPage = false }
 
     val context = LocalContext.current
 
@@ -131,96 +146,137 @@ internal fun PronunciationSheet(
                 .padding(horizontal = 20.dp)
                 .padding(bottom = 24.dp),
         ) {
-            Row(
-                modifier = Modifier.fillMaxWidth(),
-                verticalAlignment = Alignment.CenterVertically,
-            ) {
-                Text(
-                    text = "读音纠错",
-                    style = TextStyle(
-                        color = contentColor,
-                        fontSize = 18.sp,
-                        fontWeight = FontWeight.SemiBold,
-                    ),
-                    modifier = Modifier.weight(1f),
-                )
-                PronunciationPillButton(
-                    text = "新建",
+            if (showDefaultsPage) {
+                DefaultRulesPage(
+                    rules = defaultRules,
+                    masterEnabled = defaultsMaster,
+                    onBack = { showDefaultsPage = false },
+                    onToggle = onToggleEnabled,
+                    containerColor = containerColor,
+                    contentColor = contentColor,
                     accentColor = accentColor,
                     onAccentColor = onAccentColor,
-                    filled = true,
-                    onClick = {
-                        editingRule = null
-                        editorVisible = true
-                    },
-                )
-            }
-            Text(
-                text = "一条规则纠正一个读音。同音替换下一句即生效；指定拼音会精确锁定声韵母与声调，切换后重建一次引擎。",
-                style = TextStyle(
-                    color = contentColor.copy(alpha = 0.62f),
-                    fontSize = 12.sp,
-                ),
-                modifier = Modifier.padding(top = 4.dp, bottom = 10.dp),
-            )
-
-            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                PronunciationPillButton(
-                    text = "导入",
-                    accentColor = accentColor,
-                    onAccentColor = onAccentColor,
-                    onClick = { importLauncher.launch(arrayOf("*/*")) },
-                )
-                PronunciationPillButton(
-                    text = "导出",
-                    accentColor = accentColor,
-                    onAccentColor = onAccentColor,
-                    onClick = { exportLauncher.launch("读音纠错规则.txt") },
-                )
-                PronunciationPillButton(
-                    text = "恢复默认",
-                    accentColor = accentColor,
-                    onAccentColor = onAccentColor,
-                    onClick = { confirmReset = true },
-                )
-            }
-
-            if (notice != null) {
-                Text(
-                    text = notice,
-                    style = TextStyle(color = accentColor, fontSize = 12.sp),
-                    modifier = Modifier.padding(top = 8.dp),
-                )
-            }
-
-            Spacer(modifier = Modifier.height(10.dp))
-
-            if (rules.isEmpty()) {
-                Text(
-                    text = "还没有任何规则，点右上角「新建」添加第一条。",
-                    style = TextStyle(color = contentColor.copy(alpha = 0.55f), fontSize = 13.sp),
-                    modifier = Modifier.padding(vertical = 18.dp),
                 )
             } else {
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
+                    Text(
+                        text = "读音纠错",
+                        style = TextStyle(
+                            color = contentColor,
+                            fontSize = 18.sp,
+                            fontWeight = FontWeight.SemiBold,
+                        ),
+                        modifier = Modifier.weight(1f),
+                    )
+                    PronunciationPillButton(
+                        text = "新建",
+                        accentColor = accentColor,
+                        onAccentColor = onAccentColor,
+                        icon = NextIcons.Add,
+                        onClick = {
+                            editingRule = null
+                            editorVisible = true
+                        },
+                    )
+                }
+                Text(
+                    text = "一条规则纠正一个读音。同音替换下一句即生效；指定拼音会精确锁定声韵母与声调，切换后重建一次引擎。",
+                    style = TextStyle(
+                        color = contentColor.copy(alpha = 0.62f),
+                        fontSize = 12.sp,
+                    ),
+                    modifier = Modifier.padding(top = 4.dp, bottom = 10.dp),
+                )
+
+                // 窄屏四个药丸可能放不下，整行可横向滑动，避免文字被挤压或溢出。
+                Row(
+                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .horizontalScroll(rememberScrollState()),
+                ) {
+                    PronunciationPillButton(
+                        text = "导入",
+                        accentColor = accentColor,
+                        onAccentColor = onAccentColor,
+                        onClick = { importLauncher.launch(arrayOf("*/*")) },
+                    )
+                    PronunciationPillButton(
+                        text = "导出",
+                        accentColor = accentColor,
+                        onAccentColor = onAccentColor,
+                        onClick = { exportLauncher.launch("读音纠错规则.txt") },
+                    )
+                    PronunciationPillButton(
+                        text = "恢复默认",
+                        accentColor = accentColor,
+                        onAccentColor = onAccentColor,
+                        onClick = { confirmReset = true },
+                    )
+                    PronunciationPillButton(
+                        text = "清空",
+                        accentColor = accentColor,
+                        onAccentColor = onAccentColor,
+                        onClick = { confirmClear = true },
+                    )
+                }
+
+                if (notice != null) {
+                    Text(
+                        text = notice,
+                        style = TextStyle(color = accentColor, fontSize = 12.sp),
+                        modifier = Modifier.padding(top = 8.dp),
+                    )
+                }
+
+                Spacer(modifier = Modifier.height(10.dp))
+
                 LazyColumn(
                     modifier = Modifier
                         .fillMaxWidth()
                         .heightIn(max = 460.dp),
                     verticalArrangement = Arrangement.spacedBy(4.dp),
                 ) {
-                    items(rules, key = { it.id }) { rule ->
-                        PronunciationRuleRow(
-                            rule = rule,
+                    item(key = "defaults_entry") {
+                        DefaultRulesEntryCard(
+                            count = defaultRules.size,
+                            masterEnabled = defaultsMaster,
+                            onMasterChange = onSetDefaultsMaster,
+                            onEnter = { showDefaultsPage = true },
                             contentColor = contentColor,
                             accentColor = accentColor,
                             onAccentColor = onAccentColor,
-                            onEdit = {
-                                editingRule = rule
-                                editorVisible = true
-                            },
-                            onToggle = { enabled -> onToggleEnabled(rule.id, enabled) },
-                            onDelete = { pendingDelete = rule },
                         )
+                    }
+                    if (customRules.isEmpty()) {
+                        item(key = "custom_empty_hint") {
+                            Text(
+                                text = "还没有自定义规则。上方「默认规则」已内置 ${defaultRules.size} 条，点右侧箭头可搜索并单独开关。",
+                                style = TextStyle(
+                                    color = contentColor.copy(alpha = 0.55f),
+                                    fontSize = 13.sp,
+                                ),
+                                modifier = Modifier.padding(vertical = 14.dp, horizontal = 4.dp),
+                            )
+                        }
+                    } else {
+                        items(customRules, key = { it.id }) { rule ->
+                            PronunciationRuleRow(
+                                rule = rule,
+                                contentColor = contentColor,
+                                accentColor = accentColor,
+                                onAccentColor = onAccentColor,
+                                onEdit = {
+                                    editingRule = rule
+                                    editorVisible = true
+                                },
+                                onToggle = { enabled -> onToggleEnabled(rule.id, enabled) },
+                                onDelete = { pendingDelete = rule },
+                            )
+                        }
                     }
                 }
             }
@@ -286,7 +342,7 @@ internal fun PronunciationSheet(
             textContentColor = contentColor.copy(alpha = 0.72f),
             title = { Text("导入规则") },
             text = {
-                Text("「合并」保留现有规则，同原词同类型的以文件为准；「覆盖」只保留文件里的规则（内置会变成可编辑的自建）。")
+                Text("「合并」保留现有自定义规则，同原词同类型的以文件为准；「覆盖」用文件中的新规则替换全部自定义规则。内置默认规则始终保留，文件中与默认规则同键的条目只同步开关状态。")
             },
             confirmButton = {
                 TextButton(onClick = {
@@ -318,14 +374,18 @@ internal fun PronunciationSheet(
             containerColor = containerColor,
             titleContentColor = contentColor,
             textContentColor = contentColor.copy(alpha = 0.72f),
-            title = { Text("恢复内置默认规则？") },
-            text = { Text("会补回所有被删除的内置规则，你自己添加的规则和开关状态不受影响。") },
+            title = { Text("恢复全部默认规则为开启？") },
+            text = {
+                Text(
+                    "将打开默认规则总开关，并把全部 ${defaultRules.size} 条默认规则的单条开关恢复为开启；你的 ${customRules.size} 条自定义规则不受影响。",
+                )
+            },
             confirmButton = {
                 TextButton(onClick = {
                     onReset()
                     confirmReset = false
                 }) {
-                    Text(text = "恢复", color = accentColor)
+                    Text(text = "全部开启", color = accentColor)
                 }
             },
             dismissButton = {
@@ -335,7 +395,320 @@ internal fun PronunciationSheet(
             },
         )
     }
+
+    if (confirmClear) {
+        AlertDialog(
+            onDismissRequest = { confirmClear = false },
+            containerColor = containerColor,
+            titleContentColor = contentColor,
+            textContentColor = contentColor.copy(alpha = 0.72f),
+            title = { Text("清空自定义规则？") },
+            text = {
+                Text(
+                    if (customRules.isNotEmpty()) {
+                        "将删除全部 ${customRules.size} 条你自己新建或导入的规则；${defaultRules.size} 条默认规则不受影响，一条都不会被删除。"
+                    } else {
+                        "当前没有任何自定义规则；${defaultRules.size} 条默认规则会原样保留。"
+                    },
+                )
+            },
+            confirmButton = {
+                TextButton(onClick = {
+                    onClearCustom()
+                    confirmClear = false
+                }) {
+                    Text(text = "清空", color = MaterialColorError)
+                }
+            },
+            dismissButton = {
+                TextButton(onClick = { confirmClear = false }) {
+                    Text(text = "取消", color = contentColor.copy(alpha = 0.70f))
+                }
+            },
+        )
+    }
 }
+
+/**
+ * 「默认规则」二级页：顶部返回 + 搜索框，下方列出全部内置规则。
+ * 每行只有独立 Switch，不可删除、不可点进编辑；总开关关闭时给出提示，但单条 Switch 仍显示原始位置。
+ */
+@Composable
+private fun DefaultRulesPage(
+    rules: List<PronunciationRule>,
+    masterEnabled: Boolean,
+    onBack: () -> Unit,
+    onToggle: (String, Boolean) -> Unit,
+    containerColor: Color,
+    contentColor: Color,
+    accentColor: Color,
+    onAccentColor: Color,
+) {
+    var query by remember { mutableStateOf("") }
+    val filtered = remember(rules, query) {
+        val keyword = query.trim()
+        if (keyword.isEmpty()) {
+            rules
+        } else {
+            rules.filter { rule ->
+                rule.from.contains(keyword, ignoreCase = true) ||
+                    rule.to.contains(keyword, ignoreCase = true) ||
+                    rule.note.contains(keyword, ignoreCase = true)
+            }
+        }
+    }
+
+    // 标题行与 ChapterRuleListSheet / 本弹窗主标题一致：18sp SemiBold；返回图标用全局 IconButton 默认规格。
+    Row(
+        modifier = Modifier
+            .fillMaxWidth()
+            .padding(bottom = 12.dp),
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        IconButton(onClick = onBack) {
+            Icon(
+                imageVector = NextIcons.ArrowBack,
+                contentDescription = "返回规则列表",
+                tint = contentColor,
+            )
+        }
+        Text(
+            text = "默认规则",
+            style = TextStyle(
+                color = contentColor,
+                fontSize = 18.sp,
+                fontWeight = FontWeight.SemiBold,
+            ),
+            modifier = Modifier.weight(1f),
+        )
+        Text(
+            text = "${rules.size} 条",
+            style = TextStyle(color = contentColor.copy(alpha = 0.55f), fontSize = 13.sp),
+        )
+    }
+
+    // 搜索框完全沿用 ReaderSearchSheet 的固有样式：全药丸圆角、容器同底色、accent 聚焦描边。
+    OutlinedTextField(
+        value = query,
+        onValueChange = { query = it },
+        modifier = Modifier.fillMaxWidth(),
+        singleLine = true,
+        placeholder = {
+            Text(
+                text = "搜索原词 / 读音 / 备注",
+                color = contentColor.copy(alpha = 0.55f),
+            )
+        },
+        leadingIcon = {
+            Icon(
+                imageVector = NextIcons.Search,
+                contentDescription = null,
+                tint = contentColor.copy(alpha = 0.55f),
+                modifier = Modifier.padding(start = 8.dp),
+            )
+        },
+        trailingIcon = if (query.isNotEmpty()) {
+            {
+                IconButton(onClick = { query = "" }) {
+                    Icon(
+                        imageVector = NextIcons.Close,
+                        contentDescription = "清空搜索",
+                        tint = contentColor.copy(alpha = 0.55f),
+                    )
+                }
+            }
+        } else {
+            null
+        },
+        shape = RoundedCornerShape(50),
+        colors = OutlinedTextFieldDefaults.colors(
+            focusedContainerColor = containerColor,
+            unfocusedContainerColor = containerColor,
+            focusedTextColor = contentColor,
+            unfocusedTextColor = contentColor,
+            focusedBorderColor = accentColor,
+            unfocusedBorderColor = contentColor.copy(alpha = 0.40f),
+            cursorColor = accentColor,
+        ),
+    )
+
+    // 与章节规则面板的副标题同款：纯文本提示，不加自创背景框。
+    if (!masterEnabled) {
+        Text(
+            text = "总开关已关闭：下面的单条开关保持你设置的位置，但所有默认规则暂时都不生效。",
+            style = TextStyle(color = contentColor.copy(alpha = 0.62f), fontSize = 12.sp),
+            modifier = Modifier.padding(top = 10.dp),
+        )
+    }
+
+    Spacer(modifier = Modifier.height(10.dp))
+
+    if (filtered.isEmpty()) {
+        Text(
+            text = when {
+                rules.isEmpty() -> "默认规则加载失败，请重启 App 后重试。"
+                else -> "没有匹配「${query.trim()}」的默认规则。"
+            },
+            style = TextStyle(color = contentColor.copy(alpha = 0.55f), fontSize = 13.sp),
+            modifier = Modifier.padding(vertical = 18.dp),
+        )
+    } else {
+        LazyColumn(
+            modifier = Modifier
+                .fillMaxWidth()
+                .heightIn(max = 500.dp),
+            verticalArrangement = Arrangement.spacedBy(2.dp),
+        ) {
+            items(filtered, key = { it.id }) { rule ->
+                DefaultRuleRow(
+                    rule = rule,
+                    contentColor = contentColor,
+                    accentColor = accentColor,
+                    onAccentColor = onAccentColor,
+                    onToggle = { enabled -> onToggle(rule.id, enabled) },
+                )
+            }
+        }
+    }
+}
+
+/**
+ * 主列表顶部的「默认规则」入口行，按 MD3 两行列表项排版：
+ * 左侧标题 + 副标题（整块点按进入二级页），尾部依次是总开关与进入箭头。
+ * 行本身透明、仅保留水波纹，避免在列表里堆大色块。
+ */
+@Composable
+private fun DefaultRulesEntryCard(
+    count: Int,
+    masterEnabled: Boolean,
+    onMasterChange: (Boolean) -> Unit,
+    onEnter: () -> Unit,
+    contentColor: Color,
+    accentColor: Color,
+    onAccentColor: Color,
+) {
+    Row(
+        modifier = Modifier
+            .fillMaxWidth()
+            .clip(RoundedCornerShape(12.dp))
+            .clickable(onClick = onEnter)
+            .padding(start = 12.dp, end = 4.dp, top = 6.dp, bottom = 6.dp),
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        Column(modifier = Modifier.weight(1f)) {
+            Text(
+                text = "默认规则",
+                style = TextStyle(
+                    color = contentColor,
+                    fontSize = 16.sp,
+                    fontWeight = FontWeight.Medium,
+                ),
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis,
+            )
+            Text(
+                text = "$count 条 · 点按搜索与单独开关",
+                style = TextStyle(color = contentColor.copy(alpha = 0.55f), fontSize = 12.sp),
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis,
+            )
+        }
+        Switch(
+            checked = masterEnabled,
+            onCheckedChange = onMasterChange,
+            colors = pronunciationSwitchColors(contentColor, accentColor, onAccentColor),
+        )
+        // 与自定义行尾部的删除 IconButton 同宽（48dp），让两行的 Switch 右缘对齐。
+        Box(
+            modifier = Modifier.size(48.dp),
+            contentAlignment = Alignment.Center,
+        ) {
+            Icon(
+                imageVector = NextIcons.ChevronRight,
+                contentDescription = "打开默认规则列表",
+                tint = contentColor.copy(alpha = 0.45f),
+            )
+        }
+    }
+}
+
+/**
+ * 二级页中的内置规则行，按 MD3 列表项排版：左文右开关。
+ * 没有删除按钮、整行不可点编辑；停用态整体降透明度，不再逐行铺底色。
+ */
+@Composable
+private fun DefaultRuleRow(
+    rule: PronunciationRule,
+    contentColor: Color,
+    accentColor: Color,
+    onAccentColor: Color,
+    onToggle: (Boolean) -> Unit,
+) {
+    val rowAlpha = if (rule.enabled) 1f else 0.45f
+    Row(
+        modifier = Modifier
+            .fillMaxWidth()
+            .clip(RoundedCornerShape(12.dp))
+            .padding(start = 12.dp, end = 8.dp, top = 4.dp, bottom = 4.dp),
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        Column(modifier = Modifier.weight(1f)) {
+            Text(
+                text = rule.from,
+                style = TextStyle(
+                    color = contentColor.copy(alpha = rowAlpha),
+                    fontSize = 16.sp,
+                    fontWeight = FontWeight.Medium,
+                ),
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis,
+            )
+            Text(
+                text = if (rule.kind == PronunciationKind.PINYIN) {
+                    "拼音 · ${rule.to}"
+                } else {
+                    "替换 · ${rule.to}"
+                },
+                style = TextStyle(
+                    color = contentColor.copy(alpha = 0.60f * rowAlpha),
+                    fontSize = 12.sp,
+                ),
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis,
+            )
+            if (rule.note.isNotBlank()) {
+                Text(
+                    text = rule.note,
+                    style = TextStyle(
+                        color = contentColor.copy(alpha = 0.42f * rowAlpha),
+                        fontSize = 11.sp,
+                    ),
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                )
+            }
+        }
+        Switch(
+            checked = rule.enabled,
+            onCheckedChange = onToggle,
+            colors = pronunciationSwitchColors(contentColor, accentColor, onAccentColor),
+        )
+    }
+}
+
+/** 读音纠错弹窗内统一的 Switch 配色：选中用阅读器强调色，未选用内容色描边。 */
+@Composable
+private fun pronunciationSwitchColors(
+    contentColor: Color,
+    accentColor: Color,
+    onAccentColor: Color,
+) = SwitchDefaults.colors(
+    checkedThumbColor = onAccentColor,
+    checkedTrackColor = accentColor,
+    uncheckedThumbColor = contentColor.copy(alpha = 0.65f),
+    uncheckedTrackColor = contentColor.copy(alpha = 0.14f),
+    uncheckedBorderColor = contentColor.copy(alpha = 0.22f),
+)
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
@@ -348,39 +721,23 @@ private fun PronunciationRuleRow(
     onToggle: (Boolean) -> Unit,
     onDelete: () -> Unit,
 ) {
-    val rowAlpha = if (rule.enabled) 1f else 0.5f
+    val rowAlpha = if (rule.enabled) 1f else 0.45f
     Row(
         modifier = Modifier
             .fillMaxWidth()
             .clip(RoundedCornerShape(12.dp))
-            .background(if (rule.enabled) accentColor.copy(alpha = 0.06f) else Color.Transparent)
             .clickable(enabled = !rule.builtin, onClick = onEdit)
-            .padding(start = 2.dp, end = 2.dp, top = 2.dp, bottom = 2.dp),
+            .padding(start = 12.dp, end = 4.dp, top = 4.dp, bottom = 4.dp),
         verticalAlignment = Alignment.CenterVertically,
     ) {
-        Switch(
-            checked = rule.enabled,
-            onCheckedChange = onToggle,
-            colors = SwitchDefaults.colors(
-                checkedThumbColor = onAccentColor,
-                checkedTrackColor = accentColor,
-                uncheckedThumbColor = contentColor.copy(alpha = 0.65f),
-                uncheckedTrackColor = contentColor.copy(alpha = 0.14f),
-                uncheckedBorderColor = contentColor.copy(alpha = 0.22f),
-            ),
-        )
-        Column(
-            modifier = Modifier
-                .weight(1f)
-                .padding(start = 4.dp, end = 4.dp),
-        ) {
+        Column(modifier = Modifier.weight(1f)) {
             Row(verticalAlignment = Alignment.CenterVertically) {
                 Text(
                     text = rule.from,
                     style = TextStyle(
                         color = contentColor.copy(alpha = rowAlpha),
-                        fontSize = 15.sp,
-                        fontWeight = FontWeight.SemiBold,
+                        fontSize = 16.sp,
+                        fontWeight = FontWeight.Medium,
                     ),
                     maxLines = 1,
                     overflow = TextOverflow.Ellipsis,
@@ -429,6 +786,11 @@ private fun PronunciationRuleRow(
                 )
             }
         }
+        Switch(
+            checked = rule.enabled,
+            onCheckedChange = onToggle,
+            colors = pronunciationSwitchColors(contentColor, accentColor, onAccentColor),
+        )
         IconButton(onClick = onDelete) {
             Icon(
                 imageVector = NextIcons.Delete,
@@ -610,6 +972,7 @@ private fun PronunciationPillButton(
     accentColor: Color,
     onAccentColor: Color,
     filled: Boolean = false,
+    icon: ImageVector? = null,
     onClick: () -> Unit,
 ) {
     Box(
@@ -620,15 +983,26 @@ private fun PronunciationPillButton(
             .padding(horizontal = 14.dp, vertical = 7.dp),
         contentAlignment = Alignment.Center,
     ) {
-        Text(
-            text = text,
-            style = TextStyle(
-                color = if (filled) onAccentColor else accentColor,
-                fontSize = 13.sp,
-                fontWeight = FontWeight.SemiBold,
-            ),
-            maxLines = 1,
-        )
+        Row(verticalAlignment = Alignment.CenterVertically) {
+            if (icon != null) {
+                Icon(
+                    imageVector = icon,
+                    contentDescription = null,
+                    tint = if (filled) onAccentColor else accentColor,
+                    modifier = Modifier.size(15.dp),
+                )
+                Spacer(modifier = Modifier.width(6.dp))
+            }
+            Text(
+                text = text,
+                style = TextStyle(
+                    color = if (filled) onAccentColor else accentColor,
+                    fontSize = 13.sp,
+                    fontWeight = FontWeight.SemiBold,
+                ),
+                maxLines = 1,
+            )
+        }
     }
 }
 
