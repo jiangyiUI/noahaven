@@ -113,12 +113,16 @@ class SherpaTtsEngine {
         synchronized(generateLock) {
             engine.generateWithCallback(text, sid, speed) { samples ->
                 if (!shouldContinue()) return@generateWithCallback 0
-                val count = audioTrack.write(
-                    samples,
-                    0,
-                    samples.size,
-                    AudioTrack.WRITE_BLOCKING,
-                )
+                // stop() 会在另一线程立即 release 音轨以打断阻塞写入，此时 write 可能
+                // 返回错误码或抛 IllegalStateException，统一按 0（停止回调）处理。
+                val count = runCatching {
+                    audioTrack.write(
+                        samples,
+                        0,
+                        samples.size,
+                        AudioTrack.WRITE_BLOCKING,
+                    )
+                }.getOrDefault(0)
                 if (count > 0) {
                     written += count
                     1

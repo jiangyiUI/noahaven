@@ -607,14 +607,20 @@ private fun ReaderContent(
 
     // 听书朗读到新的一句时，自动翻页 / 滚动到该句所在位置，使高亮始终可见。
     // 面板收起为胶囊 / 迷你条时朗读仍在继续，因此闸门是会话存活（sessionActive）而非面板可见。
+    // 例外：面板展开期间正文被 scrim 完全遮住，此时每个切块仍执行 jumpToBookmark（内部 openAt
+    // 可能重做整章排版测量、再 revision++ 触发正文重组）纯属主线程浪费，是播久后展开面板卡顿
+    // 的来源之一。展开时跳过跟随；panelVisible 翻回 false 会重启本 effect，用最新 chunk 补一次
+    // 定位，关闭面板即可看到当前朗读位置，胶囊态的逐句跟随不受影响。
     LaunchedEffect(
         audiobookState.sessionActive,
+        audiobookState.panelVisible,
         audiobookState.chapterIndex,
         audiobookState.chunkStart,
         audiobookState.chunkEnd,
     ) {
         if (
             audiobookState.sessionActive &&
+            !audiobookState.panelVisible &&
             audiobookState.chunkStart >= 0 &&
             audiobookState.chunkEnd > audiobookState.chunkStart
         ) {
@@ -1431,6 +1437,11 @@ private fun ReaderContent(
                 onImportPronunciationRules = audiobookController::importPronunciationRules,
                 exportPronunciationRules = audiobookController::exportPronunciationRules,
                 onClearPronunciationNotice = audiobookController::clearPronunciationNotice,
+                onEngineSelected = audiobookController::setEngineKind,
+                onQwenVoiceSelected = audiobookController::selectQwenVoice,
+                onPreviewQwenVoice = audiobookController::previewQwenVoice,
+                onDownloadQwen = audiobookController::downloadQwenComponents,
+                onCancelQwenDownload = audiobookController::cancelQwenDownload,
                 bottomInset = stableNavBarBottom,
                 containerColor = theme.surface,
                 contentColor = theme.text,

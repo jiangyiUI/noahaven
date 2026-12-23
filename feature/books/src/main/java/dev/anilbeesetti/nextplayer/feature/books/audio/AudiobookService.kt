@@ -25,6 +25,9 @@ import android.os.PowerManager
 import androidx.core.app.ServiceCompat
 import androidx.core.content.ContextCompat
 import dev.anilbeesetti.nextplayer.core.ui.R as CoreUiR
+import dev.anilbeesetti.nextplayer.feature.books.audio.qwen.QwenComponent
+import dev.anilbeesetti.nextplayer.feature.books.audio.qwen.QwenPreparePhase
+import dev.anilbeesetti.nextplayer.feature.books.audio.qwen.QwenStatus
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
@@ -180,6 +183,9 @@ class AudiobookService : Service() {
             state.chunkText.isNotBlank() -> state.chunkText
             state.isPlaying -> "正在朗读"
             state.isPaused -> "已暂停"
+            // Qwen 旁路引擎的下载 / 校验 / 解压 / 加载进度独立于 Kokoro ModelStatus，
+            // 同样必须先于通用「正在准备语音…」展示具体阶段与百分比。
+            state.qwenStatus is QwenStatus.Preparing -> qwenStatusText(state.qwenStatus)
             // 下载 / 校验 / 解压 / 引擎加载期间 isPreparing 也为 true，
             // 必须先于通用「正在准备语音…」判断，通知才能展示具体阶段与百分比。
             state.modelStatus is ModelStatus.Downloading ->
@@ -245,6 +251,21 @@ class AudiobookService : Service() {
         return builder.build()
     }
 
+    /** Qwen 准备阶段在通知栏 / 系统媒体卡片上的短状态文案。 */
+    private fun qwenStatusText(status: QwenStatus.Preparing): String {
+        val componentLabel = when (status.component) {
+            QwenComponent.BRIDGE -> "运行桥接"
+            QwenComponent.TALKER -> "主语音模型"
+            QwenComponent.CODEC -> "音频编解码器"
+        }
+        return when (status.phase) {
+            QwenPreparePhase.DOWNLOAD -> "Qwen3 下载 · $componentLabel ${status.percent}%"
+            QwenPreparePhase.VERIFY -> "正在校验 Qwen3 组件（$componentLabel）…"
+            QwenPreparePhase.EXTRACT -> "正在解压 Qwen3 运行桥接…"
+            QwenPreparePhase.LOAD -> "正在加载 Qwen3 引擎，首次可能较久…"
+        }
+    }
+
     private fun addNotificationAction(
         builder: Notification.Builder,
         iconRes: Int,
@@ -306,7 +327,9 @@ class AudiobookService : Service() {
         val sessionState = when {
             state.isPlaying -> PlaybackState.STATE_PLAYING
             state.isPaused -> PlaybackState.STATE_PAUSED
-            state.isPreparing || state.modelStatus is ModelStatus.Downloading ->
+            state.isPreparing ||
+                state.modelStatus is ModelStatus.Downloading ||
+                state.qwenStatus is QwenStatus.Preparing ->
                 PlaybackState.STATE_BUFFERING
             else -> PlaybackState.STATE_NONE
         }

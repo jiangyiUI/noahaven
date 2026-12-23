@@ -1,5 +1,8 @@
 package dev.anilbeesetti.nextplayer.feature.books.audio
 
+import dev.anilbeesetti.nextplayer.feature.books.audio.qwen.QwenStatus
+import dev.anilbeesetti.nextplayer.feature.books.audio.qwen.QwenVoice
+
 /** 音色性别分组：Kokoro v1.1 中 sid 0–57 为女声（含 3 个英文女声），58–102 为中文男声。 */
 enum class VoiceGender { FEMALE, MALE }
 
@@ -204,4 +207,17 @@ data class AudiobookState(
     // Kokoro 的 speed 以 1.0 为正常语速（>1 更快），不同于旧 VITS 模型 0.6 的舒适值。
     val speed: Float = 1.0f,
     val error: String? = null,
+
+    // —— Qwen3-TTS 旁路引擎状态（默认值保证旧构造点与 Kokoro 行为零改动）——
+    // 当前选中的引擎种类；持久化在 Controller 的 selected_engine 偏好中。
+    val engineKind: AudiobookEngineKind = AudiobookEngineKind.KOKORO,
+    // Qwen 固定 4 音色的持久化 id（QwenVoice.id），默认 Vivian。
+    val qwenVoiceId: String = QwenVoice.DEFAULT.id,
+    // Qwen 组件下载 / 校验 / 解压 / 就绪 / 错误状态；不与 Kokoro 的 modelStatus 混用。
+    val qwenStatus: QwenStatus = QwenStatus.NotReady,
+    // 正在试听的 Qwen 音色 id；null 表示无 Qwen 试听。与 Kokoro 的 previewingSid 相互独立。
+    val previewingQwenVoiceId: String? = null,
+    // 本进程最近一次 Qwen Engine.open 的实际后端标签（含 "Vulkan0" 即 GPU 生效）；
+    // null 表示引擎尚未在本进程加载，UI 不显示徽章。
+    val qwenBackendLabel: String? = null,
 )

@@ -61,6 +61,8 @@ import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import dev.anilbeesetti.nextplayer.core.ui.designsystem.NextIcons
+import dev.anilbeesetti.nextplayer.feature.books.audio.qwen.QwenAvailability
+import dev.anilbeesetti.nextplayer.feature.books.audio.qwen.QwenPanelSection
 import java.util.Locale
 import kotlin.math.roundToInt
 
@@ -90,6 +92,12 @@ fun AudiobookPanel(
     onImportPronunciationRules: (String, Boolean) -> Unit,
     exportPronunciationRules: () -> String,
     onClearPronunciationNotice: () -> Unit,
+    // Qwen3 旁路引擎回调：均带默认空实现，避免影响其他潜在预览调用点；ReaderScreen 会传入真实实现。
+    onEngineSelected: (AudiobookEngineKind) -> Unit = {},
+    onQwenVoiceSelected: (String) -> Unit = {},
+    onPreviewQwenVoice: (String) -> Unit = {},
+    onDownloadQwen: () -> Unit = {},
+    onCancelQwenDownload: () -> Unit = {},
     modifier: Modifier = Modifier,
     bottomInset: Dp = 0.dp,
     containerColor: Color = MaterialTheme.colorScheme.surface,
@@ -173,6 +181,32 @@ fun AudiobookPanel(
                 )
             }
 
+            // 双引擎切换条：Kokoro（原有全部功能）/ Qwen3（arm64 + API30+ 实验旁路）。
+            EngineSwitchRow(
+                current = state.engineKind,
+                onSelect = onEngineSelected,
+                contentColor = contentColor,
+                accentColor = accentColor,
+                onAccentColor = onAccentColor,
+            )
+
+            if (state.engineKind == AudiobookEngineKind.QWEN) {
+                QwenPanelSection(
+                    state = state,
+                    onTogglePlay = onTogglePlay,
+                    onPrevious = onPrevious,
+                    onNext = onNext,
+                    onStop = onStop,
+                    onVoiceSelected = onQwenVoiceSelected,
+                    onPreviewVoice = onPreviewQwenVoice,
+                    onDownload = onDownloadQwen,
+                    onCancelDownload = onCancelQwenDownload,
+                    onSwitchToKokoro = { onEngineSelected(AudiobookEngineKind.KOKORO) },
+                    contentColor = contentColor,
+                    accentColor = accentColor,
+                    onAccentColor = onAccentColor,
+                )
+            } else {
             val status = state.modelStatus
             when (status) {
                 is ModelStatus.Downloading -> {
@@ -348,8 +382,10 @@ fun AudiobookPanel(
                     )
                 }
             }
+            }
 
-            if (showVoiceSheet) {
+            // 「更多音色」与「Kokoro 下载线路」弹窗只属于 Kokoro 引擎；Qwen 使用独立区块与下载流程。
+            if (showVoiceSheet && state.engineKind == AudiobookEngineKind.KOKORO) {
                 VoicePickerSheet(
                     enabledSids = state.enabledSids,
                     selectedSid = state.sid,
@@ -373,7 +409,7 @@ fun AudiobookPanel(
                 )
             }
 
-            if (showModelSheet) {
+            if (showModelSheet && state.engineKind == AudiobookEngineKind.KOKORO) {
                 ModelDownloadSheet(
                     status = state.modelStatus,
                     onStart = onDownloadModel,
@@ -752,7 +788,7 @@ private fun VoicePickerRow(
 }
 
 @Composable
-private fun PanelActionButton(
+internal fun PanelActionButton(
     text: String,
     accentColor: Color,
     onAccentColor: Color,
@@ -777,7 +813,7 @@ private fun PanelActionButton(
 }
 
 @Composable
-private fun CircleIconButton(
+internal fun CircleIconButton(
     icon: ImageVector,
     contentDescription: String,
     onClick: () -> Unit,
@@ -807,3 +843,72 @@ private fun CircleIconButton(
 // 语速可连续调节：下限 0.4×（≈2.7 字/秒），上限 1.5× 留给快读。
 private const val SPEED_MIN = 0.4f
 private const val SPEED_MAX = 1.5f
+
+/**
+ * Kokoro / Qwen3 引擎切换条。Qwen 不支持的设备上仍允许点入，由 QwenPanelSection
+ * 展示具体不支持原因与「回到 Kokoro」按钮，而不是静默禁用导致用户找不到 Qwen 状态。
+ */
+@Composable
+private fun EngineSwitchRow(
+    current: AudiobookEngineKind,
+    onSelect: (AudiobookEngineKind) -> Unit,
+    contentColor: Color,
+    accentColor: Color,
+    onAccentColor: Color,
+) {
+    Row(
+        modifier = Modifier
+            .fillMaxWidth()
+            .clip(RoundedCornerShape(12.dp))
+            .background(contentColor.copy(alpha = 0.06f))
+            .padding(4.dp),
+        horizontalArrangement = Arrangement.spacedBy(4.dp),
+    ) {
+        EngineTab(
+            text = "Kokoro 中文",
+            selected = current == AudiobookEngineKind.KOKORO,
+            onClick = { onSelect(AudiobookEngineKind.KOKORO) },
+            contentColor = contentColor,
+            accentColor = accentColor,
+            onAccentColor = onAccentColor,
+            modifier = Modifier.weight(1f),
+        )
+        EngineTab(
+            text = if (QwenAvailability.isSupported) "Qwen3 · 实验" else "Qwen3 · 不支持",
+            selected = current == AudiobookEngineKind.QWEN,
+            onClick = { onSelect(AudiobookEngineKind.QWEN) },
+            contentColor = contentColor,
+            accentColor = accentColor,
+            onAccentColor = onAccentColor,
+            modifier = Modifier.weight(1f),
+        )
+    }
+}
+
+@Composable
+private fun EngineTab(
+    text: String,
+    selected: Boolean,
+    onClick: () -> Unit,
+    contentColor: Color,
+    accentColor: Color,
+    onAccentColor: Color,
+    modifier: Modifier = Modifier,
+) {
+    Box(
+        modifier = modifier
+            .clip(RoundedCornerShape(9.dp))
+            .background(if (selected) accentColor else Color.Transparent)
+            .clickable(onClick = onClick)
+            .padding(vertical = 8.dp),
+        contentAlignment = Alignment.Center,
+    ) {
+        Text(
+            text = text,
+            style = MaterialTheme.typography.labelLarge,
+            fontWeight = FontWeight.SemiBold,
+            color = if (selected) onAccentColor else contentColor.copy(alpha = 0.72f),
+            maxLines = 1,
+        )
+    }
+}

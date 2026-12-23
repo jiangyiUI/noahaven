@@ -68,6 +68,10 @@
 # sherpa-onnx 的 JNI 方法与 Kotlin 配置类由 native 代码按名称访问；保留其 API。
 -keep class com.k2fsa.sherpa.onnx.** { *; }
 
+# Qwen3-TTS 桥接 JNI：Engine 与 QwenDevices 的方法名由 native 库静态符号按名绑定。
+-keep class com.qwen3.android.** { *; }
+-keep class dev.renakoni.voicebox.model.qwen3.QwenDevices { *; }
+
 # ML Kit 通过 Firebase ComponentRegistrar 和 Manifest meta-data 反射注册翻译组件。
 -keep class com.google.mlkit.** { *; }
 -keep class dev.anilbeesetti.nextplayer.feature.player.ai.VoxNexusNativeBridge { *; }

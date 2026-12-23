@@ -4,6 +4,16 @@ import android.content.Context
 import android.media.AudioAttributes
 import android.media.AudioFormat
 import android.media.AudioTrack
+import android.util.Log
+import dev.anilbeesetti.nextplayer.feature.books.audio.qwen.QwenAvailability
+import dev.anilbeesetti.nextplayer.feature.books.audio.qwen.QwenCatalog
+import dev.anilbeesetti.nextplayer.feature.books.audio.qwen.QwenComponent
+import dev.anilbeesetti.nextplayer.feature.books.audio.qwen.QwenComponentManager
+import dev.anilbeesetti.nextplayer.feature.books.audio.qwen.QwenPreparePhase
+import dev.anilbeesetti.nextplayer.feature.books.audio.qwen.QwenSynthesisException
+import dev.anilbeesetti.nextplayer.feature.books.audio.qwen.QwenStatus
+import dev.anilbeesetti.nextplayer.feature.books.audio.qwen.QwenTtsEngine
+import dev.anilbeesetti.nextplayer.feature.books.audio.qwen.QwenVoice
 import dev.anilbeesetti.nextplayer.feature.books.model.BookContent
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.CoroutineScope
@@ -12,6 +22,7 @@ import kotlinx.coroutines.Job
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.cancel
 import kotlinx.coroutines.cancelAndJoin
+import kotlinx.coroutines.channels.Channel
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.asStateFlow
@@ -26,6 +37,12 @@ class AudiobookController(context: Context) {
     private val appContext = context.applicationContext
     private val modelManager = TtsModelManager(appContext)
     private val engine = SherpaTtsEngine()
+
+    // Qwen3-TTS 旁路引擎：与 Kokoro 的 manager/engine 完全并列、互不引用，
+    // 独立下载目录、独立状态、独立 native 会话；切换引擎时释放另一引擎的 native 内存。
+    private val qwenComponents = QwenComponentManager(appContext)
+    private val qwenEngine = QwenTtsEngine()
+
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.Main.immediate)
 
     // 音色选择（当前 sid + 横向条上勾选的 sid 集合）持久化在听书自己的偏好文件里，
@@ -47,6 +64,9 @@ class AudiobookController(context: Context) {
             enabledSids = loadEnabledSids(),
             pronunciationRules = ruleStore.load(),
             defaultsMasterEnabled = ruleStore.loadDefaultsMaster(),
+            engineKind = loadEngineKind(),
+            qwenVoiceId = loadQwenVoiceId(),
+            qwenStatus = initialQwenStatus(),
         ),
     )
     val state = _state.asStateFlow()
@@ -60,6 +80,11 @@ class AudiobookController(context: Context) {
     private var playbackJob: Job? = null
     // 模型下载 / 解压阶段的任务：停止时必须一并取消，否则 ensure 返回后仍会调 start() 重新朗读。
     private var prepareJob: Job? = null
+
+    // Qwen 组件下载 / 校验 / 解压 / 加载阶段的独立任务与代际令牌，语义与 Kokoro 的 prepareJob 相同。
+    private var qwenPrepareJob: Job? = null
+    @Volatile
+    private var qwenPrepareGeneration: Long = 0L
 
     // 用户本次显式选择的线路；下载准备中翻页触发 force 重启时必须沿用，不能偷偷改回自动线路。
     @Volatile
@@ -151,14 +176,8 @@ class AudiobookController(context: Context) {
 
         when {
             active -> start(validChapter, validOffset)
-            prepareJob?.isActive == true ->
-                downloadAndStart(
-                    book = book,
-                    chapterIndex = validChapter,
-                    offset = validOffset,
-                    force = true,
-                    mirror = currentDownloadMirror,
-                )
+            // 下载 / 准备中翻页：只同步待播锚点。绝不取消下载、不重跑准备流程，
+            // 也不改 panelVisible——用户已收起为胶囊时，翻页不应强制弹出听书面板。
             else -> _state.update {
                 it.copy(
                     chapterIndex = validChapter,
@@ -182,6 +201,12 @@ class AudiobookController(context: Context) {
     fun togglePlay() {
         val current = _state.value
         val book = content ?: return
+
+        // Qwen 引擎走独立的状态机分支，Kokoro 的 modelStatus / downloadAndStart 完全不参与。
+        if (current.engineKind == AudiobookEngineKind.QWEN) {
+            toggleQwenPlay()
+            return
+        }
 
         when {
             current.isPlaying -> pause()
@@ -348,6 +373,9 @@ class AudiobookController(context: Context) {
         prepareGeneration += 1
         prepareJob?.cancel()
         prepareJob = null
+        qwenPrepareGeneration += 1
+        qwenPrepareJob?.cancel()
+        qwenPrepareJob = null
         val job = playbackJob
         playbackJob = null
         _state.update {
@@ -360,9 +388,18 @@ class AudiobookController(context: Context) {
                 chunkEnd = it.chunkStart,
             )
         }
+        // 必须在 cancelAndJoin 之前立即释放音轨：播放协程可能正阻塞在不可取消的
+        // AudioTrack.write(WRITE_BLOCKING) 中写一整块 PCM（稳态块可达上百字、十秒以上），
+        // 协程 cancel 无法打断该阻塞调用，若等 join 后再释放，第一次点停止只会更新面板、
+        // 声音仍继续播当前块；而再点一次时 playbackJob 已为 null，会直接执行 releaseTrack，
+        // 反而「第二次才停」。这里与 stopPreview()→releasePreviewTrack() 同一已验证模式：
+        // pause+flush 让阻塞中的 write 立即返回错误，随后 stop/release；播放循环经
+        // !active / job 已取消退出，其 finally 对同一 track 的重复释放有 runCatching 兜底。
+        releaseTrack()
         scope.launch {
             job?.cancelAndJoin()
-            // 停止后若立刻重新播放，playbackJob 已指向新任务和新 AudioTrack，不能误释放。
+            // 停止后若立刻重新播放，playbackJob 已指向新任务和新 AudioTrack，不能误释放；
+            // 未重启时 activeTrack 已被上面同步置空，这里的 releaseTrack() 是幂等 no-op。
             if (playbackJob == null) releaseTrack()
         }
     }
@@ -515,14 +552,14 @@ class AudiobookController(context: Context) {
         }
     }
 
-    /** 停止当前试听（关闭弹窗、恢复正文、停止 / 释放控制器时调用）。 */
+    /** 停止当前试听（关闭弹窗、恢复正文、停止 / 释放控制器时调用）。Kokoro 与 Qwen 试听共用同一任务 / 轨道槽位。 */
     fun stopPreview() {
         previewToken = 0
         previewJob?.cancel()
         previewJob = null
         releasePreviewTrack()
-        if (_state.value.previewingSid != null) {
-            _state.update { it.copy(previewingSid = null) }
+        if (_state.value.previewingSid != null || _state.value.previewingQwenVoiceId != null) {
+            _state.update { it.copy(previewingSid = null, previewingQwenVoiceId = null) }
         }
     }
 
@@ -567,6 +604,27 @@ class AudiobookController(context: Context) {
         voicePrefs.edit()
             .putString(KEY_ENABLED_SIDS, sids.sorted().joinToString(","))
             .apply()
+    }
+
+    // —— Qwen 引擎偏好与初始状态：新增独立 key，不改动 Kokoro 旧 key 的含义 ——
+
+    private fun loadEngineKind(): AudiobookEngineKind {
+        val stored = AudiobookEngineKind.fromId(voicePrefs.getString(KEY_SELECTED_ENGINE, null))
+        // 在不支持 Qwen 的设备上即使读到旧的 qwen 值也回落到 Kokoro，避免启动进入不可用分支。
+        return if (stored == AudiobookEngineKind.QWEN && !QwenAvailability.isSupported) {
+            AudiobookEngineKind.KOKORO
+        } else {
+            stored ?: AudiobookEngineKind.KOKORO
+        }
+    }
+
+    private fun loadQwenVoiceId(): String =
+        QwenVoice.byId(voicePrefs.getString(KEY_QWEN_VOICE_ID, null)).id
+
+    private fun initialQwenStatus(): QwenStatus = when {
+        !QwenAvailability.isSupported -> QwenStatus.Unsupported
+        qwenComponents.baseReady() -> QwenStatus.Ready(qwenComponents.customVoiceAvailable())
+        else -> QwenStatus.NotReady
     }
 
     // —— 读音纠错规则 ——
@@ -797,11 +855,15 @@ class AudiobookController(context: Context) {
         prepareGeneration += 1
         prepareJob?.cancel()
         prepareJob = null
+        qwenPrepareGeneration += 1
+        qwenPrepareJob?.cancel()
+        qwenPrepareJob = null
         playbackJob = null
 
         if (job == null) {
             releaseTrack()
             engine.release()
+            qwenEngine.release()
             scope.cancel()
             return
         }
@@ -809,6 +871,7 @@ class AudiobookController(context: Context) {
         job.invokeOnCompletion {
             releaseTrack()
             engine.release()
+            qwenEngine.release()
             scope.cancel()
         }
         job.cancel()
@@ -817,6 +880,12 @@ class AudiobookController(context: Context) {
     }
 
     private fun start(chapterIndex: Int, offset: Int, startPaused: Boolean = false) {
+        // Qwen 播放循环完全独立（独立组件准备 / 引擎 / 音色 / 重试），Kokoro 主循环保持原样。
+        if (_state.value.engineKind == AudiobookEngineKind.QWEN) {
+            startQwen(chapterIndex, offset, startPaused)
+            return
+        }
+
         val book = content ?: return
         require(chapterIndex in book.chapters.indices) { "章节序号无效" }
 
@@ -828,6 +897,8 @@ class AudiobookController(context: Context) {
         playbackJob = scope.launch {
             previousJob?.cancelAndJoin()
             runCatching { releaseTrack() }
+            // 若上一个播放任务属于 Qwen（引擎切换），其 job 已 join，安全释放 Qwen native 会话。
+            withContext(Dispatchers.IO) { runCatching { qwenEngine.release() } }
 
             val job = coroutineContext[Job]
             var track: AudioTrack? = null
@@ -1006,6 +1077,939 @@ class AudiobookController(context: Context) {
         }
     }
 
+    // —— Qwen3-TTS 旁路引擎：切换 / 下载 / 音色 / 试听 / 播放循环 ——
+    // 设计原则：不改动 Kokoro 的 downloadAndStart / start / previewVoice 主路径，
+    // Qwen 全部状态与协程独立；仅复用 AudioTrack 构建、播放门、高亮写法与文本读音归一化。
+
+    /** 切换 Kokoro / Qwen 引擎。停止试听、持久化选择，并在有会话时从当前句重启。 */
+    fun setEngineKind(kind: AudiobookEngineKind) {
+        if (kind == _state.value.engineKind) return
+
+        if (kind == AudiobookEngineKind.QWEN && !QwenAvailability.isSupported) {
+            // 允许进入 Qwen 区块查看不支持原因，但不持久化该选择。
+            _state.update {
+                it.copy(
+                    engineKind = AudiobookEngineKind.QWEN,
+                    qwenStatus = QwenStatus.Unsupported,
+                )
+            }
+            return
+        }
+
+        stopPreview()
+
+        // 切换 tab / 引擎不取消任何后台下载：prepareJob / qwenPrepareJob 继续运行，
+        // 进度保存在各自的 StateFlow 中，切回面板即可看到最新进度。
+        // 只有用户显式点「取消下载」或 stop() 才取消任务。
+
+        voicePrefs.edit().putString(KEY_SELECTED_ENGINE, kind.id).apply()
+        val wasPaused = _state.value.isPaused
+        _state.update { it.copy(engineKind = kind, error = null) }
+
+        if (!active) {
+            // 没有播放会话：立刻在 IO 线程释放另一引擎的 native 会话，避免两套大模型常驻。
+            scope.launch(Dispatchers.IO) {
+                if (kind == AudiobookEngineKind.QWEN) {
+                    runCatching { engine.release() }
+                } else {
+                    runCatching { qwenEngine.release() }
+                }
+            }
+            return
+        }
+
+        // 有会话：start() 会按新的 engineKind 分流到对应播放循环；
+        // 旧播放任务在新协程内 cancelAndJoin，随后释放旧引擎，native 内存不叠加。
+        start(
+            chapterIndex = _state.value.chapterIndex,
+            offset = _state.value.chunkStart.coerceAtLeast(0),
+            startPaused = wasPaused,
+        )
+    }
+
+    /** 选择 4 个固定 Qwen 音色之一；持久化并在 Qwen 朗读中从当前句重启以立即听到新音色。 */
+    fun selectQwenVoice(voiceId: String) {
+        val voice = QwenVoice.entries.firstOrNull { it.id == voiceId } ?: return
+        stopPreview()
+        voicePrefs.edit().putString(KEY_QWEN_VOICE_ID, voice.id).apply()
+        val wasPaused = _state.value.isPaused
+        _state.update { it.copy(qwenVoiceId = voice.id) }
+
+        // 多 speaker 兼容包下 QwenTtsEngine.load 对同一 talker 复用句柄，切音色不重载模型；
+        // 但当前句已用旧 speaker 合成入队，重启当前句才能立即生效。
+        if (active && _state.value.engineKind == AudiobookEngineKind.QWEN) {
+            start(
+                chapterIndex = _state.value.chapterIndex,
+                offset = _state.value.chunkStart.coerceAtLeast(0),
+                startPaused = wasPaused,
+            )
+        }
+    }
+
+    /** Qwen 区块主按钮：下载 / 校验 / 解压 / 加载组件并从当前位置起播。 */
+    fun downloadQwenComponents() {
+        prepareQwenAndStart(
+            chapterIndex = _state.value.chapterIndex,
+            offset = _state.value.chunkStart.coerceAtLeast(0),
+        )
+    }
+
+    /** 取消 Qwen 下载准备；保留 .part 断点，状态回到 NotReady。 */
+    fun cancelQwenDownload() {
+        if (_state.value.qwenStatus !is QwenStatus.Preparing) return
+        qwenPrepareGeneration += 1
+        qwenPrepareJob?.cancel()
+        qwenPrepareJob = null
+        // 下载也可能由 Qwen 试听触发（同一个 ensure）：一并停止试听协程。
+        stopPreview()
+        active = false
+        paused = false
+        _state.update {
+            it.copy(
+                qwenStatus = QwenStatus.NotReady,
+                sessionActive = false,
+                isPreparing = false,
+                isPlaying = false,
+                isPaused = false,
+            )
+        }
+    }
+
+    private fun toggleQwenPlay() {
+        val current = _state.value
+        when {
+            current.isPlaying -> pause()
+            current.isPaused -> resume()
+            current.qwenStatus is QwenStatus.Preparing -> Unit
+            current.qwenStatus is QwenStatus.Unsupported -> Unit
+            current.qwenStatus is QwenStatus.Ready -> start(
+                chapterIndex = current.chapterIndex,
+                offset = current.chunkStart.coerceAtLeast(0),
+            )
+            // NotReady / Error：Error 时点击主播放等价于重新准备（断点续传 + 重试）。
+            else -> prepareQwenAndStart(
+                chapterIndex = current.chapterIndex,
+                offset = current.chunkStart.coerceAtLeast(0),
+            )
+        }
+    }
+
+    private fun prepareQwenAndStart(
+        chapterIndex: Int,
+        offset: Int,
+        force: Boolean = false,
+    ) {
+        if (!QwenAvailability.isSupported) {
+            _state.update { it.copy(qwenStatus = QwenStatus.Unsupported) }
+            return
+        }
+        if (!force && _state.value.qwenStatus is QwenStatus.Preparing) return
+        val book = content ?: return
+        attach(book)
+
+        val generation = ++qwenPrepareGeneration
+        _state.update {
+            it.copy(
+                qwenStatus = QwenStatus.Preparing(
+                    component = QwenComponent.BRIDGE,
+                    phase = QwenPreparePhase.DOWNLOAD,
+                    percent = 0,
+                    downloadedBytes = 0L,
+                    totalBytes = QwenComponent.BRIDGE.bytes,
+                ),
+                sessionActive = true,
+                isPreparing = true,
+                error = null,
+                panelVisible = true,
+                chapterIndex = chapterIndex,
+                chunkStart = offset,
+                chunkEnd = offset,
+            )
+        }
+
+        qwenPrepareJob?.cancel()
+        qwenPrepareJob = scope.launch(Dispatchers.IO) {
+            try {
+                qwenComponents.ensure { component, phase, percent, downloaded, total ->
+                    if (generation == qwenPrepareGeneration) {
+                        _state.update {
+                            it.copy(
+                                qwenStatus = QwenStatus.Preparing(
+                                    component = component,
+                                    phase = phase,
+                                    percent = percent,
+                                    downloadedBytes = downloaded,
+                                    totalBytes = total,
+                                ),
+                            )
+                        }
+                    }
+                }
+                if (generation != qwenPrepareGeneration) return@launch
+
+                val voice = QwenVoice.byId(_state.value.qwenVoiceId)
+                // LOAD 阶段：打开 Talker + Codec；首次加载可能耗时数十秒。
+                _state.update {
+                    it.copy(
+                        qwenStatus = QwenStatus.Preparing(
+                            component = QwenComponent.TALKER,
+                            phase = QwenPreparePhase.LOAD,
+                            percent = 0,
+                            downloadedBytes = 0L,
+                            totalBytes = 0L,
+                        ),
+                    )
+                }
+                withContext(Dispatchers.IO) {
+                    qwenEngine.load(
+                        runtimeDir = qwenComponents.runtimeDir,
+                        talker = qwenComponents.resolveTalker(voice),
+                        codec = qwenComponents.codecFile,
+                        cacheDir = qwenComponents.cacheDir,
+                    )
+                }
+                if (generation != qwenPrepareGeneration) return@launch
+
+                _state.update {
+                    it.copy(
+                        qwenStatus = QwenStatus.Ready(qwenComponents.customVoiceAvailable()),
+                        qwenBackendLabel = qwenEngine.activeBackendLabel,
+                    )
+                }
+                withContext(Dispatchers.Main) {
+                    if (generation == qwenPrepareGeneration) start(chapterIndex, offset)
+                }
+            } catch (cancellation: kotlinx.coroutines.CancellationException) {
+                throw cancellation
+            } catch (error: Throwable) {
+                if (generation == qwenPrepareGeneration) {
+                    val message = error.message ?: "Qwen 组件准备失败"
+                    _state.update {
+                        it.copy(
+                            qwenStatus = QwenStatus.Error(message),
+                            isPreparing = false,
+                            isPlaying = false,
+                            isPaused = false,
+                            error = message,
+                        )
+                    }
+                }
+            }
+        }
+    }
+
+    /**
+     * Qwen 音色试听：与 [previewVoice] 共用 previewJob / previewTrack / previewToken 槽位，
+     * 因此 Kokoro 与 Qwen 试听天然互斥；独立的 previewingQwenVoiceId 驱动 Qwen 芯片图标。
+     */
+    fun previewQwenVoice(voiceId: String) {
+        val voice = QwenVoice.entries.firstOrNull { it.id == voiceId } ?: return
+
+        if (_state.value.previewingQwenVoiceId == voice.id) {
+            stopPreview()
+            return
+        }
+
+        previewJob?.cancel()
+        releasePreviewTrack()
+
+        // 正文播放中（或引擎加载 / 首句合成的准备阶段）先暂停，并靠 previewToken 让正文合成
+        // 回调尽快退出、释放引擎合成锁，避免两个声音叠加。试听结束后不自动恢复，由用户显式按播放。
+        if (active && !paused) pause()
+
+        val token = ++previewToken
+        // 先置 token 再 flush 正文音轨：正文播放协程可能正阻塞在 AudioTrack WRITE_BLOCKING 上
+        // （暂停后缓冲已满），不 flush 它就不会返回，且一直持有 Qwen native 合成锁，试听合成
+        // 会永久等锁。flush 唤醒阻塞写，其 shouldContinue 此刻也因 previewToken != 0 立即失效。
+        runCatching { activeTrack?.pause(); activeTrack?.flush() }
+        _state.update { it.copy(previewingQwenVoiceId = voice.id) }
+
+        previewJob = scope.launch {
+            var track: AudioTrack? = null
+            try {
+                withContext(Dispatchers.IO) {
+                    if (!qwenComponents.baseReady()) {
+                        qwenComponents.ensure { component, phase, percent, downloaded, total ->
+                            // cancelQwenDownload/stopPreview 会令 token 失效：垂死下载的进度不得再
+                            // 把已复位的 NotReady 状态覆盖回 Preparing。
+                            if (previewToken == token) {
+                                _state.update {
+                                    it.copy(
+                                        qwenStatus = QwenStatus.Preparing(
+                                            component = component,
+                                            phase = phase,
+                                            percent = percent,
+                                            downloadedBytes = downloaded,
+                                            totalBytes = total,
+                                        ),
+                                    )
+                                }
+                            }
+                        }
+                    }
+                    qwenEngine.load(
+                        runtimeDir = qwenComponents.runtimeDir,
+                        talker = qwenComponents.resolveTalker(voice),
+                        codec = qwenComponents.codecFile,
+                        cacheDir = qwenComponents.cacheDir,
+                    )
+                }
+                _state.update {
+                    it.copy(
+                        qwenStatus = QwenStatus.Ready(qwenComponents.customVoiceAvailable()),
+                        qwenBackendLabel = qwenEngine.activeBackendLabel,
+                    )
+                }
+
+                track = createAudioTrack(qwenEngine.sampleRate).also {
+                    previewTrack = it
+                    it.play()
+                }
+
+                val speaker = qwenComponents.speakerFor(voice)
+                val referenceFile = withContext(Dispatchers.IO) { qwenComponents.ensureReferenceAudio() }
+                val written = withContext(Dispatchers.IO) {
+                    qwenEngine.synthesizeAndWrite(
+                        text = PREVIEW_SAMPLE_TEXT,
+                        speaker = speaker,
+                        audioTrack = track,
+                        seed = QwenCatalog.SEED_BASE,
+                        shouldContinue = { previewToken == token },
+                        referencePath = referenceFile?.absolutePath,
+                        referenceTranscript =
+                            if (referenceFile != null) QwenCatalog.REFERENCE_TRANSCRIPT else "",
+                    )
+                }
+                awaitPreviewDrain(track, written, token)
+            } catch (cancellation: kotlinx.coroutines.CancellationException) {
+                throw cancellation
+            } catch (_: Throwable) {
+                // 试听失败不影响正文状态机，按钮随 previewingQwenVoiceId 复位恢复。
+            } finally {
+                if (previewTrack === track) previewTrack = null
+                runCatching {
+                    track?.pause()
+                    track?.flush()
+                    track?.stop()
+                    track?.release()
+                }
+                if (previewToken == token) previewToken = 0
+                _state.update {
+                    if (it.previewingQwenVoiceId == voice.id && previewToken == 0) {
+                        it.copy(previewingQwenVoiceId = null)
+                    } else {
+                        it
+                    }
+                }
+            }
+        }
+    }
+
+    /**
+     * Qwen 正文流式流水线事件：producer 顺序合成大块文本并把 native PCM 片段投入 Channel，
+     * consumer 顺序写 AudioTrack。BlockStart/BlockEnd 用于高亮和 offset 提交，Skip 表示
+     * 重试耗尽或部分失败后跳过该文本块。
+     */
+    private sealed class QwenStreamEvent {
+        data class BlockStart(
+            val chapterIndex: Int,
+            val chunk: TextChunk,
+        ) : QwenStreamEvent()
+
+        data class Pcm(val data: FloatArray) : QwenStreamEvent()
+
+        data class BlockEnd(
+            val chapterIndex: Int,
+            val endOffset: Int,
+        ) : QwenStreamEvent()
+
+        data class Skip(
+            val chapterIndex: Int,
+            val endOffset: Int,
+        ) : QwenStreamEvent()
+
+        object End : QwenStreamEvent()
+    }
+
+    private enum class QwenStreamOutcome {
+        Ended,
+        Interrupted,
+        Stopped,
+        Recoverable,
+    }
+
+    /**
+     * Qwen 正文播放循环：结构与 Kokoro [start] 对齐（播放门、高亮帧监听、Chunk 推进、
+     * 统一 AudioTrack / 生命周期），区别仅为组件准备与 Qwen 流式合成（无语速、带重试）。
+     * 本函数由 [start] 在 engineKind == QWEN 时分流调用。
+     */
+    private fun startQwen(chapterIndex: Int, offset: Int, startPaused: Boolean = false) {
+        val book = content ?: return
+        require(chapterIndex in book.chapters.indices) { "章节序号无效" }
+
+        val previousJob = playbackJob
+        active = true
+        paused = startPaused
+        resumeGate?.complete(Unit)
+
+        playbackJob = scope.launch {
+            previousJob?.cancelAndJoin()
+            runCatching { releaseTrack() }
+            // 若上一个播放任务属于 Kokoro（引擎切换），其 job 已 join，安全释放 Kokoro native 会话。
+            withContext(Dispatchers.IO) { runCatching { engine.release() } }
+
+            val job = coroutineContext[Job]
+            var track: AudioTrack? = null
+            try {
+                _state.update {
+                    it.copy(
+                        sessionActive = true,
+                        isPreparing = true,
+                        error = null,
+                        chapterIndex = chapterIndex,
+                        chunkStart = offset,
+                        chunkEnd = offset,
+                        chunkText = "",
+                    )
+                }
+
+                if (!QwenAvailability.isSupported) {
+                    _state.update { it.copy(qwenStatus = QwenStatus.Unsupported) }
+                    return@launch
+                }
+
+                if (!qwenComponents.baseReady()) {
+                    qwenComponents.ensure { component, phase, percent, downloaded, total ->
+                        if (job?.isActive == true) {
+                            _state.update {
+                                it.copy(
+                                    qwenStatus = QwenStatus.Preparing(
+                                        component = component,
+                                        phase = phase,
+                                        percent = percent,
+                                        downloadedBytes = downloaded,
+                                        totalBytes = total,
+                                    ),
+                                )
+                            }
+                        }
+                    }
+                }
+
+                val voice = QwenVoice.byId(_state.value.qwenVoiceId)
+                withContext(Dispatchers.IO) {
+                    try {
+                        qwenEngine.load(
+                            runtimeDir = qwenComponents.runtimeDir,
+                            talker = qwenComponents.resolveTalker(voice),
+                            codec = qwenComponents.codecFile,
+                            cacheDir = qwenComponents.cacheDir,
+                        )
+                    } catch (loadError: Throwable) {
+                        // Ready 只代表文件齐全，so 加载 / Engine.open 仍可能失败（如系统权限限制）。
+                        // 直接落到 Error 态展示原因与「重试」，避免停在 Ready 点击却无反应。
+                        val message = loadError.message ?: "Qwen 引擎加载失败"
+                        _state.update {
+                            it.copy(
+                                qwenStatus = QwenStatus.Error(message),
+                                isPreparing = false,
+                                isPlaying = false,
+                                isPaused = false,
+                                error = message,
+                            )
+                        }
+                        throw loadError
+                    }
+                }
+                // 每次起播重新解析 speaker：用户可能在外部投放了兼容多 speaker 包。
+                val speaker = qwenComponents.speakerFor(voice)
+                // 释放并使用内置固定参考音锁定整本书音色；释放失败时为 null，退化为无参考模式。
+                val referenceFile = withContext(Dispatchers.IO) { qwenComponents.ensureReferenceAudio() }
+                val referencePath = referenceFile?.absolutePath
+                val referenceTranscript =
+                    if (referenceFile != null) QwenCatalog.REFERENCE_TRANSCRIPT else ""
+                _state.update {
+                    it.copy(
+                        qwenStatus = QwenStatus.Ready(qwenComponents.customVoiceAvailable()),
+                        qwenBackendLabel = qwenEngine.activeBackendLabel,
+                    )
+                }
+
+                // 先建轨但不 play：等第一批 PCM 写入后再起播，避免空轨先进入深缓冲/欠载状态。
+                track = createQwenAudioTrack(qwenEngine.sampleRate).also {
+                    activeTrack = it
+                }
+
+                runQwenStreamingPlayback(
+                    book = book,
+                    track = track ?: return@launch,
+                    initialChapterIndex = chapterIndex,
+                    initialOffset = offset,
+                    speaker = speaker,
+                    referencePath = referencePath,
+                    referenceTranscript = referenceTranscript,
+                    playbackJob = job,
+                )
+            } catch (cancellation: kotlinx.coroutines.CancellationException) {
+                throw cancellation
+            } catch (error: Throwable) {
+                if (active) {
+                    val message = error.message ?: "Qwen 朗读失败"
+                    _state.update {
+                        it.copy(
+                            isPreparing = false,
+                            isPlaying = false,
+                            isPaused = false,
+                            qwenStatus = if (it.qwenStatus is QwenStatus.Preparing) {
+                                QwenStatus.Error(message)
+                            } else {
+                                it.qwenStatus
+                            },
+                            error = message,
+                        )
+                    }
+                }
+            } finally {
+                if (playbackJob === job) playbackJob = null
+                if (playbackJob == null) {
+                    _state.update {
+                        it.copy(
+                            isPreparing = false,
+                            isPlaying = false,
+                            isPaused = false,
+                        )
+                    }
+                }
+                if (activeTrack === track) activeTrack = null
+                runCatching {
+                    track?.pause()
+                    track?.flush()
+                    track?.stop()
+                    track?.release()
+                }
+            }
+        }
+    }
+
+    /**
+     * VoiceBag 式 Qwen 流式流水线：
+     * - producer 顺序合成较大文本段，native 第一批 PCM 到达后立即投入有界 Channel；
+     * - consumer 顺序把 PCM 写入 AudioTrack，不再等整段 FloatArray 收齐；
+     * - Channel + AudioTrack 缓冲共同吸收短句 / 合成抖动；
+     * - BlockStart/End 维护高亮与 offset，试听 / 停止通过 previewToken、active 和取消传播打断。
+     */
+    private suspend fun runQwenStreamingPlayback(
+        book: BookContent,
+        track: AudioTrack,
+        initialChapterIndex: Int,
+        initialOffset: Int,
+        speaker: String,
+        referencePath: String?,
+        referenceTranscript: String,
+        playbackJob: Job?,
+    ) {
+        var currentChapter = initialChapterIndex
+        var currentOffset = initialOffset
+        var framesQueued = 0L
+        // 音轨是否已随第一批 PCM 起播；试听 flush 后重置，恢复时重新走「先写后 play」。
+        var playbackStarted = false
+        // 每次试听打断后递增：作废旧 BlockStart 启动的高亮轮询，避免 flush 后旧帧坐标误高亮。
+        var streamGeneration = 0
+
+        fun locateQwenStreamBlock(
+            startChapter: Int,
+            startOffset: Int,
+            targetChars: Int,
+            maxChars: Int,
+            strongBreakMinChars: Int,
+        ): Pair<Int, TextChunk>? {
+            var ci = startChapter
+            var off = startOffset
+            while (true) {
+                val chapterText = book.chapters.getOrNull(ci)?.text ?: return null
+                val next = TextChunker.nextQwenBlock(
+                    chapterText,
+                    off,
+                    targetChars,
+                    maxChars,
+                    strongBreakMinChars,
+                )
+                if (next != null) return ci to next
+                ci++
+                off = 0
+                if (ci > book.chapters.lastIndex) return null
+            }
+        }
+
+        while (active && playbackJob?.isActive != false) {
+            awaitResumeGate()
+            if (!active) break
+
+            val outcome = kotlinx.coroutines.coroutineScope {
+                val events = Channel<QwenStreamEvent>(QWEN_STREAM_CHANNEL_CAPACITY)
+                var producerFailure: Throwable? = null
+
+                val producer = launch(Dispatchers.IO) {
+                    try {
+                        var ci = currentChapter
+                        var off = currentOffset
+                        var firstSegment = true
+
+                        producerLoop@ while (
+                            isActive &&
+                            active &&
+                            playbackJob?.isActive != false &&
+                            previewToken == 0
+                        ) {
+                            val targetChars = if (firstSegment) {
+                                QWEN_FIRST_TARGET_CHARS
+                            } else {
+                                QWEN_STEADY_TARGET_CHARS
+                            }
+                            val maxChars = if (firstSegment) {
+                                QWEN_FIRST_MAX_CHARS
+                            } else {
+                                QWEN_STEADY_MAX_CHARS
+                            }
+                            val strongMinChars = if (firstSegment) {
+                                QWEN_FIRST_STRONG_MIN_CHARS
+                            } else {
+                                QWEN_STEADY_STRONG_MIN_CHARS
+                            }
+
+                            val located = locateQwenStreamBlock(
+                                ci,
+                                off,
+                                targetChars,
+                                maxChars,
+                                strongMinChars,
+                            )
+                            if (located == null) {
+                                events.send(QwenStreamEvent.End)
+                                break@producerLoop
+                            }
+
+                            val blockChapter = located.first
+                            val chunk = located.second
+                            events.send(QwenStreamEvent.BlockStart(blockChapter, chunk))
+
+                            // 文本读音归一化与 Kokoro 共用同一套用户规则；Qwen 不消费 Kokoro 拼音词典。
+                            val spokenText = PronunciationLexicon.normalize(chunk.text)
+                            var attempt = 0
+                            var blockCompleted = false
+
+                            attemptLoop@ while (true) {
+                                try {
+                                    qwenEngine.synthesizeStream(
+                                        text = spokenText,
+                                        speaker = speaker,
+                                        seed = QwenCatalog.seedForAttempt(attempt),
+                                        shouldContinue = {
+                                            isActive &&
+                                                active &&
+                                                playbackJob?.isActive != false &&
+                                                previewToken == 0
+                                        },
+                                        referencePath = referencePath,
+                                        referenceTranscript = referenceTranscript,
+                                        onPcm = { pcm ->
+                                            if (
+                                                !isActive ||
+                                                !active ||
+                                                playbackJob?.isActive == false ||
+                                                previewToken != 0
+                                            ) {
+                                                return@synthesizeStream false
+                                            }
+                                            // 有界队列形成反压：队列满时短暂等待 consumer 写音轨。
+                                            // 这里不能调用 suspend delay，因为 Engine.Sink 是普通回调。
+                                            var enqueued = false
+                                            while (!enqueued) {
+                                                if (
+                                                    !isActive ||
+                                                    !active ||
+                                                    playbackJob?.isActive == false ||
+                                                    previewToken != 0 ||
+                                                    events.isClosedForSend
+                                                ) {
+                                                    return@synthesizeStream false
+                                                }
+                                                val sendResult =
+                                                    events.trySend(QwenStreamEvent.Pcm(pcm))
+                                                if (sendResult.isSuccess) {
+                                                    enqueued = true
+                                                } else {
+                                                    Thread.sleep(QWEN_STREAM_BACKPRESSURE_POLL_MS)
+                                                }
+                                            }
+                                            true
+                                        },
+                                    )
+                                    blockCompleted = true
+                                    break@attemptLoop
+                                } catch (cancellation: kotlinx.coroutines.CancellationException) {
+                                    throw cancellation
+                                } catch (t: Throwable) {
+                                    // producer 已被 consumer / coroutineScope 取消时必须立即退出，
+                                    // 不能因 previewToken 已被 resume 重置而继续重试或入队。
+                                    if (!isActive) {
+                                        throw kotlinx.coroutines.CancellationException(
+                                            "Qwen producer cancelled",
+                                        )
+                                    }
+                                    // 试听打断由 consumer 统一 flush/reset；producer 只安静退出。
+                                    if (previewToken != 0) return@launch
+                                    if (!active || playbackJob?.isActive == false) {
+                                        throw kotlinx.coroutines.CancellationException(
+                                            "Qwen streaming playback cancelled",
+                                        )
+                                    }
+
+                                    val emittedFrames =
+                                        (t as? QwenSynthesisException)?.framesWritten ?: 0
+                                    Log.w(
+                                        QWEN_LOG_TAG,
+                                        "stream synthesis failed attempt=${attempt + 1}/" +
+                                            "${QwenCatalog.MAX_ATTEMPTS} emittedFrames=$emittedFrames " +
+                                            "text=${chunk.text.take(40)}",
+                                        t,
+                                    )
+
+                                    // 已有部分 PCM 入队时不能整块重试，否则会重复播放已产出的半句；
+                                    // 让 consumer 播完队列中的残段后跳过本块剩余文本。
+                                    if (
+                                        emittedFrames > 0 ||
+                                        attempt == QwenCatalog.MAX_ATTEMPTS - 1
+                                    ) {
+                                        events.send(
+                                            QwenStreamEvent.Skip(blockChapter, chunk.end),
+                                        )
+                                        ci = blockChapter
+                                        off = chunk.end
+                                        firstSegment = false
+                                        continue@producerLoop
+                                    }
+
+                                    attempt++
+                                    delay(QwenCatalog.RETRY_DELAY_MS)
+                                }
+                            }
+
+                            if (
+                                !isActive ||
+                                !active ||
+                                playbackJob?.isActive == false ||
+                                previewToken != 0
+                            ) {
+                                return@launch
+                            }
+
+                            if (blockCompleted) {
+                                events.send(QwenStreamEvent.BlockEnd(blockChapter, chunk.end))
+                            }
+                            ci = blockChapter
+                            off = chunk.end
+                            firstSegment = false
+                        }
+
+                        if (
+                            isActive &&
+                            active &&
+                            playbackJob?.isActive != false &&
+                            previewToken == 0
+                        ) {
+                            events.send(QwenStreamEvent.End)
+                        }
+                    } catch (cancellation: kotlinx.coroutines.CancellationException) {
+                        throw cancellation
+                    } catch (t: Throwable) {
+                        producerFailure = t
+                    } finally {
+                        events.close()
+                    }
+                }
+
+                var activeBlockChapter = currentChapter
+                var activeBlockEnd = currentOffset
+                var blockHighlightJob: Job? = null
+
+                try {
+                    for (event in events) {
+                        if (!active || playbackJob?.isActive == false) {
+                            return@coroutineScope QwenStreamOutcome.Stopped
+                        }
+                        if (previewToken != 0) {
+                            return@coroutineScope QwenStreamOutcome.Interrupted
+                        }
+
+                        when (event) {
+                            is QwenStreamEvent.BlockStart -> {
+                                activeBlockChapter = event.chapterIndex
+                                activeBlockEnd = event.chunk.end
+                                val startFrame = framesQueued
+                                val generation = streamGeneration
+                                blockHighlightJob?.cancel()
+                                blockHighlightJob = launch(Dispatchers.Default) {
+                                    try {
+                                        while (
+                                            isActive &&
+                                            active &&
+                                            previewToken == 0 &&
+                                            streamGeneration == generation
+                                        ) {
+                                            if (track.playbackHeadPosition.toLong() >= startFrame) {
+                                                if (!active) return@launch
+                                                _state.update {
+                                                    it.copy(
+                                                        isPreparing = false,
+                                                        isPlaying = !paused,
+                                                        isPaused = paused,
+                                                        chapterIndex = event.chapterIndex,
+                                                        chunkStart = event.chunk.start,
+                                                        chunkEnd = event.chunk.end,
+                                                        chunkText = event.chunk.text,
+                                                    )
+                                                }
+                                                return@launch
+                                            }
+                                            delay(30)
+                                        }
+                                    } catch (cancellation: kotlinx.coroutines.CancellationException) {
+                                        throw cancellation
+                                    } catch (_: Throwable) {
+                                        // 轨道释放等：本轮不再更新高亮，交给播放循环收尾。
+                                    }
+                                }
+                            }
+
+                            is QwenStreamEvent.Pcm -> {
+                                if (!playbackStarted) {
+                                    // 用户在首包到达前暂停：先不起播，也不向暂停轨阻塞写，
+                                    // 避免大块首包撑满 AudioTrack 后形成无消费者的写阻塞。
+                                    while (
+                                        paused &&
+                                        active &&
+                                        playbackJob?.isActive != false &&
+                                        previewToken == 0
+                                    ) {
+                                        delay(50)
+                                    }
+                                    if (!active || playbackJob?.isActive == false) {
+                                        return@coroutineScope QwenStreamOutcome.Stopped
+                                    }
+                                    if (previewToken != 0) {
+                                        return@coroutineScope QwenStreamOutcome.Interrupted
+                                    }
+
+                                    if (android.os.Build.VERSION.SDK_INT >= 31) {
+                                        // 与 VoiceBag 相同：第一批 PCM 入轨前设置起播阈值，避免系统
+                                        // 用深缓冲默认阈值拖住第一声。阈值不能超过音轨缓冲容量。
+                                        runCatching {
+                                            val threshold = event.data.size
+                                                .coerceAtMost(track.bufferCapacityInFrames)
+                                            if (threshold > 0) {
+                                                track.setStartThresholdInFrames(threshold)
+                                            }
+                                        }
+                                    }
+                                    // 必须先 play 再 BLOCKING write：若首包大于音轨缓冲，
+                                    // 阻塞写会等待 AudioFlinger 消费；不 play 就可能永久卡住。
+                                    runCatching { track.play() }
+                                }
+
+                                val written = withContext(Dispatchers.IO) {
+                                    qwenEngine.writePcm16(
+                                        audioTrack = track,
+                                        pcm = event.data,
+                                        shouldContinue = {
+                                            active &&
+                                                playbackJob?.isActive != false &&
+                                                previewToken == 0
+                                        },
+                                    )
+                                }
+
+                                if (!active || playbackJob?.isActive == false) {
+                                    return@coroutineScope QwenStreamOutcome.Stopped
+                                }
+                                if (previewToken != 0) {
+                                    return@coroutineScope QwenStreamOutcome.Interrupted
+                                }
+                                if (written <= 0) {
+                                    Log.w(
+                                        QWEN_LOG_TAG,
+                                        "stream writePcm16 failed, skip block end=$activeBlockEnd",
+                                    )
+                                    currentChapter = activeBlockChapter
+                                    currentOffset = activeBlockEnd
+                                    return@coroutineScope QwenStreamOutcome.Recoverable
+                                }
+                                framesQueued += written
+
+                                if (!playbackStarted) {
+                                    playbackStarted = true
+                                    Log.i(
+                                        QWEN_LOG_TAG,
+                                        "first Qwen PCM written and track started: frames=$written " +
+                                            "queuedFrames=$framesQueued paused=$paused",
+                                    )
+                                }
+                            }
+
+                            is QwenStreamEvent.BlockEnd -> {
+                                currentChapter = event.chapterIndex
+                                currentOffset = event.endOffset
+                            }
+
+                            is QwenStreamEvent.Skip -> {
+                                blockHighlightJob?.cancel()
+                                currentChapter = event.chapterIndex
+                                currentOffset = event.endOffset
+                            }
+
+                            QwenStreamEvent.End -> {
+                                finishBook()
+                                return@coroutineScope QwenStreamOutcome.Ended
+                            }
+                        }
+                    }
+
+                    producerFailure?.let { throw it }
+                    when {
+                        previewToken != 0 -> QwenStreamOutcome.Interrupted
+                        !active || playbackJob?.isActive == false -> QwenStreamOutcome.Stopped
+                        else -> QwenStreamOutcome.Ended
+                    }
+                } finally {
+                    blockHighlightJob?.cancel()
+                    producer.cancel()
+                }
+            }
+
+            when (outcome) {
+                QwenStreamOutcome.Ended,
+                QwenStreamOutcome.Stopped -> break
+
+                QwenStreamOutcome.Interrupted -> {
+                    // 试听打断：清残声、播放头和帧计数归零；offset 停在当前块起点，恢复后重做本块。
+                    runCatching {
+                        track.pause()
+                        track.flush()
+                    }
+                    framesQueued = 0L
+                    playbackStarted = false
+                    streamGeneration += 1
+                    continue
+                }
+
+                QwenStreamOutcome.Recoverable -> {
+                    // 音轨写入异常时已推进到当前块末尾；下一轮从较小首块重新建立流水线。
+                    continue
+                }
+            }
+        }
+    }
+
     private fun finishBook() {
         active = false
         _state.update {
@@ -1038,7 +2042,10 @@ class AudiobookController(context: Context) {
             AudioFormat.CHANNEL_OUT_MONO,
             AudioFormat.ENCODING_PCM_FLOAT,
         ).coerceAtLeast(0)
-        val bufferSize = maxOf(minBuffer, sampleRate * 2 * BYTES_PER_FLOAT)
+        // Qwen 现在是「producer 流式合成 + Channel 队列 + consumer WRITE_BLOCKING」：
+        // Channel 负责块内 PCM 解耦，AudioTrack 仍保留较深缓冲（6s，24kHz float 单声道约
+        // 576KB，内存可忽略）吸收大块合成边界的 prefill / 首包抖动，避免句末欠载。
+        val bufferSize = maxOf(minBuffer, sampleRate * 6 * BYTES_PER_FLOAT)
 
         return AudioTrack.Builder()
             .setAudioAttributes(
@@ -1051,6 +2058,38 @@ class AudiobookController(context: Context) {
                 AudioFormat.Builder()
                     .setSampleRate(sampleRate)
                     .setEncoding(AudioFormat.ENCODING_PCM_FLOAT)
+                    .setChannelMask(AudioFormat.CHANNEL_OUT_MONO)
+                    .build(),
+            )
+            .setBufferSizeInBytes(bufferSize)
+            .setTransferMode(AudioTrack.MODE_STREAM)
+            .build()
+    }
+
+    /**
+     * Qwen 正文专用低延迟音轨：PCM16 + 约 0.2s 缓冲（与 VoiceBag StreamingPlayback 一致）。
+     * producer/Channel 已负责合成抖动吸收，不需要 6s 深缓冲；深缓冲会让第一声更晚从
+     * AudioFlinger 输出，并可能使设备选择高延迟输出通路。
+     */
+    private fun createQwenAudioTrack(sampleRate: Int): AudioTrack {
+        val minBuffer = AudioTrack.getMinBufferSize(
+            sampleRate,
+            AudioFormat.CHANNEL_OUT_MONO,
+            AudioFormat.ENCODING_PCM_16BIT,
+        ).coerceAtLeast(0)
+        val bufferSize = maxOf(minBuffer, sampleRate * 2 / 5)
+
+        return AudioTrack.Builder()
+            .setAudioAttributes(
+                AudioAttributes.Builder()
+                    .setUsage(AudioAttributes.USAGE_MEDIA)
+                    .setContentType(AudioAttributes.CONTENT_TYPE_SPEECH)
+                    .build(),
+            )
+            .setAudioFormat(
+                AudioFormat.Builder()
+                    .setSampleRate(sampleRate)
+                    .setEncoding(AudioFormat.ENCODING_PCM_16BIT)
                     .setChannelMask(AudioFormat.CHANNEL_OUT_MONO)
                     .build(),
             )
@@ -1075,6 +2114,25 @@ class AudiobookController(context: Context) {
         const val PREFS_NAME = "audiobook_voice_prefs"
         const val KEY_SELECTED_SID = "selected_sid"
         const val KEY_ENABLED_SIDS = "enabled_sids"
+        // Qwen 旁路引擎的独立偏好键：不改变上面 Kokoro 旧键的含义与取值。
+        const val KEY_SELECTED_ENGINE = "selected_engine"
+        const val KEY_QWEN_VOICE_ID = "qwen_voice_id"
+        // Qwen 播放 / 重试日志统一 tag，便于真机 logcat 过滤。
+        const val QWEN_LOG_TAG = "QwenTts"
+        // 首块仍用小文本减少 prefill；但 PCM 由 sink 第一批回调直接入队出声，不再等整块收齐。
+        const val QWEN_FIRST_TARGET_CHARS = 20
+        const val QWEN_FIRST_MAX_CHARS = 48
+        // 稳态明显放大段：一次 synthesizeConfigured 摊薄参考音编码 / prefill 固定税。
+        // 360 字约两分钟内语音，低于 Qwen MAX_NEW_TOKENS=2048 的输出上限，避免截断。
+        const val QWEN_STEADY_TARGET_CHARS = 160
+        const val QWEN_STEADY_MAX_CHARS = 360
+        // 首块句末收块门槛传 0：TextChunker 按 target/2=10 处理，首声优先。
+        const val QWEN_FIRST_STRONG_MIN_CHARS = 0
+        // 稳态句末也要凑满 160 字才收块：连续短句合并为一次合成，减少固定开销重复次数。
+        const val QWEN_STEADY_STRONG_MIN_CHARS = QWEN_STEADY_TARGET_CHARS
+        // producer/consumer 有界事件队列；满后 native 回调反压，避免大段 PCM 无限堆内存。
+        const val QWEN_STREAM_CHANNEL_CAPACITY = 24
+        const val QWEN_STREAM_BACKPRESSURE_POLL_MS = 5L
         // 试听样句很短，但低端机首句合成 + 缓冲排空可能较慢，给一个保护性上限。
         const val PREVIEW_DRAIN_TIMEOUT_MS = 15_000L
         const val PREVIEW_SAMPLE_TEXT = "你好呀，这是音色试听。春江潮水连海平，海上明月共潮生。"
