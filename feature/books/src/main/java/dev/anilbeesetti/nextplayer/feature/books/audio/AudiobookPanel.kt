@@ -181,16 +181,28 @@ fun AudiobookPanel(
                 )
             }
 
-            // 双引擎切换条：Kokoro（原有全部功能）/ Qwen3（arm64 + API30+ 实验旁路）。
+            // 三引擎切换条：系统 TTS（默认快速通路）/ Qwen3（自然质量）/ Kokoro（离线兜底）。
             EngineSwitchRow(
                 current = state.engineKind,
+                qwenSupported = QwenAvailability.isSupported,
                 onSelect = onEngineSelected,
                 contentColor = contentColor,
                 accentColor = accentColor,
                 onAccentColor = onAccentColor,
             )
 
-            if (state.engineKind == AudiobookEngineKind.QWEN) {
+            if (state.engineKind == AudiobookEngineKind.SYSTEM) {
+                SystemPanelSection(
+                    state = state,
+                    onTogglePlay = onTogglePlay,
+                    onPrevious = onPrevious,
+                    onNext = onNext,
+                    onStop = onStop,
+                    onSpeedSelected = onSpeedSelected,
+                    contentColor = contentColor,
+                    accentColor = accentColor,
+                )
+            } else if (state.engineKind == AudiobookEngineKind.QWEN) {
                 QwenPanelSection(
                     state = state,
                     onTogglePlay = onTogglePlay,
@@ -444,6 +456,101 @@ fun AudiobookPanel(
                 )
             }
         }
+    }
+}
+
+@Composable
+private fun SystemPanelSection(
+    state: AudiobookState,
+    onTogglePlay: () -> Unit,
+    onPrevious: () -> Unit,
+    onNext: () -> Unit,
+    onStop: () -> Unit,
+    onSpeedSelected: (Float) -> Unit,
+    contentColor: Color,
+    accentColor: Color,
+) {
+    Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+        val status = state.systemTtsStatus
+        val statusText = when {
+            state.chunkText.isNotBlank() -> state.chunkText
+            status is SystemTtsStatus.Initializing -> "正在准备系统语音…"
+            status is SystemTtsStatus.Unavailable -> status.message
+            state.isPreparing -> "正在准备语音…"
+            else -> "系统 TTS 就绪，点击播放从当前位置开始朗读"
+        }
+
+        Text(
+            text = statusText,
+            style = MaterialTheme.typography.bodyMedium,
+            maxLines = 2,
+            overflow = TextOverflow.Ellipsis,
+            color = if (status is SystemTtsStatus.Unavailable) {
+                MaterialTheme.colorScheme.error
+            } else if (state.chunkText.isBlank()) {
+                contentColor.copy(alpha = 0.68f)
+            } else {
+                contentColor
+            },
+        )
+
+        if (status is SystemTtsStatus.Ready) {
+            Text(
+                text = "系统音色：${status.languageLabel}",
+                style = MaterialTheme.typography.labelSmall,
+                color = contentColor.copy(alpha = 0.58f),
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis,
+            )
+        }
+
+        state.error?.takeIf { it.isNotBlank() }?.let { error ->
+            Text(
+                text = error,
+                style = MaterialTheme.typography.bodySmall,
+                color = MaterialTheme.colorScheme.error,
+            )
+        }
+
+        Row(
+            modifier = Modifier.fillMaxWidth(),
+            horizontalArrangement = Arrangement.SpaceEvenly,
+            verticalAlignment = Alignment.CenterVertically,
+        ) {
+            CircleIconButton(
+                icon = Icons.Rounded.SkipPrevious,
+                contentDescription = "上一句",
+                onClick = onPrevious,
+                tint = contentColor,
+            )
+            CircleIconButton(
+                icon = if (state.isPlaying) Icons.Rounded.Pause else Icons.Rounded.PlayArrow,
+                contentDescription = if (state.isPlaying) "暂停" else "播放",
+                onClick = onTogglePlay,
+                tint = accentColor,
+                containerColor = accentColor.copy(alpha = 0.14f),
+                large = true,
+            )
+            CircleIconButton(
+                icon = Icons.Rounded.SkipNext,
+                contentDescription = "下一句",
+                onClick = onNext,
+                tint = contentColor,
+            )
+            CircleIconButton(
+                icon = Icons.Rounded.Stop,
+                contentDescription = "停止",
+                onClick = onStop,
+                tint = contentColor,
+            )
+        }
+
+        SpeedSlider(
+            speed = state.speed,
+            onSpeedSelected = onSpeedSelected,
+            contentColor = contentColor,
+            accentColor = accentColor,
+        )
     }
 }
 
@@ -845,12 +952,15 @@ private const val SPEED_MIN = 0.4f
 private const val SPEED_MAX = 1.5f
 
 /**
- * Kokoro / Qwen3 引擎切换条。Qwen 不支持的设备上仍允许点入，由 QwenPanelSection
- * 展示具体不支持原因与「回到 Kokoro」按钮，而不是静默禁用导致用户找不到 Qwen 状态。
+ * 系统 TTS / Qwen3 / Kokoro 引擎切换条。Qwen 不支持的设备上仍允许点入，由 QwenPanelSection
+ * 展示具体不支持原因，而不是静默禁用导致用户找不到 Qwen 状态。
+ *
+ * 每个 Tab 两行：第一行是引擎名，第二行是定位标签；三列等宽，保证一屏内放下。
  */
 @Composable
 private fun EngineSwitchRow(
     current: AudiobookEngineKind,
+    qwenSupported: Boolean,
     onSelect: (AudiobookEngineKind) -> Unit,
     contentColor: Color,
     accentColor: Color,
@@ -865,18 +975,30 @@ private fun EngineSwitchRow(
         horizontalArrangement = Arrangement.spacedBy(4.dp),
     ) {
         EngineTab(
-            text = "Kokoro · 默认",
-            selected = current == AudiobookEngineKind.KOKORO,
-            onClick = { onSelect(AudiobookEngineKind.KOKORO) },
+            title = "系统",
+            subtitle = "默认",
+            selected = current == AudiobookEngineKind.SYSTEM,
+            onClick = { onSelect(AudiobookEngineKind.SYSTEM) },
             contentColor = contentColor,
             accentColor = accentColor,
             onAccentColor = onAccentColor,
             modifier = Modifier.weight(1f),
         )
         EngineTab(
-            text = if (QwenAvailability.isSupported) "Qwen3 · 质量" else "Qwen3 · 不支持",
+            title = "Qwen3",
+            subtitle = if (qwenSupported) "自然" else "不可用",
             selected = current == AudiobookEngineKind.QWEN,
             onClick = { onSelect(AudiobookEngineKind.QWEN) },
+            contentColor = contentColor,
+            accentColor = accentColor,
+            onAccentColor = onAccentColor,
+            modifier = Modifier.weight(1f),
+        )
+        EngineTab(
+            title = "kokoro",
+            subtitle = "兜底",
+            selected = current == AudiobookEngineKind.KOKORO,
+            onClick = { onSelect(AudiobookEngineKind.KOKORO) },
             contentColor = contentColor,
             accentColor = accentColor,
             onAccentColor = onAccentColor,
@@ -887,7 +1009,8 @@ private fun EngineSwitchRow(
 
 @Composable
 private fun EngineTab(
-    text: String,
+    title: String,
+    subtitle: String,
     selected: Boolean,
     onClick: () -> Unit,
     contentColor: Color,
@@ -895,19 +1018,28 @@ private fun EngineTab(
     onAccentColor: Color,
     modifier: Modifier = Modifier,
 ) {
-    Box(
+    Column(
         modifier = modifier
             .clip(RoundedCornerShape(9.dp))
             .background(if (selected) accentColor else Color.Transparent)
             .clickable(onClick = onClick)
-            .padding(vertical = 8.dp),
-        contentAlignment = Alignment.Center,
+            .padding(vertical = 7.dp),
+        horizontalAlignment = Alignment.CenterHorizontally,
+        verticalArrangement = Arrangement.spacedBy(1.dp),
     ) {
         Text(
-            text = text,
+            text = title,
             style = MaterialTheme.typography.labelLarge,
-            fontWeight = FontWeight.SemiBold,
-            color = if (selected) onAccentColor else contentColor.copy(alpha = 0.72f),
+            fontWeight = FontWeight.Bold,
+            color = if (selected) onAccentColor else contentColor.copy(alpha = 0.82f),
+            maxLines = 1,
+        )
+        Text(
+            text = subtitle,
+            style = MaterialTheme.typography.labelSmall,
+            fontWeight = FontWeight.Medium,
+            color = if (selected) onAccentColor.copy(alpha = 0.82f)
+            else contentColor.copy(alpha = 0.58f),
             maxLines = 1,
         )
     }

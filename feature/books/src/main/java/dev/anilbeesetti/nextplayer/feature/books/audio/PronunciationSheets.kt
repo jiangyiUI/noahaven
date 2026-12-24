@@ -183,7 +183,9 @@ internal fun PronunciationSheet(
                     )
                 }
                 Text(
-                    text = "一条规则纠正一个读音。同音替换下一句即生效；指定拼音会精确锁定声韵母与声调，切换后重建一次引擎。",
+                    text = "同音 / 近义词替换对系统、Qwen3、Kokoro 三个引擎都生效，下一句即可听到；" +
+                        "拼音规则可精确锁定声韵母与声调，但仅 Kokoro 支持（应用时重建一次引擎），" +
+                        "系统与 Qwen3 会忽略拼音规则。",
                     style = TextStyle(
                         color = contentColor.copy(alpha = 0.62f),
                         fontSize = 12.sp,

@@ -50,6 +50,9 @@ class AudiobookController(context: Context) {
     // 方案 C：连续会话引擎。与旧通路并存——会话库缺失或首句合成失败时立即回退 qwenEngine。
     private val qwenSessionEngine = QwenSessionEngine()
 
+    // 系统 TextToSpeech：独立播放后端，不使用 AudioTrack / native 合成锁。
+    private val systemTtsEngine = SystemTtsEngine(appContext)
+
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.Main.immediate)
 
     // 音色选择（当前 sid + 横向条上勾选的 sid 集合）持久化在听书自己的偏好文件里，
@@ -81,6 +84,17 @@ class AudiobookController(context: Context) {
     init {
         // 启动即同步规则到运行时：替换规则直接装进 Lexicon，拼音规则落盘成词典文件。
         applyPronunciationRuntime(rebuildEngine = false)
+        if (_state.value.engineKind == AudiobookEngineKind.SYSTEM) {
+            prepareSystemTts()
+        }
+    }
+
+    private fun prepareSystemTts() {
+        scope.launch {
+            val status = runCatching { systemTtsEngine.prepare() }
+                .getOrElse { SystemTtsStatus.Unavailable(it.message ?: "系统 TTS 初始化失败") }
+            _state.update { it.copy(systemTtsStatus = status) }
+        }
     }
 
     private var content: BookContent? = null
@@ -216,6 +230,19 @@ class AudiobookController(context: Context) {
     fun togglePlay() {
         val current = _state.value
         val book = content ?: return
+
+        // 系统 TTS 走独立的 TextToSpeech 状态机，不参与 Kokoro 模型下载。
+        if (current.engineKind == AudiobookEngineKind.SYSTEM) {
+            when {
+                current.isPlaying -> pause()
+                current.isPaused -> resume()
+                else -> start(
+                    chapterIndex = current.chapterIndex,
+                    offset = current.chunkStart.coerceAtLeast(0),
+                )
+            }
+            return
+        }
 
         // Qwen 引擎走独立的状态机分支，Kokoro 的 modelStatus / downloadAndStart 完全不参与。
         if (current.engineKind == AudiobookEngineKind.QWEN) {
@@ -365,7 +392,12 @@ class AudiobookController(context: Context) {
     fun pause() {
         if (!active || paused) return
         paused = true
-        runCatching { activeTrack?.pause() }
+        if (_state.value.engineKind == AudiobookEngineKind.SYSTEM) {
+            // TextToSpeech 没有暂停原语：打断当前 utterance，恢复时从当前整块重新朗读。
+            systemTtsEngine.stop()
+        } else {
+            runCatching { activeTrack?.pause() }
+        }
         resumeGate?.complete(Unit)
         _state.update { it.copy(isPlaying = false, isPaused = true) }
     }
@@ -375,7 +407,9 @@ class AudiobookController(context: Context) {
         // 用户显式恢复正文朗读：若正在试听，先结束试听，避免两条音轨叠加、native 合成互等。
         stopPreview()
         paused = false
-        runCatching { activeTrack?.play() }
+        if (_state.value.engineKind != AudiobookEngineKind.SYSTEM) {
+            runCatching { activeTrack?.play() }
+        }
         resumeGate?.complete(Unit)
         _state.update { it.copy(isPlaying = true, isPaused = false) }
     }
@@ -387,6 +421,7 @@ class AudiobookController(context: Context) {
         playbackGeneration += 1
         resumeGate?.complete(Unit)
         stopPreview()
+        systemTtsEngine.stop()
         prepareGeneration += 1
         prepareJob?.cancel()
         prepareJob = null
@@ -639,11 +674,11 @@ class AudiobookController(context: Context) {
 
     private fun loadEngineKind(): AudiobookEngineKind {
         val stored = AudiobookEngineKind.fromId(voicePrefs.getString(KEY_SELECTED_ENGINE, null))
-        // 在不支持 Qwen 的设备上即使读到旧的 qwen 值也回落到 Kokoro，避免启动进入不可用分支。
+        // 在不支持 Qwen 的设备上即使读到旧的 qwen 值也回落到系统 TTS，避免启动进入不可用分支。
         return if (stored == AudiobookEngineKind.QWEN && !QwenAvailability.isSupported) {
-            AudiobookEngineKind.KOKORO
+            AudiobookEngineKind.SYSTEM
         } else {
-            stored ?: AudiobookEngineKind.KOKORO
+            stored ?: AudiobookEngineKind.SYSTEM
         }
     }
 
@@ -884,6 +919,7 @@ class AudiobookController(context: Context) {
         playbackStopJoin = null
         resumeGate?.complete(Unit)
         stopPreview()
+        systemTtsEngine.shutdown()
         prepareGeneration += 1
         prepareJob?.cancel()
         prepareJob = null
@@ -921,6 +957,12 @@ class AudiobookController(context: Context) {
             "play requested: engine=${_state.value.engineKind} " +
                 "chapter=$chapterIndex offset=$offset paused=$startPaused",
         )
+        // 系统 TTS 播放循环完全独立：不加载 Kokoro/Qwen 模型，也不创建 AudioTrack。
+        if (_state.value.engineKind == AudiobookEngineKind.SYSTEM) {
+            startSystem(chapterIndex, offset, startPaused)
+            return
+        }
+
         // Qwen 播放循环完全独立（独立组件准备 / 引擎 / 音色 / 重试），Kokoro 主循环保持原样。
         if (_state.value.engineKind == AudiobookEngineKind.QWEN) {
             startQwen(chapterIndex, offset, startPaused)
@@ -1146,6 +1188,166 @@ class AudiobookController(context: Context) {
         }
     }
 
+    // —— 系统 TextToSpeech 独立通路 ——
+    // 不使用 Kokoro/Qwen 的模型、AudioTrack、PCM 回调或 native 锁；只复用章节切块、
+    // 读音归一化、播放门和 AudiobookState 的整块高亮字段。
+
+    private fun startSystem(chapterIndex: Int, offset: Int, startPaused: Boolean = false) {
+        val book = content ?: return
+        require(chapterIndex in book.chapters.indices) { "章节序号无效" }
+
+        val previousJob = playbackJob
+        val stopJoin = playbackStopJoin
+        val lifecycleGeneration = playbackGeneration + 1
+        playbackGeneration = lifecycleGeneration
+        active = true
+        paused = startPaused
+        resumeGate?.complete(Unit)
+        systemTtsEngine.stop()
+
+        playbackJob = scope.launch {
+            val job = coroutineContext[Job]
+            val joinStart = SystemClock.elapsedRealtime()
+            stopJoin?.join()
+            previousJob?.cancelAndJoin()
+            if (playbackStopJoin === stopJoin) playbackStopJoin = null
+            if (playbackGeneration != lifecycleGeneration || job?.isActive != true) {
+                Log.i(PLAYBACK_LATENCY_TAG, "System TTS start superseded before setup")
+                return@launch
+            }
+            Log.i(
+                PLAYBACK_LATENCY_TAG,
+                "System TTS previous job settled: joinMs=${SystemClock.elapsedRealtime() - joinStart}",
+            )
+
+            // 切到系统 TTS 后释放另外两套 native 引擎，避免约 600MB 模型仍驻留。
+            withContext(Dispatchers.IO) {
+                runCatching { releaseTrack() }
+                runCatching { engine.release() }
+                runCatching { qwenSessionEngine.release() }
+                runCatching { qwenEngine.release() }
+            }
+
+            var currentChapter = chapterIndex
+            var currentOffset = offset
+
+            try {
+                _state.update {
+                    it.copy(
+                        sessionActive = true,
+                        isPreparing = true,
+                        isPlaying = !startPaused,
+                        isPaused = startPaused,
+                        chapterIndex = chapterIndex,
+                        chunkStart = offset,
+                        chunkEnd = offset,
+                        chunkText = "",
+                        error = null,
+                    )
+                }
+
+                val status = systemTtsEngine.prepare()
+                _state.update { it.copy(systemTtsStatus = status) }
+                if (status !is SystemTtsStatus.Ready) {
+                    val message = (status as? SystemTtsStatus.Unavailable)?.message
+                        ?: "系统 TTS 暂不可用"
+                    _state.update {
+                        it.copy(
+                            isPreparing = false,
+                            isPlaying = false,
+                            isPaused = false,
+                            error = message,
+                        )
+                    }
+                    return@launch
+                }
+
+                while (active && job.isActive && playbackGeneration == lifecycleGeneration) {
+                    awaitResumeGate()
+                    if (!active || playbackGeneration != lifecycleGeneration) break
+
+                    val chapter = book.chapters.getOrNull(currentChapter)
+                    if (chapter == null) {
+                        finishBook()
+                        break
+                    }
+
+                    val chunk = TextChunker.next(chapter.text, currentOffset)
+                    if (chunk == null) {
+                        currentChapter++
+                        currentOffset = 0
+                        if (currentChapter > book.chapters.lastIndex) {
+                            finishBook()
+                            break
+                        }
+                        continue
+                    }
+
+                    val spokenText = PronunciationLexicon.normalize(chunk.text)
+                    _state.update {
+                        it.copy(
+                            isPreparing = false,
+                            isPlaying = !paused,
+                            isPaused = paused,
+                            chapterIndex = currentChapter,
+                            chunkStart = chunk.start,
+                            chunkEnd = chunk.end,
+                            chunkText = chunk.text,
+                        )
+                    }
+
+                    when (val result = systemTtsEngine.speakAwait(spokenText, _state.value.speed)) {
+                        SystemSpeakResult.Done -> currentOffset = chunk.end
+
+                        SystemSpeakResult.Interrupted -> {
+                            // 暂停会主动 stop 当前 utterance；保留 currentOffset，恢复时重读整块。
+                            if (!paused || playbackGeneration != lifecycleGeneration) break
+                        }
+
+                        is SystemSpeakResult.Failed -> {
+                            _state.update {
+                                it.copy(
+                                    isPreparing = false,
+                                    isPlaying = false,
+                                    isPaused = false,
+                                    error = result.message ?: "系统 TTS 朗读失败",
+                                )
+                            }
+                            break
+                        }
+                    }
+                }
+            } catch (cancellation: kotlinx.coroutines.CancellationException) {
+                throw cancellation
+            } catch (error: Throwable) {
+                if (active && playbackGeneration == lifecycleGeneration) {
+                    _state.update {
+                        it.copy(
+                            isPreparing = false,
+                            isPlaying = false,
+                            isPaused = false,
+                            error = error.message ?: "系统 TTS 朗读失败",
+                        )
+                    }
+                }
+            } finally {
+                if (playbackJob === job) {
+                    playbackJob = null
+                    systemTtsEngine.stop()
+                }
+                if (playbackJob == null) {
+                    _state.update {
+                        it.copy(
+                            isPreparing = false,
+                            isPlaying = false,
+                            isPaused = false,
+                        )
+                    }
+                }
+            }
+        }
+    }
+
     // —— Qwen3-TTS 旁路引擎：切换 / 下载 / 音色 / 试听 / 播放循环 ——
     // 设计原则：不改动 Kokoro 的 downloadAndStart / start / previewVoice 主路径，
     // Qwen 全部状态与协程独立；仅复用 AudioTrack 构建、播放门、高亮写法与文本读音归一化。
@@ -1174,14 +1376,22 @@ class AudiobookController(context: Context) {
         voicePrefs.edit().putString(KEY_SELECTED_ENGINE, kind.id).apply()
         val wasPaused = _state.value.isPaused
         _state.update { it.copy(engineKind = kind, error = null) }
+        systemTtsEngine.stop()
+        if (kind == AudiobookEngineKind.SYSTEM) {
+            prepareSystemTts()
+        }
 
         if (!active) {
             // 没有播放会话：立刻在 IO 线程释放另一引擎的 native 会话，避免两套大模型常驻。
             scope.launch(Dispatchers.IO) {
-                if (kind == AudiobookEngineKind.QWEN) {
-                    runCatching { engine.release() }
-                } else {
-                    runCatching {
+                when (kind) {
+                    AudiobookEngineKind.QWEN -> runCatching { engine.release() }
+                    AudiobookEngineKind.SYSTEM -> runCatching {
+                        engine.release()
+                        qwenSessionEngine.release()
+                        qwenEngine.release()
+                    }
+                    AudiobookEngineKind.KOKORO -> runCatching {
                         qwenSessionEngine.release()
                         qwenEngine.release()
                     }
