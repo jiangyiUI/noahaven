@@ -6,10 +6,12 @@ import android.media.AudioFormat
 import android.media.AudioTrack
 import android.util.Log
 import dev.anilbeesetti.nextplayer.feature.books.audio.qwen.QwenAvailability
+import dev.anilbeesetti.nextplayer.feature.books.audio.qwen.QwenCancelledException
 import dev.anilbeesetti.nextplayer.feature.books.audio.qwen.QwenCatalog
 import dev.anilbeesetti.nextplayer.feature.books.audio.qwen.QwenComponent
 import dev.anilbeesetti.nextplayer.feature.books.audio.qwen.QwenComponentManager
 import dev.anilbeesetti.nextplayer.feature.books.audio.qwen.QwenPreparePhase
+import dev.anilbeesetti.nextplayer.feature.books.audio.qwen.QwenSessionEngine
 import dev.anilbeesetti.nextplayer.feature.books.audio.qwen.QwenSynthesisException
 import dev.anilbeesetti.nextplayer.feature.books.audio.qwen.QwenStatus
 import dev.anilbeesetti.nextplayer.feature.books.audio.qwen.QwenTtsEngine
@@ -42,6 +44,9 @@ class AudiobookController(context: Context) {
     // 独立下载目录、独立状态、独立 native 会话；切换引擎时释放另一引擎的 native 内存。
     private val qwenComponents = QwenComponentManager(appContext)
     private val qwenEngine = QwenTtsEngine()
+
+    // 方案 C：连续会话引擎。与旧通路并存——会话库缺失或首句合成失败时立即回退 qwenEngine。
+    private val qwenSessionEngine = QwenSessionEngine()
 
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.Main.immediate)
 
@@ -863,6 +868,7 @@ class AudiobookController(context: Context) {
         if (job == null) {
             releaseTrack()
             engine.release()
+            qwenSessionEngine.release()
             qwenEngine.release()
             scope.cancel()
             return
@@ -871,6 +877,7 @@ class AudiobookController(context: Context) {
         job.invokeOnCompletion {
             releaseTrack()
             engine.release()
+            qwenSessionEngine.release()
             qwenEngine.release()
             scope.cancel()
         }
@@ -898,7 +905,12 @@ class AudiobookController(context: Context) {
             previousJob?.cancelAndJoin()
             runCatching { releaseTrack() }
             // 若上一个播放任务属于 Qwen（引擎切换），其 job 已 join，安全释放 Qwen native 会话。
-            withContext(Dispatchers.IO) { runCatching { qwenEngine.release() } }
+            withContext(Dispatchers.IO) {
+                runCatching {
+                    qwenSessionEngine.release()
+                    qwenEngine.release()
+                }
+            }
 
             val job = coroutineContext[Job]
             var track: AudioTrack? = null
@@ -1112,7 +1124,10 @@ class AudiobookController(context: Context) {
                 if (kind == AudiobookEngineKind.QWEN) {
                     runCatching { engine.release() }
                 } else {
-                    runCatching { qwenEngine.release() }
+                    runCatching {
+                        qwenSessionEngine.release()
+                        qwenEngine.release()
+                    }
                 }
             }
             return
@@ -1261,19 +1276,48 @@ class AudiobookController(context: Context) {
                     )
                 }
                 withContext(Dispatchers.IO) {
-                    qwenEngine.load(
-                        runtimeDir = qwenComponents.runtimeDir,
-                        talker = qwenComponents.resolveTalker(voice),
-                        codec = qwenComponents.codecFile,
-                        cacheDir = qwenComponents.cacheDir,
-                    )
+                    // 方案 C：优先连续会话引擎；不可用时才回退旧 v7 桥接（二者不共存于内存）。
+                    runCatching {
+                        qwenEngine.release()
+                        val lib = qwenComponents.ensureSessionLib()
+                            ?: error("会话库缺失（assets/${QwenSessionEngine.ASSET_PATH}）")
+                        qwenSessionEngine.load(
+                            libFile = lib,
+                            talker = qwenComponents.resolveTalker(voice),
+                            codec = qwenComponents.codecFile,
+                        )
+                    }.onFailure { t ->
+                        qwenSessionEngine.release()
+                        Log.w(QWEN_LOG_TAG, "会话引擎不可用，回退旧的逐句通路", t)
+                        val reason = t.message ?: t.javaClass.simpleName
+                        _state.update {
+                            it.copy(qwenSessionNotice = "连续会话加载失败，已回退旧通路：$reason")
+                        }
+                    }
+                    if (!qwenSessionEngine.isLoaded) {
+                        qwenEngine.load(
+                            runtimeDir = qwenComponents.runtimeDir,
+                            talker = qwenComponents.resolveTalker(voice),
+                            codec = qwenComponents.codecFile,
+                            cacheDir = qwenComponents.cacheDir,
+                        )
+                    }
                 }
                 if (generation != qwenPrepareGeneration) return@launch
 
                 _state.update {
                     it.copy(
                         qwenStatus = QwenStatus.Ready(qwenComponents.customVoiceAvailable()),
-                        qwenBackendLabel = qwenEngine.activeBackendLabel,
+                        qwenBackendLabel = if (qwenSessionEngine.isLoaded) {
+                            QWEN_SESSION_BACKEND_LABEL
+                        } else {
+                            qwenEngine.activeBackendLabel
+                        },
+                        qwenSessionNotice = if (qwenSessionEngine.isLoaded) {
+                            null
+                        } else {
+                            it.qwenSessionNotice
+                        },
                     )
                 }
                 withContext(Dispatchers.Main) {
@@ -1347,6 +1391,8 @@ class AudiobookController(context: Context) {
                             }
                         }
                     }
+                    // 单个进程只驻留一份 talker：试听走旧引擎，先释放会话引擎。
+                    qwenSessionEngine.release()
                     qwenEngine.load(
                         runtimeDir = qwenComponents.runtimeDir,
                         talker = qwenComponents.resolveTalker(voice),
@@ -1358,6 +1404,7 @@ class AudiobookController(context: Context) {
                     it.copy(
                         qwenStatus = QwenStatus.Ready(qwenComponents.customVoiceAvailable()),
                         qwenBackendLabel = qwenEngine.activeBackendLabel,
+                        qwenSessionNotice = "音色试听固定走旧 GPU/CPU 通路；正文播放才会尝试连续会话。",
                     )
                 }
 
@@ -1495,28 +1542,54 @@ class AudiobookController(context: Context) {
                 }
 
                 val voice = QwenVoice.byId(_state.value.qwenVoiceId)
+                // 方案 C：先加载连续会话库（assets 释放 + 独立 .so）。会话引擎与旧 v7 桥接各自
+                // 加载一份 600MB 级 talker，不可能同时驻留，因此会话可用时不再加载旧引擎；
+                // 会话不可用或运行中失败时才回退旧引擎（见 synthesizeQwenBlock）。
                 withContext(Dispatchers.IO) {
-                    try {
-                        qwenEngine.load(
-                            runtimeDir = qwenComponents.runtimeDir,
+                    runCatching {
+                        // 单个进程只驻留一份 talker：试听/回退可能已加载旧引擎，先释放。
+                        qwenEngine.release()
+                        val lib = qwenComponents.ensureSessionLib()
+                            ?: error("会话库缺失（assets/${QwenSessionEngine.ASSET_PATH}）")
+                        qwenSessionEngine.load(
+                            libFile = lib,
                             talker = qwenComponents.resolveTalker(voice),
                             codec = qwenComponents.codecFile,
-                            cacheDir = qwenComponents.cacheDir,
                         )
-                    } catch (loadError: Throwable) {
-                        // Ready 只代表文件齐全，so 加载 / Engine.open 仍可能失败（如系统权限限制）。
-                        // 直接落到 Error 态展示原因与「重试」，避免停在 Ready 点击却无反应。
-                        val message = loadError.message ?: "Qwen 引擎加载失败"
+                    }.onFailure { t ->
+                        qwenSessionEngine.release()
+                        Log.w(QWEN_LOG_TAG, "会话引擎不可用，回退旧的逐句通路", t)
+                        val reason = t.message ?: t.javaClass.simpleName
                         _state.update {
-                            it.copy(
-                                qwenStatus = QwenStatus.Error(message),
-                                isPreparing = false,
-                                isPlaying = false,
-                                isPaused = false,
-                                error = message,
-                            )
+                            it.copy(qwenSessionNotice = "连续会话加载失败，已回退旧通路：$reason")
                         }
-                        throw loadError
+                    }
+                }
+
+                if (!qwenSessionEngine.isLoaded) {
+                    withContext(Dispatchers.IO) {
+                        try {
+                            qwenEngine.load(
+                                runtimeDir = qwenComponents.runtimeDir,
+                                talker = qwenComponents.resolveTalker(voice),
+                                codec = qwenComponents.codecFile,
+                                cacheDir = qwenComponents.cacheDir,
+                            )
+                        } catch (loadError: Throwable) {
+                            // Ready 只代表文件齐全，so 加载 / Engine.open 仍可能失败（如系统权限限制）。
+                            // 直接落到 Error 态展示原因与「重试」，避免停在 Ready 点击却无反应。
+                            val message = loadError.message ?: "Qwen 引擎加载失败"
+                            _state.update {
+                                it.copy(
+                                    qwenStatus = QwenStatus.Error(message),
+                                    isPreparing = false,
+                                    isPlaying = false,
+                                    isPaused = false,
+                                    error = message,
+                                )
+                            }
+                            throw loadError
+                        }
                     }
                 }
                 // CustomVoice 直接使用 GGUF 内置 speaker，禁止同时传入参考音。
@@ -1524,7 +1597,16 @@ class AudiobookController(context: Context) {
                 _state.update {
                     it.copy(
                         qwenStatus = QwenStatus.Ready(qwenComponents.customVoiceAvailable()),
-                        qwenBackendLabel = qwenEngine.activeBackendLabel,
+                        qwenBackendLabel = if (qwenSessionEngine.isLoaded) {
+                            QWEN_SESSION_BACKEND_LABEL
+                        } else {
+                            qwenEngine.activeBackendLabel
+                        },
+                        qwenSessionNotice = if (qwenSessionEngine.isLoaded) {
+                            null
+                        } else {
+                            it.qwenSessionNotice
+                        },
                     )
                 }
 
@@ -1584,11 +1666,72 @@ class AudiobookController(context: Context) {
     }
 
     /**
+     * 方案 C 的合成入口：优先连续会话引擎（同一上下文续读，音色/语调不逐句漂移），
+     * 会话未加载或本句失败时立即回退旧的逐句通路，保证朗读不中断。
+     */
+    private suspend fun synthesizeQwenBlock(
+        text: String,
+        speaker: String,
+        audioTrack: AudioTrack,
+        seed: Long,
+        shouldContinue: () -> Boolean,
+    ): Int {
+        if (qwenSessionEngine.isLoaded) {
+            try {
+                return qwenSessionEngine.synthesizeAndWrite(text, speaker, audioTrack, seed, shouldContinue)
+            } catch (cancelled: QwenCancelledException) {
+                throw cancelled
+            } catch (t: Throwable) {
+                Log.w(QWEN_LOG_TAG, "会话合成失败，回退旧通路 text=${text.take(40)}", t)
+                qwenSessionEngine.release()
+                val reason = t.message ?: t.javaClass.simpleName
+                _state.update {
+                    it.copy(qwenSessionNotice = "连续会话合成失败，已回退旧通路：$reason")
+                }
+                // 失败前若已有部分 PCM 写入当前音轨，绝不能在同一音轨上直接用旧引擎
+                // 重写同一块：半截会话音频 + 完整旧引擎音频会叠成同句重复，且
+                // framesQueued 只统计成功返回的帧数，高亮坐标从此永久超前。
+                // 原样上抛，由播放循环 flush 音轨、重置帧坐标与高亮代际后再重试。
+                val writtenFrames = (t as? QwenSynthesisException)?.framesWritten ?: 0
+                if (writtenFrames > 0) throw t
+            }
+        }
+        ensureLegacyQwenLoaded()
+        _state.update { it.copy(qwenBackendLabel = qwenEngine.activeBackendLabel) }
+        return qwenEngine.synthesizeAndWrite(
+            text = text,
+            speaker = speaker,
+            audioTrack = audioTrack,
+            seed = seed,
+            shouldContinue = shouldContinue,
+            referencePath = null,
+            referenceTranscript = "",
+        )
+    }
+
+    /** 回退时按需加载旧 v7 桥接引擎（会话可用时旧引擎不驻留，避免两份模型同时在内存）。 */
+    private suspend fun ensureLegacyQwenLoaded() {
+        if (qwenEngine.isLoaded) return
+        // 单个进程只驻留一份 talker：先释放会话引擎再加载旧引擎。
+        withContext(Dispatchers.IO) { qwenSessionEngine.release() }
+        val voice = QwenVoice.byId(_state.value.qwenVoiceId)
+        withContext(Dispatchers.IO) {
+            qwenEngine.load(
+                runtimeDir = qwenComponents.runtimeDir,
+                talker = qwenComponents.resolveTalker(voice),
+                codec = qwenComponents.codecFile,
+                cacheDir = qwenComponents.cacheDir,
+            )
+        }
+    }
+
+    /**
      * 正文直通播放：与 [previewQwenVoice] 的试听通路完全一致——FLOAT 深缓冲音轨 +
-     * [QwenTtsEngine.synthesizeAndWrite] 同步合成并阻塞写轨，不经过 Channel / PCM16 /
-     * 独立 consumer。按块用播放头帧位置驱动整块高亮；试听打断通过 previewToken + flush
-     * 解除阻塞写，恢复后重做当前块。连续 [DIRECT_MAX_FAILURES] 块失败时把真实错误暴露到
-     * Qwen 面板，避免「快速跳过全部块、高亮狂跳且无声」却没有任何日志可取。
+     * 同步合成并阻塞写轨（优先 [QwenSessionEngine]，回退 [QwenTtsEngine]），不经过
+     * Channel / PCM16 / 独立 consumer。按块用播放头帧位置驱动整块高亮；试听打断通过
+     * previewToken + flush 解除阻塞写，恢复后重做当前块。连续 [DIRECT_MAX_FAILURES]
+     * 块失败时把真实错误暴露到 Qwen 面板，避免「快速跳过全部块、高亮狂跳且无声」
+     * 却没有任何日志可取。
      */
     private suspend fun runQwenDirectPlayback(
         book: BookContent,
@@ -1750,7 +1893,7 @@ class AudiobookController(context: Context) {
                     while (true) {
                         try {
                             writtenFrames = withContext(Dispatchers.IO) {
-                                qwenEngine.synthesizeAndWrite(
+                                synthesizeQwenBlock(
                                     text = PronunciationLexicon.normalize(chunk.text),
                                     speaker = speaker,
                                     audioTrack = track,
@@ -1760,8 +1903,6 @@ class AudiobookController(context: Context) {
                                             playbackJob?.isActive != false &&
                                             previewToken == 0
                                     },
-                                    referencePath = null,
-                                    referenceTranscript = "",
                                 )
                             }
                             break
@@ -1775,6 +1916,31 @@ class AudiobookController(context: Context) {
                             ) {
                                 throw kotlinx.coroutines.CancellationException(
                                     "Qwen direct playback interrupted",
+                                )
+                            }
+                            val contaminatedFrames = (t as? QwenSynthesisException)?.framesWritten ?: 0
+                            if (contaminatedFrames > 0) {
+                                // 失败前已有半截 PCM 进轨（会话或旧引擎）。丢弃孤儿音频，
+                                // 帧坐标与高亮代际全部重置到当前块起点，再走重试，避免
+                                // 同一句重复播放、高亮按失效坐标一路超前且越来越卡。
+                                Log.w(
+                                    QWEN_LOG_TAG,
+                                    "block left $contaminatedFrames orphan frames; flush + reset coordinates",
+                                )
+                                runCatching { track.pause(); track.flush() }
+                                runCatching { track.play() }
+                                highlightQueue.clear()
+                                framesQueued = 0L
+                                streamGeneration += 1
+                                highlightQueue.offer(
+                                    PendingHighlight(
+                                        generation = streamGeneration,
+                                        chapterIndex = blockChapter,
+                                        chunkStart = chunk.start,
+                                        chunkEnd = chunk.end,
+                                        chunkText = chunk.text,
+                                        startFrame = 0L,
+                                    ),
                                 )
                             }
                             Log.w(
@@ -1827,6 +1993,7 @@ class AudiobookController(context: Context) {
                 // 一次性区分「native 引擎 / 音轨状态损坏」与「正文文本 / 调用状态问题」。
                 val selfTest = runCatching {
                     runCatching { track.pause(); track.flush() }
+                    ensureLegacyQwenLoaded()
                     qwenEngine.synthesizeAndWrite(
                         text = PREVIEW_SAMPLE_TEXT,
                         speaker = speaker,
@@ -2456,5 +2623,7 @@ class AudiobookController(context: Context) {
         const val PREVIEW_SAMPLE_TEXT = "你好呀，这是音色试听。春江潮水连海平，海上明月共潮生。"
         // 直通播放连续多少块合成失败后，把真实错误暴露到 Qwen 面板并停止，避免无声狂跳。
         const val DIRECT_MAX_FAILURES = 3
+        // 方案 C 会话后端的展示标签（与 QwenTtsEngine 的后端标签并列显示）。
+        const val QWEN_SESSION_BACKEND_LABEL = "CPU(连续会话)"
     }
 }

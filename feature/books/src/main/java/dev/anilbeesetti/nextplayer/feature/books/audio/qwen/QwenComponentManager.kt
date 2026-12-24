@@ -86,9 +86,46 @@ class QwenComponentManager(context: Context) {
         }
     }
 
+    /** 方案 C 会话库释放目录（与 v7 桥接同级，互不覆盖）。 */
+    private val sessionDir: File = File(rootDir, "session/arm64-v8a")
+
+    /**
+     * 把 assets 内置的连续会话库释放到运行时目录，返回可 System.load 的文件。
+     * 已释放且大小一致时直接复用；拷贝后清除写位（Android 10+ 拒绝加载可写 so）。
+     * 返回 null 表示当前包未内置该库（或释放失败），调用方应回退旧的逐句通路。
+     */
+    fun ensureSessionLib(): File? {
+        return try {
+            val target = File(sessionDir, QwenSessionEngine.SESSION_LIB_FILE_NAME)
+            if (!target.isFile || target.length() != QwenSessionEngine.SESSION_LIB_BYTES) {
+                sessionDir.mkdirs()
+                // 上一版释放后会去掉写位以满足 Android 10+ 加载限制；覆盖升级前必须先恢复写位，
+                // 否则 FileOutputStream 打开旧文件会 EACCES，表现为新版秒回退旧 GPU 通路。
+                if (target.exists()) target.setWritable(true, false)
+                appContext.assets.open(QwenSessionEngine.ASSET_PATH).use { input ->
+                    FileOutputStream(target).use { output ->
+                        input.copyTo(output, 256 * 1024)
+                    }
+                }
+                Log.i(
+                    QWEN_DOWNLOAD_LOG_TAG,
+                    "session lib released: ${target.absolutePath} (${target.length()} bytes)",
+                )
+            }
+            runCatching {
+                target.setReadable(true, false)
+                target.setWritable(false, false)
+                target.setExecutable(true, false)
+            }
+            target.takeIf { it.isFile && it.length() == QwenSessionEngine.SESSION_LIB_BYTES }
+        } catch (t: Throwable) {
+            Log.w(QWEN_DOWNLOAD_LOG_TAG, "release session lib failed", t)
+            null
+        }
+    }
+
     /** 必下三件是否全部就位（GGUF 用固定字节数快速判定，桥接检查关键文件布局）。 */
-    fun baseReady(): Boolean {
-        val bridgeOk = File(runtimeDir, "cpu/libqwen3_jni.so").isFile &&
+    fun baseReady(): Boolean {        val bridgeOk = File(runtimeDir, "cpu/libqwen3_jni.so").isFile &&
             File(runtimeDir, "libqwen3_checkpoint.so").isFile &&
             File(runtimeDir, "assets/checkpoint-layout.json").isFile &&
             File(runtimeDir, "assets/checkpoint-metadata.bin").isFile

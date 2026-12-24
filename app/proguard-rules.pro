@@ -72,6 +72,12 @@
 -keep class com.qwen3.android.** { *; }
 -keep class dev.renakoni.voicebox.model.qwen3.QwenDevices { *; }
 
+# Qwen 连续会话引擎：external 方法按 JNI 符号绑定；ChunkSink.onChunk 还会被
+# libqwen3session.so 按方法名 "onChunk" + "([F)Z" 反向查找。release 混淆若改名，
+# JNI GetMethodID 会失败并返回 QT_STATUS_INVALID_PARAMS(-1)，随后静默回退 GPU 旧通路。
+-keep class dev.anilbeesetti.nextplayer.feature.books.audio.qwen.QwenSessionEngine { *; }
+-keep interface dev.anilbeesetti.nextplayer.feature.books.audio.qwen.QwenSessionEngine$ChunkSink { *; }
+
 # ML Kit 通过 Firebase ComponentRegistrar 和 Manifest meta-data 反射注册翻译组件。
 -keep class com.google.mlkit.** { *; }
 -keep class dev.anilbeesetti.nextplayer.feature.player.ai.VoxNexusNativeBridge { *; }

@@ -292,6 +292,7 @@ private fun ReadyBlock(
     onAccentColor: Color,
 ) {
     QwenBackendBadge(state.qwenBackendLabel)
+    QwenSessionNotice(state.qwenSessionNotice)
 
     Text(
         text = state.chunkText.ifBlank {
@@ -353,19 +354,29 @@ private fun ReadyBlock(
 
 /**
  * Qwen 实际推理后端的小徽章（替代 logcat 里的 engine opened: backend=... 行）：
- * 含 Vulkan0 显示绿色「GPU 已启用」；其余成功后端显示灰色「CPU 模式」；
+ * 含 Vulkan0 显示绿色「GPU 已启用」；连续会话显示蓝色「CPU·连续会话」；其余显示灰色「CPU 模式」；
  * 引擎本进程尚未加载（label=null，例如刚打开面板还未点播放）时不占位。
  */
 @Composable
 private fun QwenBackendBadge(label: String?) {
     if (label.isNullOrBlank()) return
     val gpu = label.contains("Vulkan0")
-    val containerColor = if (gpu) {
-        Color(0xFF2E9E5B).copy(alpha = 0.14f)
-    } else {
-        Color(0xFF8A8A8A).copy(alpha = 0.16f)
+    val session = label.contains("连续会话")
+    val containerColor = when {
+        gpu -> Color(0xFF2E9E5B).copy(alpha = 0.14f)
+        session -> Color(0xFF2F6FED).copy(alpha = 0.14f)
+        else -> Color(0xFF8A8A8A).copy(alpha = 0.16f)
     }
-    val textColor = if (gpu) Color(0xFF1E8E4F) else Color(0xFF5F6368)
+    val textColor = when {
+        gpu -> Color(0xFF1E8E4F)
+        session -> Color(0xFF2457C5)
+        else -> Color(0xFF5F6368)
+    }
+    val badgeText = when {
+        gpu -> "GPU 已启用"
+        session -> "CPU·连续会话"
+        else -> "CPU 模式"
+    }
     Box(
         modifier = Modifier
             .clip(RoundedCornerShape(8.dp))
@@ -373,10 +384,24 @@ private fun QwenBackendBadge(label: String?) {
             .padding(horizontal = 8.dp, vertical = 3.dp),
     ) {
         Text(
-            text = if (gpu) "GPU 已启用" else "CPU 模式",
+            text = badgeText,
             style = MaterialTheme.typography.labelSmall,
             color = textColor,
             fontWeight = FontWeight.SemiBold,
+        )
+    }
+}
+
+@Composable
+private fun QwenSessionNotice(notice: String?) {
+    if (notice.isNullOrBlank()) return
+    SelectionContainer {
+        Text(
+            text = notice,
+            style = MaterialTheme.typography.labelSmall,
+            color = Color(0xFFB26A00),
+            maxLines = 4,
+            overflow = TextOverflow.Ellipsis,
         )
     }
 }

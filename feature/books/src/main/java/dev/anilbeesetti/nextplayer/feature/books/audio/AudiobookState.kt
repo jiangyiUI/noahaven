@@ -220,4 +220,6 @@ data class AudiobookState(
     // 本进程最近一次 Qwen Engine.open 的实际后端标签（含 "Vulkan0" 即 GPU 生效）；
     // null 表示引擎尚未在本进程加载，UI 不显示徽章。
     val qwenBackendLabel: String? = null,
+    // 连续会话未启用 / 运行中回退 / 试听走旧通路的可见原因；null 表示当前没有额外提示。
+    val qwenSessionNotice: String? = null,
 )

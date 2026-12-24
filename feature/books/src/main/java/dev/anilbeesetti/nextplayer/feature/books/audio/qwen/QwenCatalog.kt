@@ -30,6 +30,12 @@ object QwenCatalog {
     // 声学编码层同样关闭随机采样，减少连续播放中的音色漂移、异常呼吸和气口杂音。
     const val SUBTALKER_DO_SAMPLE: Boolean = false
 
+    // 会话直连 JNI 没有 doSample 布尔位：temperature <= 0 选择 greedy，topP = 1 才会
+    // 走 native 的 fixed sampling tail。这里必须与上面的 SUBTALKER_DO_SAMPLE=false 对齐。
+    const val SUBTALKER_SESSION_TEMPERATURE: Float = 0f
+    const val SUBTALKER_SESSION_TOP_K: Int = 50
+    const val SUBTALKER_SESSION_TOP_P: Float = 1f
+
     // Talker 有 4096 KV 位置且与输入 prompt 共享；VoiceBag Android 端默认 2048。
     const val MAX_NEW_TOKENS: Int = 2048
 
