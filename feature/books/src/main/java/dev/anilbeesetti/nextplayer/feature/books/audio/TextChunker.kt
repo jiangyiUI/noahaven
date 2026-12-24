@@ -97,13 +97,11 @@ object TextChunker {
 
     /**
      * Qwen 专用切块。每次 synthesizeConfigured 调用都会重新读取/编码参考音并重新 prefill，
-     * 固定开销不随块长度下降，因此稳态块不能切太碎（对照 VoiceBag 一次喂入整段文本）；
-     * 但块过大又会让高亮一次覆盖好几行。默认 48/120 是两者折中：[strongBreakMinChars]
-     * （默认 target/2=24）字后遇句末标点即可收块，48 字后遇逗号等软停顿也收，[maxChars]
-     * 硬上限兜底。稳态播放由调用方把 [strongBreakMinChars] 提到 target，使连续短句合并进
-     * 同一次合成，避免「短句单独成块、音频时长盖不住固定合成耗时」造成的句间等待；
-     * 首块仍传 0 走默认值，用更小门槛尽快出声。返回的 [TextChunk.start] / [TextChunk.end]
-     * 仍相对章节原文。
+     * 固定开销不随块长度下降，因此块大小是「合成开销」与「高亮/翻页粒度」之间的折中。
+     * 当前调用方在短句模式下统一传 20/48：[strongBreakMinChars]=1 时任一句末标点即可收块，
+     * 20 字后遇逗号等软停顿也收，[maxChars] 硬上限兜底，做到一句一块。若真机出现句间等待，
+     * 再由调用方调大 target / strongBreakMinChars 合并连续短句。返回的
+     * [TextChunk.start] / [TextChunk.end] 始终相对章节原文。
      */
     fun nextQwenBlock(
         text: String,

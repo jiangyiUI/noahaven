@@ -31,7 +31,7 @@ sealed interface QwenStatus {
         val totalBytes: Long,
     ) : QwenStatus
 
-    /** 必下组件齐备，可以加载并合成。[customVoicePack] 表示额外的多 speaker 兼容包是否就位。 */
+    /** 必下组件齐备，可以加载并合成。[customVoicePack] 表示内置 9 speaker 的 CustomVoice 主模型是否就位。 */
     data class Ready(val customVoicePack: Boolean = false) : QwenStatus
 
     data class Error(val message: String) : QwenStatus

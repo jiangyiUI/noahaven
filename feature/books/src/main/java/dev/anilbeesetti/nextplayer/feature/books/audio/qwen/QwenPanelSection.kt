@@ -9,12 +9,15 @@ import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.text.selection.SelectionContainer
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.Pause
 import androidx.compose.material.icons.rounded.PlayArrow
@@ -24,12 +27,15 @@ import androidx.compose.material.icons.rounded.Stop
 import androidx.compose.material3.Icon
 import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.platform.LocalClipboardManager
+import androidx.compose.ui.text.AnnotatedString
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
@@ -92,7 +98,6 @@ internal fun QwenPanelSection(
 
             is QwenStatus.Ready -> ReadyBlock(
                 state = state,
-                customVoicePack = qwen.customVoicePack,
                 onTogglePlay = onTogglePlay,
                 onPrevious = onPrevious,
                 onNext = onNext,
@@ -175,12 +180,27 @@ private fun ErrorBlock(
     accentColor: Color,
     onAccentColor: Color,
 ) {
+    val clipboard = LocalClipboardManager.current
     Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-        Text(
-            text = message,
-            style = MaterialTheme.typography.bodyMedium,
-            color = MaterialTheme.colorScheme.error,
-        )
+        SelectionContainer {
+            Text(
+                text = message,
+                style = MaterialTheme.typography.bodySmall,
+                color = MaterialTheme.colorScheme.error,
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .heightIn(max = 300.dp)
+                    .verticalScroll(rememberScrollState()),
+            )
+        }
+        if (message.contains("QD7F3A")) {
+            OutlinedButton(
+                onClick = { clipboard.setText(AnnotatedString(message)) },
+                modifier = Modifier.fillMaxWidth(),
+            ) {
+                Text("复制诊断详情（粘贴发给助手）")
+            }
+        }
         PanelActionButton(
             text = "重新下载 / 重试",
             accentColor = accentColor,
@@ -261,7 +281,6 @@ private fun PreparingBlock(
 @Composable
 private fun ReadyBlock(
     state: AudiobookState,
-    customVoicePack: Boolean,
     onTogglePlay: () -> Unit,
     onPrevious: () -> Unit,
     onNext: () -> Unit,
@@ -330,17 +349,6 @@ private fun ReadyBlock(
         accentColor = accentColor,
         onAccentColor = onAccentColor,
     )
-
-    Text(
-        text = if (customVoicePack) {
-            "多说话人兼容包已启用：切换 Vivian / Serena / Uncle Fu / Dylan 只切换 speaker，不重载主模型。"
-        } else {
-            "当前为已验证的 Qwen3 Base 模型（默认发音人）。四个官方音色需放入与 v7 桥接兼容的" +
-                "多 speaker CustomVoice GGUF：audiobook/qwen/models/qwen3-customvoice.gguf，放置后自动启用。"
-        },
-        style = MaterialTheme.typography.bodySmall,
-        color = contentColor.copy(alpha = 0.58f),
-    )
 }
 
 /**
@@ -405,7 +413,7 @@ private fun QwenVoiceChipRow(
                 verticalAlignment = Alignment.CenterVertically,
             ) {
                 Text(
-                    text = voice.displayName,
+                    text = "${voice.displayName} · ${voice.languageTag}",
                     style = MaterialTheme.typography.labelMedium,
                     fontWeight = if (selected) FontWeight.SemiBold else FontWeight.Normal,
                     color = if (selected) accentColor else contentColor.copy(alpha = 0.82f),

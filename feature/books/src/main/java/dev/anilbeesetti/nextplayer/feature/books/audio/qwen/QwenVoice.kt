@@ -1,23 +1,29 @@
 package dev.anilbeesetti.nextplayer.feature.books.audio.qwen
 
 /**
- * 首版冻结暴露的 4 个 Qwen3-TTS 固定音色。
+ * Qwen3-TTS CustomVoice 内置的 9 个固定音色。
  *
  * [id] 同时是持久化值与传给 JNI 的官方 speaker 键（与官方 CustomVoice
  * config.json -> talker_config.spk_id 的键逐字一致，native 侧使用小写键）。
- * 不提供随机音色、声音克隆或音色设计入口。
+ * CustomVoice 由模型直接使用内置 speaker，不需要参考音频。
  *
- * 注意：dylan 官方标注为北京口音（beijing_dialect），UI 文案中如实提示。
+ * [languageTag] 为官方 README「Supported Speakers」给出的母语标签，
+ * 其中 Dylan 为北京话、Eric 为四川话，其余为普通话/英/日/韩。
  */
 enum class QwenVoice(
     val id: String,
     val displayName: String,
-    val description: String,
+    val languageTag: String,
 ) {
-    VIVIAN("vivian", "Vivian", "官方固定音色 · 普通话女声"),
-    SERENA("serena", "Serena", "官方固定音色 · 普通话女声"),
-    UNCLE_FU("uncle_fu", "Uncle Fu", "官方固定音色 · 成熟低沉男声"),
-    DYLAN("dylan", "Dylan", "官方固定音色 · 北京口音男声"),
+    VIVIAN("vivian", "Vivian", "中文"),
+    SERENA("serena", "Serena", "中文"),
+    UNCLE_FU("uncle_fu", "Uncle Fu", "中文"),
+    DYLAN("dylan", "Dylan", "中文（北京）"),
+    ERIC("eric", "Eric", "中文（四川）"),
+    RYAN("ryan", "Ryan", "英文"),
+    AIDEN("aiden", "Aiden", "英文"),
+    ONO_ANNA("ono_anna", "Ono Anna", "日文"),
+    SOHEE("sohee", "Sohee", "韩文"),
     ;
 
     companion object {

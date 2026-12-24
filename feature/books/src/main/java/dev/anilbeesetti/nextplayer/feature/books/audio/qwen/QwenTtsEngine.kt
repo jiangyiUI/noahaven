@@ -8,6 +8,7 @@ import android.util.Log
 import com.qwen3.android.Engine
 import dev.renakoni.voicebox.model.qwen3.QwenDevices
 import java.io.File
+import java.io.RandomAccessFile
 import kotlin.math.roundToInt
 
 /** Qwen native 合成被中止（sink 取消或 handle 失效），用于和真正的合成错误区分。 */
@@ -63,7 +64,7 @@ class QwenTtsEngine {
 
     /**
      * 加载（或复用）native 会话。同一个 talker 路径重复调用时直接复用句柄——
-     * 多 speaker CustomVoice 包下切换 4 个音色只改 speaker 参数，不重载主模型。
+     * 多 speaker CustomVoice 包下切换 9 个音色只改 speaker 参数，不重载主模型。
      *
      * [cacheDir] 非空且系统 API ≥ 31 时，优先走 v7 桥接自带的 Vulkan 加速后端
      * （accelerated/libqwen3_jni.so + Engine.open 的 codecDevice="Vulkan0"，与 VoiceBag
@@ -84,6 +85,10 @@ class QwenTtsEngine {
 
             // Android 10+ 的 linker 拒绝加载仍带写权限位的 so
             // （UnsatisfiedLinkError: Attempt to load writable file）。
+            // v7 转换包的语言表漏写北京/四川方言 ID；先做定点二进制兼容补丁，
+            // 再移除 so 写位并加载。
+            patchDialectLanguageFallback(runtimeDir)
+
             // zip 解压产物默认带 owner 写位；每次加载前递归清除整个 runtime 目录下
             // 所有 .so 的写位，同时修复历史版本已解压的存量文件，无需重新下载。
             makeNativeLibsReadOnly(runtimeDir)
@@ -197,6 +202,39 @@ class QwenTtsEngine {
     }
 
     /**
+     * 修复 v7 CustomVoice GGUF 元数据缺少 beijing_dialect / sichuan_dialect 语言项，
+     * 导致 dylan / eric 在 native 方言表查找阶段抛出空消息 IllegalStateException。
+     *
+     * 只对固定 SHA 的 v7 int8mm 桥接做 8 字节定点补丁：方言未命中时改用 chinese(2055)
+     * 继续合成；speaker id 仍使用 dylan / eric。签名或版本不匹配时原样跳过，不写坏库。
+     */
+    private fun patchDialectLanguageFallback(runtimeDir: File) {
+        val target = File(runtimeDir, DIALECT_PATCH_RELATIVE_PATH)
+        if (!target.isFile || target.length() != DIALECT_PATCH_FILE_SIZE) return
+        try {
+            target.setWritable(true, true)
+            RandomAccessFile(target, "rw").use { file ->
+                file.seek(DIALECT_PATCH_OFFSET)
+                val current = ByteArray(DIALECT_PATCH_BYTES.size)
+                file.readFully(current)
+                if (current.contentEquals(DIALECT_PATCH_BYTES)) return
+                if (!current.contentEquals(DIALECT_PATCH_ORIGINAL)) {
+                    Log.w(TAG, "dialect patch signature mismatch: ${current.toHex()}")
+                    return
+                }
+                file.seek(DIALECT_PATCH_OFFSET)
+                file.write(DIALECT_PATCH_BYTES)
+                file.fd.sync()
+            }
+            Log.i(TAG, "dialect language fallback patch applied")
+        } catch (t: Throwable) {
+            Log.w(TAG, "dialect patch failed", t)
+        }
+    }
+
+    private fun ByteArray.toHex(): String = joinToString("") { "%02x".format(it) }
+
+    /**
      * 递归去掉 [dir] 下所有 .so 的写权限位（owner/group/other 全清），
      * 并保证可读、可执行。文件属主是本应用 uid，chmod 自己的文件必然允许。
      */
@@ -216,7 +254,7 @@ class QwenTtsEngine {
      * 同步合成一句并把 PCM 写入 [audioTrack]，返回写入的采样帧数。
      * 调用方应在 IO 线程调用；[shouldContinue] 返回 false 时 sink 通知 native 中止。
      *
-     * @param speaker 官方 speaker 小写键；Base talker 必须传空串。
+     * @param speaker 官方 speaker 小写键（CustomVoice 必传）；空串会映射为 null。
      * @param seed 固定随机种子（重试时由调用方递增）。
      */
     fun synthesizeAndWrite(
@@ -572,5 +610,18 @@ class QwenTtsEngine {
         const val DEVICE_CPU: String = "CPU"
         const val DEVICE_VULKAN0: String = "Vulkan0"
         const val BACKEND_CPU: String = "CPU(cpu/libqwen3_jni.so)"
+
+        private const val DIALECT_PATCH_RELATIVE_PATH: String =
+            "accelerated/int8mm/libqwen3_jni.so"
+        private const val DIALECT_PATCH_FILE_SIZE: Long = 23_642_200L
+        private const val DIALECT_PATCH_OFFSET: Long = 0x138C0B4L
+        private val DIALECT_PATCH_ORIGINAL: ByteArray = byteArrayOf(
+            0xA8.toByte(), 0x16, 0x5F, 0xF8.toByte(),
+            0x9F.toByte(), 0x02, 0x00, 0x72,
+        )
+        private val DIALECT_PATCH_BYTES: ByteArray = byteArrayOf(
+            0xE8.toByte(), 0x00, 0x81.toByte(), 0x52,
+            0xF9.toByte(), 0xFF.toByte(), 0xFF.toByte(), 0x17,
+        )
     }
 }

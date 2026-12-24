@@ -865,7 +865,7 @@ private fun EngineSwitchRow(
         horizontalArrangement = Arrangement.spacedBy(4.dp),
     ) {
         EngineTab(
-            text = "Kokoro 中文",
+            text = "Kokoro · 默认",
             selected = current == AudiobookEngineKind.KOKORO,
             onClick = { onSelect(AudiobookEngineKind.KOKORO) },
             contentColor = contentColor,
@@ -874,7 +874,7 @@ private fun EngineSwitchRow(
             modifier = Modifier.weight(1f),
         )
         EngineTab(
-            text = if (QwenAvailability.isSupported) "Qwen3 · 实验" else "Qwen3 · 不支持",
+            text = if (QwenAvailability.isSupported) "Qwen3 · 质量" else "Qwen3 · 不支持",
             selected = current == AudiobookEngineKind.QWEN,
             onClick = { onSelect(AudiobookEngineKind.QWEN) },
             contentColor = contentColor,

@@ -1367,7 +1367,6 @@ class AudiobookController(context: Context) {
                 }
 
                 val speaker = qwenComponents.speakerFor(voice)
-                val referenceFile = withContext(Dispatchers.IO) { qwenComponents.ensureReferenceAudio() }
                 val written = withContext(Dispatchers.IO) {
                     qwenEngine.synthesizeAndWrite(
                         text = PREVIEW_SAMPLE_TEXT,
@@ -1375,9 +1374,8 @@ class AudiobookController(context: Context) {
                         audioTrack = track,
                         seed = QwenCatalog.SEED_BASE,
                         shouldContinue = { previewToken == token },
-                        referencePath = referenceFile?.absolutePath,
-                        referenceTranscript =
-                            if (referenceFile != null) QwenCatalog.REFERENCE_TRANSCRIPT else "",
+                        referencePath = null,
+                        referenceTranscript = "",
                     )
                 }
                 awaitPreviewDrain(track, written, token)
@@ -1521,13 +1519,8 @@ class AudiobookController(context: Context) {
                         throw loadError
                     }
                 }
-                // 每次起播重新解析 speaker：用户可能在外部投放了兼容多 speaker 包。
+                // CustomVoice 直接使用 GGUF 内置 speaker，禁止同时传入参考音。
                 val speaker = qwenComponents.speakerFor(voice)
-                // 释放并使用内置固定参考音锁定整本书音色；释放失败时为 null，退化为无参考模式。
-                val referenceFile = withContext(Dispatchers.IO) { qwenComponents.ensureReferenceAudio() }
-                val referencePath = referenceFile?.absolutePath
-                val referenceTranscript =
-                    if (referenceFile != null) QwenCatalog.REFERENCE_TRANSCRIPT else ""
                 _state.update {
                     it.copy(
                         qwenStatus = QwenStatus.Ready(qwenComponents.customVoiceAvailable()),
@@ -1535,19 +1528,18 @@ class AudiobookController(context: Context) {
                     )
                 }
 
-                // 先建轨但不 play：等第一批 PCM 写入后再起播，避免空轨先进入深缓冲/欠载状态。
-                track = createQwenAudioTrack(qwenEngine.sampleRate).also {
+                // 正文改用与「试听」完全相同的 FLOAT 深缓冲音轨 + synthesizeAndWrite 直通通路，
+                // 规避流式 Channel / PCM16 流水线在部分机型上快速空跳、无声的问题。
+                track = createAudioTrack(qwenEngine.sampleRate).also {
                     activeTrack = it
                 }
 
-                runQwenStreamingPlayback(
+                runQwenDirectPlayback(
                     book = book,
                     track = track ?: return@launch,
                     initialChapterIndex = chapterIndex,
                     initialOffset = offset,
                     speaker = speaker,
-                    referencePath = referencePath,
-                    referenceTranscript = referenceTranscript,
                     playbackJob = job,
                 )
             } catch (cancellation: kotlinx.coroutines.CancellationException) {
@@ -1589,6 +1581,331 @@ class AudiobookController(context: Context) {
                 }
             }
         }
+    }
+
+    /**
+     * 正文直通播放：与 [previewQwenVoice] 的试听通路完全一致——FLOAT 深缓冲音轨 +
+     * [QwenTtsEngine.synthesizeAndWrite] 同步合成并阻塞写轨，不经过 Channel / PCM16 /
+     * 独立 consumer。按块用播放头帧位置驱动整块高亮；试听打断通过 previewToken + flush
+     * 解除阻塞写，恢复后重做当前块。连续 [DIRECT_MAX_FAILURES] 块失败时把真实错误暴露到
+     * Qwen 面板，避免「快速跳过全部块、高亮狂跳且无声」却没有任何日志可取。
+     */
+    private suspend fun runQwenDirectPlayback(
+        book: BookContent,
+        track: AudioTrack,
+        initialChapterIndex: Int,
+        initialOffset: Int,
+        speaker: String,
+        playbackJob: Job?,
+    ) {
+        var currentChapter = initialChapterIndex
+        var currentOffset = initialOffset
+        var framesQueued = 0L
+        var streamGeneration = 0
+        var firstSegment = true
+        var consecutiveFailures = 0
+
+        fun locateBlock(
+            startChapter: Int,
+            startOffset: Int,
+            targetChars: Int,
+            maxChars: Int,
+            strongBreakMinChars: Int,
+        ): Pair<Int, TextChunk>? {
+            var ci = startChapter
+            var off = startOffset
+            while (true) {
+                val chapterText = book.chapters.getOrNull(ci)?.text ?: return null
+                val next = TextChunker.nextQwenBlock(
+                    chapterText,
+                    off,
+                    targetChars,
+                    maxChars,
+                    strongBreakMinChars,
+                )
+                if (next != null) return ci to next
+                ci++
+                off = 0
+                if (ci > book.chapters.lastIndex) return null
+            }
+        }
+
+        runCatching { track.play() }
+
+        data class PendingHighlight(
+            val generation: Int,
+            val chapterIndex: Int,
+            val chunkStart: Int,
+            val chunkEnd: Int,
+            val chunkText: String,
+            val startFrame: Long,
+        )
+
+        // 高亮观察器必须跨越「当前块合成返回 → 下一块开始合成」继续存活：
+        // 深缓冲音轨里当前块可能尚未播放到起点，若合成返回就取消观察器，会漏掉本块高亮，
+        // 直到下一块起点才一次性跳变。队列保证多个已写入块按播放头到达顺序逐块点亮。
+        val highlightQueue = java.util.concurrent.ConcurrentLinkedQueue<PendingHighlight>()
+
+        kotlinx.coroutines.coroutineScope {
+            val highlightWatcher = launch(Dispatchers.Default) {
+                while (isActive) {
+                    val next = highlightQueue.poll()
+                    if (next == null) {
+                        delay(15)
+                        continue
+                    }
+
+                    while (
+                        isActive &&
+                        active &&
+                        previewToken == 0 &&
+                        streamGeneration == next.generation
+                    ) {
+                        val headPosition = runCatching {
+                            track.playbackHeadPosition.toLong()
+                        }.getOrDefault(-1L)
+                        if (headPosition >= next.startFrame) {
+                            _state.update {
+                                it.copy(
+                                    isPreparing = false,
+                                    isPlaying = !paused,
+                                    isPaused = paused,
+                                    chapterIndex = next.chapterIndex,
+                                    chunkStart = next.chunkStart,
+                                    chunkEnd = next.chunkEnd,
+                                    chunkText = next.chunkText,
+                                )
+                            }
+                            break
+                        }
+                        delay(20)
+                    }
+                }
+            }
+
+            try {
+        while (active && playbackJob?.isActive != false) {
+            awaitResumeGate()
+            if (!active || playbackJob?.isActive == false) break
+
+            // 试听进行中：停在块边界；试听侧已 pause+flush 本轨，等 token 复位后重置帧坐标。
+            if (previewToken != 0) {
+                while (previewToken != 0 && active && playbackJob?.isActive != false) {
+                    delay(50)
+                }
+                runCatching { track.pause(); track.flush() }
+                framesQueued = 0L
+                streamGeneration += 1
+                continue
+            }
+
+            val targetChars = if (firstSegment) {
+                QWEN_FIRST_TARGET_CHARS
+            } else {
+                QWEN_STEADY_TARGET_CHARS
+            }
+            val maxChars = if (firstSegment) {
+                QWEN_FIRST_MAX_CHARS
+            } else {
+                QWEN_STEADY_MAX_CHARS
+            }
+            val strongMinChars = if (firstSegment) {
+                QWEN_FIRST_STRONG_MIN_CHARS
+            } else {
+                QWEN_STEADY_STRONG_MIN_CHARS
+            }
+
+            val located = locateBlock(
+                currentChapter,
+                currentOffset,
+                targetChars,
+                maxChars,
+                strongMinChars,
+            )
+            if (located == null) {
+                finishBook()
+                break
+            }
+            val blockChapter = located.first
+            val chunk = located.second
+
+            val startFrame = framesQueued
+            val generation = streamGeneration
+            var blockError: Throwable? = null
+            var writtenFrames = 0
+
+            highlightQueue.offer(
+                PendingHighlight(
+                    generation = generation,
+                    chapterIndex = blockChapter,
+                    chunkStart = chunk.start,
+                    chunkEnd = chunk.end,
+                    chunkText = chunk.text,
+                    startFrame = startFrame,
+                ),
+            )
+
+            try {
+                var attempt = 0
+                    while (true) {
+                        try {
+                            writtenFrames = withContext(Dispatchers.IO) {
+                                qwenEngine.synthesizeAndWrite(
+                                    text = PronunciationLexicon.normalize(chunk.text),
+                                    speaker = speaker,
+                                    audioTrack = track,
+                                    seed = QwenCatalog.seedForAttempt(attempt),
+                                    shouldContinue = {
+                                        active &&
+                                            playbackJob?.isActive != false &&
+                                            previewToken == 0
+                                    },
+                                    referencePath = null,
+                                    referenceTranscript = "",
+                                )
+                            }
+                            break
+                        } catch (cancellation: kotlinx.coroutines.CancellationException) {
+                            throw cancellation
+                        } catch (t: Throwable) {
+                            if (
+                                !active ||
+                                playbackJob?.isActive == false ||
+                                previewToken != 0
+                            ) {
+                                throw kotlinx.coroutines.CancellationException(
+                                    "Qwen direct playback interrupted",
+                                )
+                            }
+                            Log.w(
+                                QWEN_LOG_TAG,
+                                "direct synthesis failed attempt=${attempt + 1}/" +
+                                    "${QwenCatalog.MAX_ATTEMPTS} text=${chunk.text.take(40)}",
+                                t,
+                            )
+                            if (attempt >= QwenCatalog.MAX_ATTEMPTS - 1) throw t
+                            attempt++
+                            delay(QwenCatalog.RETRY_DELAY_MS)
+                        }
+                    }
+            } catch (cancellation: kotlinx.coroutines.CancellationException) {
+                if (previewToken != 0) {
+                    while (previewToken != 0 && active && playbackJob?.isActive != false) {
+                        delay(50)
+                    }
+                    runCatching { track.pause(); track.flush() }
+                    framesQueued = 0L
+                    streamGeneration += 1
+                    continue
+                }
+                throw cancellation
+            } catch (t: Throwable) {
+                if (previewToken != 0) {
+                    while (previewToken != 0 && active && playbackJob?.isActive != false) {
+                        delay(50)
+                    }
+                    runCatching { track.pause(); track.flush() }
+                    framesQueued = 0L
+                    streamGeneration += 1
+                    continue
+                }
+                blockError = t
+            }
+
+            if (blockError != null) {
+                highlightQueue.clear()
+                consecutiveFailures++
+                Log.e(
+                    QWEN_LOG_TAG,
+                    "direct block failed $consecutiveFailures/$DIRECT_MAX_FAILURES " +
+                        "chapter=$blockChapter end=${chunk.end}",
+                    blockError,
+                )
+                val failure = blockError ?: Throwable("未知合成异常（native 未提供消息）")
+
+                // 诊断构建：用已验证正常的试听句在同一引擎、同一音轨上自测一次，
+                // 一次性区分「native 引擎 / 音轨状态损坏」与「正文文本 / 调用状态问题」。
+                val selfTest = runCatching {
+                    runCatching { track.pause(); track.flush() }
+                    qwenEngine.synthesizeAndWrite(
+                        text = PREVIEW_SAMPLE_TEXT,
+                        speaker = speaker,
+                        audioTrack = track,
+                        seed = QwenCatalog.SEED_BASE,
+                        shouldContinue = { active && previewToken == 0 },
+                        referencePath = null,
+                        referenceTranscript = "",
+                    )
+                }
+                val selfTestLine = selfTest.fold(
+                    onSuccess = { frames ->
+                        "试听句自测=成功(frames=$frames)：引擎与音轨正常，问题在正文文本或调用状态"
+                    },
+                    onFailure = { e ->
+                        "试听句自测=失败：${e.javaClass.name}: ${e.message}"
+                    },
+                )
+
+                val diagnostic = buildQwenDiagnostic(
+                    error = failure,
+                    headline = "【Qwen诊断 QD7F3A】正文块合成失败（第 $consecutiveFailures 块，已停止）",
+                    context = "chapter=$blockChapter range=${chunk.start}-${chunk.end} " +
+                        "voiceId=${_state.value.qwenVoiceId} speaker=$speaker " +
+                        "backend=${qwenEngine.activeBackendLabel} sr=${qwenEngine.sampleRate} " +
+                        "previewToken=$previewToken active=$active paused=$paused " +
+                        "jobActive=${playbackJob?.isActive} chunk=「${chunk.text.take(160)}」",
+                    extra = selfTestLine,
+                )
+                _state.update {
+                    it.copy(
+                        isPreparing = false,
+                        isPlaying = false,
+                        isPaused = false,
+                        qwenStatus = QwenStatus.Error(diagnostic),
+                        error = diagnostic,
+                    )
+                }
+                break
+            }
+
+            consecutiveFailures = 0
+            framesQueued += writtenFrames
+            currentChapter = blockChapter
+            currentOffset = chunk.end
+            firstSegment = false
+        }
+            } finally {
+                highlightWatcher.cancel()
+            }
+        }
+    }
+
+    /**
+     * 无 adb 环境下的面板诊断文本：保留异常真实类型（native 抛出的异常 message 可能为空串，
+     * 仅显示 message 会得到空白错误区）、因果链与最近堆栈，供用户截图 / 复制后回传。
+     */
+    private fun buildQwenDiagnostic(
+        error: Throwable,
+        headline: String,
+        context: String,
+        extra: String? = null,
+    ): String = buildString {
+        appendLine(headline)
+        appendLine(context)
+        if (!extra.isNullOrBlank()) appendLine(extra)
+        var current: Throwable? = error
+        var depth = 0
+        while (current != null && depth < 6) {
+            appendLine("cause[$depth]=${current.javaClass.name}: ${current.message}")
+            current = current.cause
+            depth++
+        }
+        appendLine(
+            "stack=" + error.stackTrace.take(14).joinToString(" | ") { element ->
+                "${element.className.substringAfterLast('.')}.${element.methodName}" +
+                    "(${element.fileName ?: "?"}:${element.lineNumber})"
+            },
+        )
     }
 
     /**
@@ -2122,19 +2439,20 @@ class AudiobookController(context: Context) {
         // 首块仍用小文本减少 prefill；但 PCM 由 sink 第一批回调直接入队出声，不再等整块收齐。
         const val QWEN_FIRST_TARGET_CHARS = 20
         const val QWEN_FIRST_MAX_CHARS = 48
-        // 稳态明显放大段：一次 synthesizeConfigured 摊薄参考音编码 / prefill 固定税。
-        // 360 字约两分钟内语音，低于 Qwen MAX_NEW_TOKENS=2048 的输出上限，避免截断。
-        const val QWEN_STEADY_TARGET_CHARS = 160
-        const val QWEN_STEADY_MAX_CHARS = 360
+        // 稳态也回到小句块：长块在 Vulkan/int8mm 路径上偶发 native false，小句更稳且高亮更细。
+        const val QWEN_STEADY_TARGET_CHARS = 20
+        const val QWEN_STEADY_MAX_CHARS = 48
         // 首块句末收块门槛传 0：TextChunker 按 target/2=10 处理，首声优先。
         const val QWEN_FIRST_STRONG_MIN_CHARS = 0
-        // 稳态句末也要凑满 160 字才收块：连续短句合并为一次合成，减少固定开销重复次数。
-        const val QWEN_STEADY_STRONG_MIN_CHARS = QWEN_STEADY_TARGET_CHARS
+        // 稳态同样按小句策略：短句在句末可收，20 字后遇逗号等软停顿收块。
+        const val QWEN_STEADY_STRONG_MIN_CHARS = 0
         // producer/consumer 有界事件队列；满后 native 回调反压，避免大段 PCM 无限堆内存。
         const val QWEN_STREAM_CHANNEL_CAPACITY = 24
         const val QWEN_STREAM_BACKPRESSURE_POLL_MS = 5L
         // 试听样句很短，但低端机首句合成 + 缓冲排空可能较慢，给一个保护性上限。
         const val PREVIEW_DRAIN_TIMEOUT_MS = 15_000L
         const val PREVIEW_SAMPLE_TEXT = "你好呀，这是音色试听。春江潮水连海平，海上明月共潮生。"
+        // 直通播放连续多少块合成失败后，把真实错误暴露到 Qwen 面板并停止，避免无声狂跳。
+        const val DIRECT_MAX_FAILURES = 3
     }
 }

@@ -25,8 +25,8 @@ import kotlin.coroutines.coroutineContext
 /**
  * Qwen3 旁路引擎的组件管理器：
  *  - 桥接 zip（约 20MB，固定 SHA-256）下载、断点续传、校验、按原始布局解压到 runtime/v7；
- *  - Talker / Codec 两个 GGUF（合计约 1.21GiB）下载、断点续传、大小 + SHA-256 校验；
- *  - 可选的多 speaker CustomVoice 兼容包（用户自行放置，暂无已核实下载源）。
+ *  - CustomVoice Talker / Codec 两个 GGUF 下载、断点续传、大小 + SHA-256 校验；
+ *  - 旧版 Base Talker 在 CustomVoice 校验通过后自动清理，避免重复占用空间。
  *
  * 与 Kokoro 的 TtsModelManager 完全独立：独立目录、独立 Mutex、独立状态与取消令牌。
  * 下载取消时保留 .part 残片，下次自动 Range 续传；SHA 不符则删片重下一次。
@@ -47,33 +47,22 @@ class QwenComponentManager(context: Context) {
     val cacheDir: File get() = appContext.cacheDir
     val talkerFile: File = File(modelsDir, QwenComponent.TALKER.fileName)
     val codecFile: File = File(modelsDir, QwenComponent.CODEC.fileName)
+    private val legacyBaseTalkerFile: File = File(modelsDir, LEGACY_BASE_TALKER_FILE_NAME)
 
-    /**
-     * 可选的多 speaker CustomVoice talker（须为与 v7 桥接兼容的 GGUF）。
-     * 该文件没有已核实的官方下载地址 / SHA，首版由高级用户自行投放（如后续提供托管下载，
-     * 会在 [QwenCatalog] 增补固定坐标与校验）。存在且体积合理时，4 个固定音色走该包 + speaker 键。
-     */
-    val customVoiceTalkerFile: File = File(modelsDir, CUSTOM_VOICE_FILE_NAME)
-
-    /** 固定参考音释放目录（assets 内置 wav 首次使用时拷贝到此，再把路径传给 native）。 */
+    /** 固定参考音释放目录（仅保留资源释放能力；CustomVoice 合成不使用参考音）。 */
     val referenceDir: File = File(rootDir, "reference")
     val referenceFile: File = File(referenceDir, QwenCatalog.REFERENCE_FILE_NAME)
 
     private val mutex = Mutex()
 
     fun customVoiceAvailable(): Boolean =
-        customVoiceTalkerFile.isFile && customVoiceTalkerFile.length() > MIN_CUSTOM_VOICE_BYTES
+        talkerFile.isFile && talkerFile.length() == QwenComponent.TALKER.bytes
 
-    /** 当前音色实际使用的 talker：兼容多 speaker 包优先，否则回落到已验证的 Base talker。 */
-    fun resolveTalker(@Suppress("unused_parameter") voice: QwenVoice): File =
-        if (customVoiceAvailable()) customVoiceTalkerFile else talkerFile
+    /** CustomVoice 是当前唯一 Talker；保留 voice 参数以贴合调用点语义。 */
+    fun resolveTalker(@Suppress("unused_parameter") voice: QwenVoice): File = talkerFile
 
-    /**
-     * 传给 JNI 的 speaker 键：只有多 speaker 兼容包就位时才传官方小写键；
-     * Base talker 不含 speaker 元数据，必须传空串（native 会转成 nullptr）。
-     */
-    fun speakerFor(voice: QwenVoice): String =
-        if (customVoiceAvailable()) voice.id else ""
+    /** CustomVoice GGUF 内置官方 speaker，JNI 直接接收官方小写键。 */
+    fun speakerFor(voice: QwenVoice): String = voice.id
 
     /**
      * 把 assets 内置的固定中文参考音释放到 filesDir，返回可传给 JNI 的本地文件。
@@ -116,8 +105,9 @@ class QwenComponentManager(context: Context) {
         onProgress: (QwenComponent, QwenPreparePhase, Int, Long, Long) -> Unit = { _, _, _, _, _ -> },
     ): Unit = withContext(Dispatchers.IO) {
         mutex.withLock {
-            if (baseReady()) return@withLock
             rootDir.mkdirs()
+            deleteLegacyBaseTalker()
+            if (baseReady()) return@withLock
             prepareBridge(onProgress)
             prepareModel(QwenComponent.TALKER, onProgress)
             prepareModel(QwenComponent.CODEC, onProgress)
@@ -157,6 +147,16 @@ class QwenComponentManager(context: Context) {
     }
 
     // —— GGUF 大模型：直接下载到 models/，.part 续传 + SHA 校验 ——
+
+    /**
+     * 删除旧版本 Base Talker。新版文件名不同，旧文件不会被 baseReady 或下载流程复用；
+     * CustomVoice 下载开始前清理，可同时释放约 600MB 空间并避免用户误选旧模型。
+     */
+    private fun deleteLegacyBaseTalker() {
+        if (legacyBaseTalkerFile.exists() && legacyBaseTalkerFile.delete()) {
+            Log.i(QWEN_DOWNLOAD_LOG_TAG, "legacy base talker removed: ${legacyBaseTalkerFile.name}")
+        }
+    }
 
     private suspend fun prepareModel(
         component: QwenComponent,
@@ -243,7 +243,7 @@ class QwenComponentManager(context: Context) {
      * 短超时、并发探测、只做选路，不在这里传输大文件。
      */
     private suspend fun orderCandidateUrls(component: QwenComponent): List<String> {
-        val candidates = QwenCatalog.candidateUrls(component.url)
+        val candidates = QwenCatalog.candidateUrls(component)
         if (candidates.size < 2) return candidates
         val probes = coroutineScope {
             candidates.map { url ->
@@ -484,8 +484,7 @@ class QwenComponentManager(context: Context) {
 
     private companion object {
         const val MAX_VERIFY_ATTEMPTS: Int = 2
-        const val CUSTOM_VOICE_FILE_NAME: String = "qwen3-customvoice.gguf"
-        const val MIN_CUSTOM_VOICE_BYTES: Long = 100L * 1024 * 1024
+        const val LEGACY_BASE_TALKER_FILE_NAME: String = "qwen-talker-0.6b-base-Q4_K_M.gguf"
 
         // 最小合法 WAV 头长度；小于该值视为释放不完整。
         const val WAV_HEADER_BYTES: Long = 44L

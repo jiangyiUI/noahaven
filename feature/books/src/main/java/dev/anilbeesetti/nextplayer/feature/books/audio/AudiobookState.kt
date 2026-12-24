@@ -211,7 +211,7 @@ data class AudiobookState(
     // —— Qwen3-TTS 旁路引擎状态（默认值保证旧构造点与 Kokoro 行为零改动）——
     // 当前选中的引擎种类；持久化在 Controller 的 selected_engine 偏好中。
     val engineKind: AudiobookEngineKind = AudiobookEngineKind.KOKORO,
-    // Qwen 固定 4 音色的持久化 id（QwenVoice.id），默认 Vivian。
+    // Qwen 固定 9 音色的持久化 id（QwenVoice.id），默认 Vivian。
     val qwenVoiceId: String = QwenVoice.DEFAULT.id,
     // Qwen 组件下载 / 校验 / 解压 / 就绪 / 错误状态；不与 Kokoro 的 modelStatus 混用。
     val qwenStatus: QwenStatus = QwenStatus.NotReady,
