@@ -4,6 +4,8 @@ import android.content.Context
 import android.media.AudioAttributes
 import android.media.AudioFormat
 import android.media.AudioTrack
+import android.os.Build
+import android.os.SystemClock
 import android.util.Log
 import dev.anilbeesetti.nextplayer.feature.books.audio.qwen.QwenAvailability
 import dev.anilbeesetti.nextplayer.feature.books.audio.qwen.QwenCancelledException
@@ -83,6 +85,14 @@ class AudiobookController(context: Context) {
 
     private var content: BookContent? = null
     private var playbackJob: Job? = null
+    // stop() 后旧播放任务的 join 句柄：立刻重新播放时先等旧 native 合成退出，避免新旧任务争锁。
+    private var playbackStopJoin: Job? = null
+    // 每次 start/stop 递增；旧播放协程的取消回调据此识别自己已被新一轮播放取代。
+    @Volatile
+    private var playbackGeneration: Long = 0L
+    // 最近一次点击播放的时间，用于日志测量点击 → 音轨就绪 / 首包合成的固定开销。
+    @Volatile
+    private var playbackStartRequestedAt: Long = 0L
     // 模型下载 / 解压阶段的任务：停止时必须一并取消，否则 ensure 返回后仍会调 start() 重新朗读。
     private var prepareJob: Job? = null
 
@@ -371,8 +381,10 @@ class AudiobookController(context: Context) {
     }
 
     fun stop() {
+        val stopRequestedAt = SystemClock.elapsedRealtime()
         active = false
         paused = false
+        playbackGeneration += 1
         resumeGate?.complete(Unit)
         stopPreview()
         prepareGeneration += 1
@@ -401,8 +413,20 @@ class AudiobookController(context: Context) {
         // pause+flush 让阻塞中的 write 立即返回错误，随后 stop/release；播放循环经
         // !active / job 已取消退出，其 finally 对同一 track 的重复释放有 runCatching 兜底。
         releaseTrack()
-        scope.launch {
-            job?.cancelAndJoin()
+        Log.i(
+            PLAYBACK_LATENCY_TAG,
+            "stop requested: oldJobActive=${job?.isActive == true} " +
+                "atMs=$stopRequestedAt",
+        )
+        val previousStopJoin = playbackStopJoin
+        playbackStopJoin = scope.launch {
+            val joinStart = SystemClock.elapsedRealtime()
+            previousStopJoin?.join()
+            runCatching { job?.cancelAndJoin() }
+            Log.i(
+                PLAYBACK_LATENCY_TAG,
+                "stop old job joined: joinMs=${SystemClock.elapsedRealtime() - joinStart}",
+            )
             // 停止后若立刻重新播放，playbackJob 已指向新任务和新 AudioTrack，不能误释放；
             // 未重启时 activeTrack 已被上面同步置空，这里的 releaseTrack() 是幂等 no-op。
             if (playbackJob == null) releaseTrack()
@@ -855,6 +879,9 @@ class AudiobookController(context: Context) {
         val job = playbackJob
         active = false
         paused = false
+        playbackGeneration += 1
+        playbackStopJoin?.cancel()
+        playbackStopJoin = null
         resumeGate?.complete(Unit)
         stopPreview()
         prepareGeneration += 1
@@ -887,6 +914,13 @@ class AudiobookController(context: Context) {
     }
 
     private fun start(chapterIndex: Int, offset: Int, startPaused: Boolean = false) {
+        val requestElapsed = SystemClock.elapsedRealtime()
+        playbackStartRequestedAt = requestElapsed
+        Log.i(
+            PLAYBACK_LATENCY_TAG,
+            "play requested: engine=${_state.value.engineKind} " +
+                "chapter=$chapterIndex offset=$offset paused=$startPaused",
+        )
         // Qwen 播放循环完全独立（独立组件准备 / 引擎 / 音色 / 重试），Kokoro 主循环保持原样。
         if (_state.value.engineKind == AudiobookEngineKind.QWEN) {
             startQwen(chapterIndex, offset, startPaused)
@@ -897,12 +931,27 @@ class AudiobookController(context: Context) {
         require(chapterIndex in book.chapters.indices) { "章节序号无效" }
 
         val previousJob = playbackJob
+        val stopJoin = playbackStopJoin
+        val lifecycleGeneration = playbackGeneration + 1
+        playbackGeneration = lifecycleGeneration
         active = true
         paused = startPaused
         resumeGate?.complete(Unit)
 
         playbackJob = scope.launch {
+            val job = coroutineContext[Job]
+            val joinStart = SystemClock.elapsedRealtime()
+            stopJoin?.join()
             previousJob?.cancelAndJoin()
+            if (playbackStopJoin === stopJoin) playbackStopJoin = null
+            if (playbackGeneration != lifecycleGeneration || job?.isActive != true) {
+                Log.i(PLAYBACK_LATENCY_TAG, "Kokoro start superseded before setup")
+                return@launch
+            }
+            Log.i(
+                PLAYBACK_LATENCY_TAG,
+                "Kokoro previous job settled: joinMs=${SystemClock.elapsedRealtime() - joinStart}",
+            )
             runCatching { releaseTrack() }
             // 若上一个播放任务属于 Qwen（引擎切换），其 job 已 join，安全释放 Qwen native 会话。
             withContext(Dispatchers.IO) {
@@ -912,7 +961,6 @@ class AudiobookController(context: Context) {
                 }
             }
 
-            val job = coroutineContext[Job]
             var track: AudioTrack? = null
             try {
                 _state.update {
@@ -954,6 +1002,12 @@ class AudiobookController(context: Context) {
                 track = createAudioTrack(engine.sampleRate).also {
                     activeTrack = it
                     it.play()
+                    Log.i(
+                        PLAYBACK_LATENCY_TAG,
+                        "Kokoro track ready and play: elapsedSinceRequestMs=" +
+                            "${SystemClock.elapsedRealtime() - playbackStartRequestedAt} " +
+                            "bufferFrames=${it.bufferSizeInFrames}",
+                    )
                     if (paused) it.pause()
                 }
 
@@ -1027,7 +1081,10 @@ class AudiobookController(context: Context) {
                             audioTrack = currentTrack,
                             // 试听开始（previewToken != 0）时立即中断正文合成，把引擎锁让给试听。
                             shouldContinue = {
-                                active && job?.isActive != false && previewToken == 0
+                                active &&
+                                    playbackGeneration == lifecycleGeneration &&
+                                    job?.isActive != false &&
+                                    previewToken == 0
                             },
                         )
                     }
@@ -1285,6 +1342,7 @@ class AudiobookController(context: Context) {
                             libFile = lib,
                             talker = qwenComponents.resolveTalker(voice),
                             codec = qwenComponents.codecFile,
+                            cacheDir = qwenComponents.cacheDir,
                         )
                     }.onFailure { t ->
                         qwenSessionEngine.release()
@@ -1309,7 +1367,7 @@ class AudiobookController(context: Context) {
                     it.copy(
                         qwenStatus = QwenStatus.Ready(qwenComponents.customVoiceAvailable()),
                         qwenBackendLabel = if (qwenSessionEngine.isLoaded) {
-                            QWEN_SESSION_BACKEND_LABEL
+                            qwenSessionEngine.backendLabel ?: QWEN_SESSION_BACKEND_LABEL
                         } else {
                             qwenEngine.activeBackendLabel
                         },
@@ -1493,17 +1551,31 @@ class AudiobookController(context: Context) {
         require(chapterIndex in book.chapters.indices) { "章节序号无效" }
 
         val previousJob = playbackJob
+        val stopJoin = playbackStopJoin
+        val lifecycleGeneration = playbackGeneration + 1
+        playbackGeneration = lifecycleGeneration
         active = true
         paused = startPaused
         resumeGate?.complete(Unit)
 
         playbackJob = scope.launch {
+            val job = coroutineContext[Job]
+            val joinStart = SystemClock.elapsedRealtime()
+            stopJoin?.join()
             previousJob?.cancelAndJoin()
+            if (playbackStopJoin === stopJoin) playbackStopJoin = null
+            if (playbackGeneration != lifecycleGeneration || job?.isActive != true) {
+                Log.i(PLAYBACK_LATENCY_TAG, "Qwen start superseded before setup")
+                return@launch
+            }
+            Log.i(
+                PLAYBACK_LATENCY_TAG,
+                "Qwen previous job settled: joinMs=${SystemClock.elapsedRealtime() - joinStart}",
+            )
             runCatching { releaseTrack() }
             // 若上一个播放任务属于 Kokoro（引擎切换），其 job 已 join，安全释放 Kokoro native 会话。
             withContext(Dispatchers.IO) { runCatching { engine.release() } }
 
-            val job = coroutineContext[Job]
             var track: AudioTrack? = null
             try {
                 _state.update {
@@ -1555,6 +1627,7 @@ class AudiobookController(context: Context) {
                             libFile = lib,
                             talker = qwenComponents.resolveTalker(voice),
                             codec = qwenComponents.codecFile,
+                            cacheDir = qwenComponents.cacheDir,
                         )
                     }.onFailure { t ->
                         qwenSessionEngine.release()
@@ -1598,7 +1671,7 @@ class AudiobookController(context: Context) {
                     it.copy(
                         qwenStatus = QwenStatus.Ready(qwenComponents.customVoiceAvailable()),
                         qwenBackendLabel = if (qwenSessionEngine.isLoaded) {
-                            QWEN_SESSION_BACKEND_LABEL
+                            qwenSessionEngine.backendLabel ?: QWEN_SESSION_BACKEND_LABEL
                         } else {
                             qwenEngine.activeBackendLabel
                         },
@@ -1623,6 +1696,7 @@ class AudiobookController(context: Context) {
                     initialOffset = offset,
                     speaker = speaker,
                     playbackJob = job,
+                    lifecycleGeneration = lifecycleGeneration,
                 )
             } catch (cancellation: kotlinx.coroutines.CancellationException) {
                 throw cancellation
@@ -1723,6 +1797,7 @@ class AudiobookController(context: Context) {
                 cacheDir = qwenComponents.cacheDir,
             )
         }
+        _state.update { it.copy(qwenBackendLabel = qwenEngine.activeBackendLabel) }
     }
 
     /**
@@ -1740,6 +1815,7 @@ class AudiobookController(context: Context) {
         initialOffset: Int,
         speaker: String,
         playbackJob: Job?,
+        lifecycleGeneration: Long,
     ) {
         var currentChapter = initialChapterIndex
         var currentOffset = initialOffset
@@ -1774,6 +1850,12 @@ class AudiobookController(context: Context) {
         }
 
         runCatching { track.play() }
+        Log.i(
+            PLAYBACK_LATENCY_TAG,
+            "Qwen track ready and play: elapsedSinceRequestMs=" +
+                "${SystemClock.elapsedRealtime() - playbackStartRequestedAt} " +
+                "bufferFrames=${track.bufferSizeInFrames}",
+        )
 
         data class PendingHighlight(
             val generation: Int,
@@ -1900,6 +1982,7 @@ class AudiobookController(context: Context) {
                                     seed = QwenCatalog.seedForAttempt(attempt),
                                     shouldContinue = {
                                         active &&
+                                            playbackGeneration == lifecycleGeneration &&
                                             playbackJob?.isActive != false &&
                                             previewToken == 0
                                     },
@@ -2526,12 +2609,13 @@ class AudiobookController(context: Context) {
             AudioFormat.CHANNEL_OUT_MONO,
             AudioFormat.ENCODING_PCM_FLOAT,
         ).coerceAtLeast(0)
-        // Qwen 现在是「producer 流式合成 + Channel 队列 + consumer WRITE_BLOCKING」：
-        // Channel 负责块内 PCM 解耦，AudioTrack 仍保留较深缓冲（6s，24kHz float 单声道约
-        // 576KB，内存可忽略）吸收大块合成边界的 prefill / 首包抖动，避免句末欠载。
-        val bufferSize = maxOf(minBuffer, sampleRate * 6 * BYTES_PER_FLOAT)
+        // 直通合成按块阻塞写轨，过深的 6s 缓冲会增加起播 / 停止后重播的固定延迟。
+        // 保留约 0.4s 缓冲吸收块边界抖动；更低延迟由 AudioTrack 的 LOW_LATENCY performance mode 申请。
+        val wantedBuffer = sampleRate * LOW_LATENCY_BUFFER_SECONDS_NUMERATOR /
+            LOW_LATENCY_BUFFER_SECONDS_DENOMINATOR * BYTES_PER_FLOAT
+        val bufferSize = maxOf(minBuffer, wantedBuffer)
 
-        return AudioTrack.Builder()
+        val builder = AudioTrack.Builder()
             .setAudioAttributes(
                 AudioAttributes.Builder()
                     .setUsage(AudioAttributes.USAGE_MEDIA)
@@ -2547,7 +2631,19 @@ class AudiobookController(context: Context) {
             )
             .setBufferSizeInBytes(bufferSize)
             .setTransferMode(AudioTrack.MODE_STREAM)
-            .build()
+
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
+            builder.setPerformanceMode(AudioTrack.PERFORMANCE_MODE_LOW_LATENCY)
+        }
+
+        return builder.build().also { track ->
+            Log.i(
+                PLAYBACK_LATENCY_TAG,
+                "AudioTrack created: rate=$sampleRate requestedBytes=$bufferSize " +
+                    "minBufferBytes=$minBuffer actualBufferFrames=${track.bufferSizeInFrames} " +
+                    "lowLatency=${Build.VERSION.SDK_INT >= Build.VERSION_CODES.O}",
+            )
+        }
     }
 
     /**
@@ -2603,6 +2699,9 @@ class AudiobookController(context: Context) {
         const val KEY_QWEN_VOICE_ID = "qwen_voice_id"
         // Qwen 播放 / 重试日志统一 tag，便于真机 logcat 过滤。
         const val QWEN_LOG_TAG = "QwenTts"
+        const val PLAYBACK_LATENCY_TAG = "AudiobookLatency"
+        const val LOW_LATENCY_BUFFER_SECONDS_NUMERATOR = 2
+        const val LOW_LATENCY_BUFFER_SECONDS_DENOMINATOR = 5
         // 首块仍用小文本减少 prefill；但 PCM 由 sink 第一批回调直接入队出声，不再等整块收齐。
         const val QWEN_FIRST_TARGET_CHARS = 20
         const val QWEN_FIRST_MAX_CHARS = 48

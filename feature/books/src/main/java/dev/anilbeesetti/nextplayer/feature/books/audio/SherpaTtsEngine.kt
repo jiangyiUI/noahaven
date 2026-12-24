@@ -1,6 +1,7 @@
 package dev.anilbeesetti.nextplayer.feature.books.audio
 
 import android.media.AudioTrack
+import android.util.Log
 import com.k2fsa.sherpa.onnx.OfflineTts
 import com.k2fsa.sherpa.onnx.OfflineTtsConfig
 import com.k2fsa.sherpa.onnx.OfflineTtsKokoroModelConfig
@@ -110,8 +111,21 @@ class SherpaTtsEngine {
     ): Int {
         val engine = tts ?: error("TTS 引擎尚未初始化")
         var written = 0
+        val callStartNanos = System.nanoTime()
+        var lockWaitMs = 0L
+        var firstCallbackMs = -1L
+        var firstWriteMs = -1L
+        var callbackCount = 0
+
         synchronized(generateLock) {
+            lockWaitMs = (System.nanoTime() - callStartNanos) / NANOS_PER_MS
+            val synthStartNanos = System.nanoTime()
             engine.generateWithCallback(text, sid, speed) { samples ->
+                val callbackStartNanos = System.nanoTime()
+                if (firstCallbackMs < 0L) {
+                    firstCallbackMs = (callbackStartNanos - synthStartNanos) / NANOS_PER_MS
+                }
+                callbackCount++
                 if (!shouldContinue()) return@generateWithCallback 0
                 // stop() 会在另一线程立即 release 音轨以打断阻塞写入，此时 write 可能
                 // 返回错误码或抛 IllegalStateException，统一按 0（停止回调）处理。
@@ -123,6 +137,9 @@ class SherpaTtsEngine {
                         AudioTrack.WRITE_BLOCKING,
                     )
                 }.getOrDefault(0)
+                if (firstWriteMs < 0L && count > 0) {
+                    firstWriteMs = (System.nanoTime() - synthStartNanos) / NANOS_PER_MS
+                }
                 if (count > 0) {
                     written += count
                     1
@@ -130,6 +147,13 @@ class SherpaTtsEngine {
                     0
                 }
             }
+            val synthMs = (System.nanoTime() - synthStartNanos) / NANOS_PER_MS
+            Log.i(
+                TAG,
+                "Kokoro sentence: chars=${text.length} sid=$sid frames=$written " +
+                    "callbacks=$callbackCount lockWaitMs=$lockWaitMs " +
+                    "firstPcmMs=$firstCallbackMs firstWriteMs=$firstWriteMs synthMs=$synthMs",
+            )
         }
         return written
     }
@@ -145,6 +169,8 @@ class SherpaTtsEngine {
     }
 
     private companion object {
+        const val TAG = "KokoroTts"
         const val KOKORO_SAMPLE_RATE = 24_000
+        const val NANOS_PER_MS = 1_000_000L
     }
 }

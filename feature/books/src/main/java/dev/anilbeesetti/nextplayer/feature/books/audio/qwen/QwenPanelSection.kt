@@ -291,7 +291,7 @@ private fun ReadyBlock(
     accentColor: Color,
     onAccentColor: Color,
 ) {
-    QwenBackendBadge(state.qwenBackendLabel)
+    QwenStatusBadges(state.qwenBackendLabel)
     QwenSessionNotice(state.qwenSessionNotice)
 
     Text(
@@ -353,30 +353,55 @@ private fun ReadyBlock(
 }
 
 /**
- * Qwen 实际推理后端的小徽章（替代 logcat 里的 engine opened: backend=... 行）：
- * 含 Vulkan0 显示绿色「GPU 已启用」；连续会话显示蓝色「CPU·连续会话」；其余显示灰色「CPU 模式」；
- * 引擎本进程尚未加载（label=null，例如刚打开面板还未点播放）时不占位。
+ * Qwen 状态标签：播放通路、CPU 后端、GPU 后端。
+ * GPU 模式下 native 仍会保留 CPU 后端用于调度/回退；label=null 时不占位。
  */
 @Composable
-private fun QwenBackendBadge(label: String?) {
+private fun QwenStatusBadges(label: String?) {
     if (label.isNullOrBlank()) return
-    val gpu = label.contains("Vulkan0")
+
+    val gpu = label.contains("Vulkan0", ignoreCase = true) ||
+        label.contains("GPU", ignoreCase = true) ||
+        label.contains("OpenCL", ignoreCase = true)
     val session = label.contains("连续会话")
-    val containerColor = when {
-        gpu -> Color(0xFF2E9E5B).copy(alpha = 0.14f)
-        session -> Color(0xFF2F6FED).copy(alpha = 0.14f)
-        else -> Color(0xFF8A8A8A).copy(alpha = 0.16f)
+
+    Row(
+        modifier = Modifier.horizontalScroll(rememberScrollState()),
+        horizontalArrangement = Arrangement.spacedBy(6.dp),
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        QwenStatusTag(
+            text = if (session) "连续会话" else "逐句通路",
+            containerColor = if (session) {
+                Color(0xFF2F6FED).copy(alpha = 0.14f)
+            } else {
+                Color(0xFF8A8A8A).copy(alpha = 0.16f)
+            },
+            textColor = if (session) Color(0xFF2457C5) else Color(0xFF5F6368),
+        )
+        QwenStatusTag(
+            text = "CPU已启用",
+            containerColor = Color(0xFF8A8A8A).copy(alpha = 0.16f),
+            textColor = Color(0xFF5F6368),
+        )
+        QwenStatusTag(
+            text = if (gpu) "GPU已启用" else "GPU未启用",
+            containerColor = if (gpu) {
+                Color(0xFF2E9E5B).copy(alpha = 0.14f)
+            } else {
+                Color(0xFF8A8A8A).copy(alpha = 0.16f)
+            },
+            textColor = if (gpu) Color(0xFF1E8E4F) else Color(0xFF5F6368),
+        )
     }
-    val textColor = when {
-        gpu -> Color(0xFF1E8E4F)
-        session -> Color(0xFF2457C5)
-        else -> Color(0xFF5F6368)
-    }
-    val badgeText = when {
-        gpu -> "GPU 已启用"
-        session -> "CPU·连续会话"
-        else -> "CPU 模式"
-    }
+}
+
+@Composable
+private fun QwenStatusTag(
+    text: String,
+    containerColor: Color,
+    textColor: Color,
+) {
     Box(
         modifier = Modifier
             .clip(RoundedCornerShape(8.dp))
@@ -384,7 +409,7 @@ private fun QwenBackendBadge(label: String?) {
             .padding(horizontal = 8.dp, vertical = 3.dp),
     ) {
         Text(
-            text = badgeText,
+            text = text,
             style = MaterialTheme.typography.labelSmall,
             color = textColor,
             fontWeight = FontWeight.SemiBold,

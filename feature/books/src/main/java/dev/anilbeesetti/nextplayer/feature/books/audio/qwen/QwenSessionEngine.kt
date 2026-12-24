@@ -1,7 +1,9 @@
 package dev.anilbeesetti.nextplayer.feature.books.audio.qwen
 
 import android.media.AudioTrack
+import android.os.Build
 import android.os.SystemClock
+import android.system.Os
 import android.util.Log
 import java.io.File
 
@@ -49,23 +51,60 @@ class QwenSessionEngine {
     /** 当前是否已有可续读的会话上下文（供日志 / 状态展示）。 */
     val hasSession: Boolean get() = session != 0L
 
+    /** 徽章使用的实际后端标签；加载成功前为 null。 */
+    @Volatile
+    var backendLabel: String? = null
+        private set
+
     /**
      * 加载 native 会话库并打开主模型。同一个 talker 重复调用直接复用句柄；
      * 换音色只重建 session，不重载模型权重。
+     *
+     * GPU 版 libqwen3session.so 是 CPU+Vulkan 合体：Android S+ 让 native 自动选择最佳后端，
+     * Vulkan 初始化失败会在库内自动重试 CPU；低版本系统直接走 CPU，规避旧驱动兼容问题。
      */
-    fun load(libFile: File, talker: File, codec: File) {
+    fun load(
+        libFile: File,
+        talker: File,
+        codec: File,
+        cacheDir: File? = null,
+        preferGpu: Boolean = true,
+    ) {
         synchronized(lock) {
             val talkerPath = talker.absolutePath
             if (handle != 0L && loadedTalkerPath == talkerPath) return
             releaseLocked()
 
             val start = SystemClock.elapsedRealtime()
+            if (cacheDir != null) {
+                runCatching { Os.setenv("GGML_VK_CACHE_DIR", cacheDir.absolutePath, true) }
+                    .onFailure { Log.w(TAG, "set GGML_VK_CACHE_DIR failed", it) }
+            }
+            val requestedDevice = if (preferGpu && Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
+                DEVICE_AUTO
+            } else {
+                DEVICE_CPU
+            }
             System.load(libFile.absolutePath)
-            val opened = nativeInit(talkerPath, codec.absolutePath)
+            val opened = nativeInit(talkerPath, codec.absolutePath, requestedDevice)
             check(opened != 0L) { "会话引擎打开失败：${nativeLastError()}" }
+            val rawBackend = runCatching { nativeBackend(opened) }.getOrDefault("")
+            val effectiveBackend = rawBackend.ifBlank { requestedDevice }
+            val runningOnGpu = effectiveBackend.contains("GPU", ignoreCase = true) ||
+                effectiveBackend.contains("Vulkan", ignoreCase = true) ||
+                effectiveBackend.contains("OpenCL", ignoreCase = true)
+            backendLabel = if (runningOnGpu) {
+                LABEL_GPU_SESSION
+            } else {
+                LABEL_CPU_SESSION
+            }
             handle = opened
             loadedTalkerPath = talkerPath
-            Log.i(TAG, "session engine opened: openMs=${SystemClock.elapsedRealtime() - start} talker=$talkerPath")
+            Log.i(
+                TAG,
+                "session engine opened: requested=$requestedDevice actual=$effectiveBackend " +
+                    "label=$backendLabel openMs=${SystemClock.elapsedRealtime() - start} talker=$talkerPath",
+            )
         }
     }
 
@@ -84,6 +123,7 @@ class QwenSessionEngine {
         }
         sessionKey = null
         loadedTalkerPath = null
+        backendLabel = null
     }
 
     /**
@@ -138,16 +178,28 @@ class QwenSessionEngine {
         seed: Long,
         shouldContinue: () -> Boolean,
     ): Int {
+        val callStartNanos = System.nanoTime()
+        var lockWaitMs = 0L
+        var sessionOpenMs = 0L
+        var firstPcmMs = -1L
+        var firstWriteMs = -1L
+
         synchronized(lock) {
+            lockWaitMs = (System.nanoTime() - callStartNanos) / NANOS_PER_MS
             val currentHandle = handle
             check(currentHandle != 0L) { "Qwen 会话引擎尚未加载" }
+            val sessionStartNanos = System.nanoTime()
             ensureSessionLocked(speaker, seed)
+            sessionOpenMs = (System.nanoTime() - sessionStartNanos) / NANOS_PER_MS
 
             var frames = 0
             val startNanos = System.nanoTime()
 
             val sink = object : ChunkSink {
                 override fun onChunk(pcm: FloatArray): Boolean {
+                    if (firstPcmMs < 0L && pcm.isNotEmpty()) {
+                        firstPcmMs = (System.nanoTime() - startNanos) / NANOS_PER_MS
+                    }
                     if (!shouldContinue()) return false
                     if (pcm.isEmpty()) return true
                     // WRITE_BLOCKING 也可能只写部分数据（暂停 / 释放音轨），必须循环写满，
@@ -159,6 +211,9 @@ class QwenSessionEngine {
                             audioTrack.write(pcm, offset, pcm.size - offset, AudioTrack.WRITE_BLOCKING)
                         }.getOrDefault(-1)
                         if (written <= 0) return false
+                        if (firstWriteMs < 0L) {
+                            firstWriteMs = (System.nanoTime() - startNanos) / NANOS_PER_MS
+                        }
                         offset += written
                         frames += written
                     }
@@ -197,13 +252,21 @@ class QwenSessionEngine {
             Log.i(
                 TAG,
                 "session sentence: speaker=${speaker.ifEmpty { "<none>" }} seed=$seed frames=$frames " +
-                    "audioMs=$audioMs synthMs=$elapsedMs rtf=${"%.2f".format(rtf)}",
+                    "audioMs=$audioMs synthMs=$elapsedMs rtf=${"%.2f".format(rtf)} " +
+                    "lockWaitMs=$lockWaitMs sessionOpenMs=$sessionOpenMs " +
+                    "firstPcmMs=$firstPcmMs firstWriteMs=$firstWriteMs",
             )
             return frames
         }
     }
 
-    private external fun nativeInit(talkerPath: String, codecPath: String): Long
+    private external fun nativeInit(
+        talkerPath: String,
+        codecPath: String,
+        requestedDevice: String,
+    ): Long
+
+    private external fun nativeBackend(handle: Long): String
 
     private external fun nativeRelease(handle: Long)
 
@@ -230,7 +293,13 @@ class QwenSessionEngine {
 
     companion object {
         private const val TAG = "QwenSessionEngine"
+        private const val NANOS_PER_MS = 1_000_000L
         const val SAMPLE_RATE: Int = 24_000
+
+        const val LABEL_CPU_SESSION: String = "CPU·连续会话"
+        const val LABEL_GPU_SESSION: String = "GPU·连续会话"
+        private const val DEVICE_AUTO: String = ""
+        private const val DEVICE_CPU: String = "CPU"
 
         private const val QT_STATUS_OK = 0
         private const val QT_STATUS_INVALID_PARAMS = -1
@@ -246,6 +315,6 @@ class QwenSessionEngine {
          * assets 内会话库的固定字节数：用于判断已释放文件是否有效（长度不符即重新释放）。
          * 重新构建 libqwen3session.so 后必须同步更新此值。
          */
-        const val SESSION_LIB_BYTES: Long = 2_433_936L
+        const val SESSION_LIB_BYTES: Long = 23_329_992L
     }
 }
