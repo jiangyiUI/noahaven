@@ -19,11 +19,16 @@ object QwenCatalog {
     const val REFERENCE_TRANSCRIPT: String =
         "夜晚很安静，她用柔和的声音，讲着远方小城的故事。"
 
-    // 与官方 generation_config.json 默认采样一致。
-    const val TEMPERATURE: Float = 0.9f
+    // 主模型保持采样：实测关闭采样（贪心）会让 native 在句中长时间停顿后才继续，
+    // 听感是「一句讲一半停住、等一会再接」。这里用低随机度保留连续输出。
+    const val DO_SAMPLE: Boolean = true
+    const val TEMPERATURE: Float = 0.7f
     const val TOP_K: Int = 50
-    const val TOP_P: Float = 1.0f
+    const val TOP_P: Float = 0.9f
     const val REPETITION_PENALTY: Float = 1.05f
+
+    // 声学编码层同样关闭随机采样，减少连续播放中的音色漂移、异常呼吸和气口杂音。
+    const val SUBTALKER_DO_SAMPLE: Boolean = false
 
     // Talker 有 4096 KV 位置且与输入 prompt 共享；VoiceBag Android 端默认 2048。
     const val MAX_NEW_TOKENS: Int = 2048

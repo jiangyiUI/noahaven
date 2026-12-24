@@ -320,12 +320,12 @@ class QwenTtsEngine {
                     // 注意不能传长度 0 的非空数组——native 会把它当成「空名字的 speaker」
                     // 走采样分支，表现为每句音色 / 说话风格随机漂移。
                     speaker.takeIf { it.isNotEmpty() }?.toByteArray(Charsets.UTF_8),
-                    true, // doSample
+                    QwenCatalog.DO_SAMPLE,
                     QwenCatalog.TEMPERATURE,
                     QwenCatalog.TOP_K,
                     QwenCatalog.TOP_P,
                     QwenCatalog.REPETITION_PENALTY,
-                    true, // subtalkerDoSample
+                    QwenCatalog.SUBTALKER_DO_SAMPLE,
                     QwenCatalog.TEMPERATURE,
                     QwenCatalog.TOP_K,
                     QwenCatalog.TOP_P,
@@ -409,12 +409,12 @@ class QwenTtsEngine {
                         ?.toByteArray(Charsets.UTF_8)
                         ?: ByteArray(0),
                     speaker.takeIf { it.isNotEmpty() }?.toByteArray(Charsets.UTF_8),
-                    true,
+                    QwenCatalog.DO_SAMPLE,
                     QwenCatalog.TEMPERATURE,
                     QwenCatalog.TOP_K,
                     QwenCatalog.TOP_P,
                     QwenCatalog.REPETITION_PENALTY,
-                    true,
+                    QwenCatalog.SUBTALKER_DO_SAMPLE,
                     QwenCatalog.TEMPERATURE,
                     QwenCatalog.TOP_K,
                     QwenCatalog.TOP_P,
@@ -507,12 +507,12 @@ class QwenTtsEngine {
                         ?.toByteArray(Charsets.UTF_8)
                         ?: ByteArray(0),
                     speaker.takeIf { it.isNotEmpty() }?.toByteArray(Charsets.UTF_8),
-                    true,
+                    QwenCatalog.DO_SAMPLE,
                     QwenCatalog.TEMPERATURE,
                     QwenCatalog.TOP_K,
                     QwenCatalog.TOP_P,
                     QwenCatalog.REPETITION_PENALTY,
-                    true,
+                    QwenCatalog.SUBTALKER_DO_SAMPLE,
                     QwenCatalog.TEMPERATURE,
                     QwenCatalog.TOP_K,
                     QwenCatalog.TOP_P,

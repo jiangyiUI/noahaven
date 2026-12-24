@@ -2439,13 +2439,15 @@ class AudiobookController(context: Context) {
         // 首块仍用小文本减少 prefill；但 PCM 由 sink 第一批回调直接入队出声，不再等整块收齐。
         const val QWEN_FIRST_TARGET_CHARS = 20
         const val QWEN_FIRST_MAX_CHARS = 48
-        // 稳态也回到小句块：长块在 Vulkan/int8mm 路径上偶发 native false，小句更稳且高亮更细。
-        const val QWEN_STEADY_TARGET_CHARS = 20
-        const val QWEN_STEADY_MAX_CHARS = 48
+        // 稳态按完整句子切块：句末标点优先收块；只有超过目标长度后才在逗号处收，
+        // 120 字硬上限避免 Vulkan/int8mm 长块 native false。过碎的逗号从句会让
+        // 每个独立 TTS 请求丢失上下文韵律，连续播放时更容易出现语调漂移和气口杂音。
+        const val QWEN_STEADY_TARGET_CHARS = 48
+        const val QWEN_STEADY_MAX_CHARS = 120
         // 首块句末收块门槛传 0：TextChunker 按 target/2=10 处理，首声优先。
         const val QWEN_FIRST_STRONG_MIN_CHARS = 0
-        // 稳态同样按小句策略：短句在句末可收，20 字后遇逗号等软停顿收块。
-        const val QWEN_STEADY_STRONG_MIN_CHARS = 0
+        // 稳态传 1：任意完整句末标点都收块，保持“一句一块”而不是切成逗号从句。
+        const val QWEN_STEADY_STRONG_MIN_CHARS = 1
         // producer/consumer 有界事件队列；满后 native 回调反压，避免大段 PCM 无限堆内存。
         const val QWEN_STREAM_CHANNEL_CAPACITY = 24
         const val QWEN_STREAM_BACKPRESSURE_POLL_MS = 5L

@@ -98,9 +98,9 @@ object TextChunker {
     /**
      * Qwen 专用切块。每次 synthesizeConfigured 调用都会重新读取/编码参考音并重新 prefill，
      * 固定开销不随块长度下降，因此块大小是「合成开销」与「高亮/翻页粒度」之间的折中。
-     * 当前调用方在短句模式下统一传 20/48：[strongBreakMinChars]=1 时任一句末标点即可收块，
-     * 20 字后遇逗号等软停顿也收，[maxChars] 硬上限兜底，做到一句一块。若真机出现句间等待，
-     * 再由调用方调大 target / strongBreakMinChars 合并连续短句。返回的
+     * 当前调用方首块传 20/48 优先出声，稳态传 48/120 且 [strongBreakMinChars]=1：
+     * 任一句末标点即可收块，达到 48 字后遇逗号等软停顿也收，[maxChars] 硬上限兜底，
+     * 做到完整句子优先、过长句再拆。返回的
      * [TextChunk.start] / [TextChunk.end] 始终相对章节原文。
      */
     fun nextQwenBlock(
