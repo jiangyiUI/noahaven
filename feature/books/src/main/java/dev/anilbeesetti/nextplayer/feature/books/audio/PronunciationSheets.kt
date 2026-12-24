@@ -189,8 +189,9 @@ internal fun PronunciationSheet(
                     style = TextStyle(
                         color = contentColor.copy(alpha = 0.62f),
                         fontSize = 12.sp,
+                        lineHeight = 19.sp,
                     ),
-                    modifier = Modifier.padding(top = 4.dp, bottom = 10.dp),
+                    modifier = Modifier.padding(top = 14.dp, bottom = 20.dp),
                 )
 
                 // 窄屏四个药丸可能放不下，整行可横向滑动，避免文字被挤压或溢出。
@@ -234,7 +235,7 @@ internal fun PronunciationSheet(
                     )
                 }
 
-                Spacer(modifier = Modifier.height(10.dp))
+                Spacer(modifier = Modifier.height(16.dp))
 
                 LazyColumn(
                     modifier = Modifier
