@@ -1179,7 +1179,7 @@ class PlayerService : MediaSessionService() {
                     ApiMediaSourceFactory(
                         applicationContext,
                         dataSourceFactory,
-                    ),
+                    ) { playerPreferences.applyEmbeddedStyles },
                 ),
             )
             .setAudioAttributes(
