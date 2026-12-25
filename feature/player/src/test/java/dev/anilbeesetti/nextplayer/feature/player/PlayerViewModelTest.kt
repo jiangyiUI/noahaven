@@ -46,6 +46,7 @@ class PlayerViewModelTest {
                     defaultDispatcher = dispatcher,
                 ),
                 preferencesRepository = preferences,
+                mediaRepository = mediaRepository,
                 context = RuntimeEnvironment.getApplication(),
                 defaultDispatcher = dispatcher,
             ),

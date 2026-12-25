@@ -12,7 +12,9 @@ import java.io.File
 import kotlinx.coroutines.CoroutineDispatcher
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.combine
+import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.flowOn
+import kotlinx.coroutines.withContext
 import org.koin.core.annotation.Factory
 import org.koin.core.annotation.Named
 
@@ -62,6 +64,50 @@ class GetFolderTreeMediaUseCase(
             )
         }
     }.flowOn(context = defaultDispatcher)
+
+    /**
+     * Flattens [folderPath] into playback order: every subfolder subtree in display order first,
+     * then the videos directly at the current level — matching the tree list the user selects from.
+     */
+    suspend fun getPlaybackVideos(folderPath: String): List<Video> =
+        withContext(context = defaultDispatcher) {
+            val preferences = preferencesRepository.applicationPreferences.first()
+            val excludedFolders = preferences.excludeFolders
+            val videos = mediaRepository.observeVideos(folderPath = folderPath).first()
+                .filterNot { it.parentPath in excludedFolders }
+            val sort = Sort(
+                by = preferences.sortBy,
+                order = preferences.sortOrder,
+            )
+            val nowMillis = System.currentTimeMillis()
+
+            buildList {
+                fun visit(path: String, scopedVideos: List<Video>) {
+                    val media = mediaUnder(
+                        root = path,
+                        videos = scopedVideos,
+                        excludeFolders = excludedFolders,
+                        sort = sort,
+                        thresholdDays = preferences.newVideoThresholdDays,
+                        nowMillis = nowMillis,
+                    )
+                    media.folders.forEach { folder ->
+                        visit(
+                            path = folder.path,
+                            scopedVideos = videosUnder(
+                                path = folder.path,
+                                videos = scopedVideos,
+                            ),
+                        )
+                    }
+                    addAll(media.videos)
+                }
+                visit(
+                    path = folderPath,
+                    scopedVideos = videos,
+                )
+            }
+        }
 
     private fun topLevelMedia(
         videos: List<Video>,

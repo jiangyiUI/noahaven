@@ -30,12 +30,11 @@ import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
-import androidx.compose.ui.text.style.LineBreak
-import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.tooling.preview.Preview
 import androidx.compose.ui.unit.dp
 import androidx.media3.common.util.UnstableApi
 import dev.anilbeesetti.nextplayer.core.ui.R
+import dev.anilbeesetti.nextplayer.core.ui.components.MediaTitle
 import dev.anilbeesetti.nextplayer.core.ui.designsystem.NextIcons
 import dev.anilbeesetti.nextplayer.core.ui.extensions.copy
 import dev.anilbeesetti.nextplayer.core.ui.theme.NextPlayerTheme
@@ -94,12 +93,11 @@ fun ControlsTopView(
         if (isPortrait && !audioOnly) {
             Spacer(modifier = Modifier.weight(weight = 1f))
         } else {
-            Text(
-                text = title,
-                style = MaterialTheme.typography.titleMedium.copy(lineBreak = LineBreak.Heading),
+            MediaTitle(
+                title = title,
+                style = MaterialTheme.typography.titleMedium,
                 color = Color.White,
                 maxLines = if (dynamicRangeLabelRes != null) 1 else 2,
-                overflow = TextOverflow.Ellipsis,
                 modifier = Modifier.weight(weight = 1f),
             )
         }

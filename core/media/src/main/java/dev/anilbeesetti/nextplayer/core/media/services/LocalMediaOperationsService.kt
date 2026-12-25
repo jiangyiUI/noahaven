@@ -384,11 +384,7 @@ class LocalMediaOperationsService(
             val granted = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
                 requestWriteAccessR(uris = sources.filter { it.authority == MediaStore.AUTHORITY })
             } else {
-                context.checkSelfPermission(Manifest.permission.WRITE_EXTERNAL_STORAGE) ==
-                    PackageManager.PERMISSION_GRANTED ||
-                    storagePermissionLauncher?.launch(
-                        input = Manifest.permission.WRITE_EXTERNAL_STORAGE,
-                    ) == true
+                requestLegacyStorageWriteAccess()
             }
             if (!granted) {
                 emit(
@@ -870,9 +866,22 @@ class LocalMediaOperationsService(
         )?.use { cursor -> cursor.moveToFirst() } == true
     }.getOrDefault(defaultValue = false)
 
-    private suspend fun deleteMediaBelowR(uris: List<Uri>): Boolean = uris.map { uri ->
-        contentResolver.deleteMedia(uri = uri)
-    }.all { it }
+    private suspend fun requestLegacyStorageWriteAccess(): Boolean =
+        context.checkSelfPermission(Manifest.permission.WRITE_EXTERNAL_STORAGE) ==
+            PackageManager.PERMISSION_GRANTED ||
+            storagePermissionLauncher?.launch(
+                input = Manifest.permission.WRITE_EXTERNAL_STORAGE,
+            ) == true
+
+    private suspend fun deleteMediaBelowR(uris: List<Uri>): Boolean {
+        if (uris.isEmpty()) return true
+        // Android 10 keeps the legacy storage model: deleting via MediaStore requires
+        // WRITE_EXTERNAL_STORAGE at runtime, otherwise the resolver silently returns 0.
+        if (!requestLegacyStorageWriteAccess()) return false
+        return uris.map { uri ->
+            contentResolver.deleteMedia(uri = uri)
+        }.all { it }
+    }
 
     @RequiresApi(Build.VERSION_CODES.R)
     private suspend fun renameMediaR(uri: Uri, to: String): Boolean =

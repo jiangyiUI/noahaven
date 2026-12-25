@@ -674,20 +674,26 @@ class PlayerActivity : ComponentActivity() {
             getMediaContentUri(uri)
         }
         val explicitPlaylist = request.getPlaylist()
+        // MediaStore 之外的视频（.nomedia 扫描结果、文件系统/OTG 来源的 file:// Uri，
+        // 或新系统上 DATA 反查失败的 content Uri）会让 mediaContentUri 为 null。
+        // 此时仍要用原 Uri 按所在文件夹补全连播队列，不能直接退化成只有当前一条，
+        // 否则播放列表只有一项、"下一个"按钮永远是灰的。
+        val queueSeedUri = mediaContentUri ?: uri
         val playlist = explicitPlaylist.takeIf { it.isNotEmpty() }
-            ?: mediaContentUri?.let { mediaUri ->
-                viewModel.getPlaylistFromUri(uri = mediaUri)
-                    .map { it.uriString }
-                    .toMutableList()
-                    .apply {
-                        if (!contains(mediaUri.toString())) {
-                            add(
-                                index = 0,
-                                element = mediaUri.toString(),
-                            )
-                        }
+            ?: viewModel.getPlaylistFromUri(uri = queueSeedUri)
+                .map { it.uriString }
+                .toMutableList()
+                .apply {
+                    val seed = queueSeedUri.toString()
+                    if (isNotEmpty() && !contains(seed)) {
+                        add(
+                            index = 0,
+                            element = seed,
+                        )
                     }
-            } ?: listOf(uri.toString())
+                }
+                .takeIf { it.isNotEmpty() }
+            ?: listOf(queueSeedUri.toString())
 
         val mediaItemIndexToPlay = playlist.indexOfFirst {
             it == (mediaContentUri ?: uri).toString()
