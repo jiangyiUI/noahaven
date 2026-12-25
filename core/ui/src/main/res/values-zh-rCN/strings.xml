@@ -293,6 +293,7 @@
     <string name="long_press_gesture">长按手势</string>
     <string name="require_audio_focus">获取音频焦点</string>
     <string name="fast_playback_speed">%.1f 倍速</string>
+    <string name="swipe_to_adjust_playback_speed">左右滑动可调整倍速</string>
     <string name="require_audio_focus_desc">此播放器播放视频时暂停其他播放器，反之亦然</string>
     <string name="codec">编解码器</string>
     <string name="properties">属性</string>
@@ -405,6 +406,7 @@
     <string name="shuffle_on">已开启随机播放</string>
     <string name="shuffle_off">已关闭随机播放</string>
     <string name="reset_seek_increment">重置跳转增量</string>
+    <string name="reset_long_press_speed">重置长按倍速</string>
     <string name="reset_controller_timeout">重置控制器超时</string>
     <string name="pan_gesture">平移手势</string>
     <string name="pan_gesture_description">缩放和平移视频</string>

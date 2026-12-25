@@ -29,6 +29,7 @@ import androidx.media3.common.util.UnstableApi
 import androidx.media3.datasource.DataSourceBitmapLoader
 import androidx.media3.exoplayer.ExoPlaybackException
 import androidx.media3.exoplayer.ExoPlayer
+import androidx.media3.exoplayer.SeekParameters
 import androidx.media3.exoplayer.analytics.AnalyticsListener
 import androidx.media3.exoplayer.mediacodec.MediaCodecAdapter
 import androidx.media3.exoplayer.trackselection.DefaultTrackSelector
@@ -75,6 +76,7 @@ import dev.anilbeesetti.nextplayer.feature.player.extensions.getManuallySelected
 import dev.anilbeesetti.nextplayer.feature.player.extensions.isMusicSession
 import dev.anilbeesetti.nextplayer.feature.player.extensions.positionMs
 import dev.anilbeesetti.nextplayer.feature.player.extensions.reloadCurrentMediaItem
+import dev.anilbeesetti.nextplayer.feature.player.extensions.seekToExactPosition
 import dev.anilbeesetti.nextplayer.feature.player.extensions.setExtras
 import dev.anilbeesetti.nextplayer.feature.player.extensions.setIsScrubbingModeEnabled
 import dev.anilbeesetti.nextplayer.feature.player.extensions.subtitleDelayMilliseconds
@@ -108,6 +110,8 @@ import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.async
 import kotlinx.coroutines.awaitAll
 import kotlinx.coroutines.cancel
+import kotlinx.coroutines.flow.distinctUntilChanged
+import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.guava.future
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.supervisorScope
@@ -310,7 +314,7 @@ class PlayerService : MediaSessionService() {
                     mediaItem.hasApiPosition ||
                         playerPreferences.resume == Resume.YES
                 }?.let {
-                    mediaSession?.player?.seekTo(it)
+                    mediaSession?.player?.seekToExactPosition(positionMs = it)
                 }
             }
         }
@@ -816,9 +820,9 @@ class PlayerService : MediaSessionService() {
                         index + 1,
                         updatedItem,
                     )
-                    player.seekTo(
-                        index + 1,
-                        player.currentPosition,
+                    player.seekToExactPosition(
+                        mediaItemIndex = index + 1,
+                        positionMs = player.currentPosition,
                     )
                     player.removeMediaItem(index)
                     return@future SessionResult(SessionResult.RESULT_SUCCESS)
@@ -1169,6 +1173,7 @@ class PlayerService : MediaSessionService() {
         val player = ExoPlayer.Builder(applicationContext)
             .setRenderersFactory(renderersFactory)
             .setTrackSelector(trackSelector)
+            .setSeekParameters(seekParameters(playerPreferences.enableFastSeeking))
             .setMediaSourceFactory(
                 ExternalAudioMediaSourceFactory(
                     ApiMediaSourceFactory(
@@ -1197,6 +1202,12 @@ class PlayerService : MediaSessionService() {
                 }
             }
 
+        serviceScope.launch {
+            preferencesRepository.playerPreferences
+                .map { it.enableFastSeeking }
+                .distinctUntilChanged()
+                .collect { player.setSeekParameters(seekParameters(it)) }
+        }
         decoderManager.attach(player = player)
         player.addAnalyticsListener(decoderAnalyticsListener)
 
@@ -1305,6 +1316,9 @@ class PlayerService : MediaSessionService() {
         applicationScope.launch(start = CoroutineStart.UNDISPATCHED) { dataSourceFactory.release() }
         serviceScope.cancel()
     }
+
+    private fun seekParameters(fastSeeking: Boolean): SeekParameters =
+        if (fastSeeking) SeekParameters.CLOSEST_SYNC else SeekParameters.EXACT
 
     private fun Long.validDurationOrNull(): Long? = takeIf { it != C.TIME_UNSET && it >= 0 }
 
