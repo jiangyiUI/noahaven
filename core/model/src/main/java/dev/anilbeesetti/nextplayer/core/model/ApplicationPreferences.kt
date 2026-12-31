@@ -205,6 +205,16 @@ data class ApplicationPreferences(
     /** 已手动忽略的版本号（tagName），自动检测到相同版本时静默跳过。 */
     val ignoredUpdateVersion: String? = null,
 
+    // Automatic data backup
+    val dataBackupEnabled: Boolean = false,
+    val dataBackupLocationType: DataBackupLocationType = DataBackupLocationType.LOCAL,
+    /** 本地备份目录的真实绝对路径；为空时使用默认目录 NoaHavenBackup。 */
+    val dataBackupLocalPath: String = "",
+    val dataBackupWebDav: WebDavBackupTarget? = null,
+    val dataBackupOnStartup: Boolean = false,
+    val dataBackupPeriodicEnabled: Boolean = false,
+    val dataBackupIntervalMinutes: Long = 15L,
+
     // Fields
     val showDurationField: Boolean = true,
     val showFolderDurationField: Boolean = true,
@@ -235,6 +245,43 @@ data class ApplicationPreferences(
     companion object {
         const val DEFAULT_THUMBNAIL_FRAME_POSITION = 0.33f
     }
+}
+
+@Serializable
+enum class DataBackupLocationType { LOCAL, WEBDAV }
+
+@Serializable
+data class WebDavBackupTarget(
+    val name: String = "",
+    val host: String = "",
+    val port: Int? = null,
+    val path: String = "",
+    val username: String = "",
+    val password: String = "",
+    val useHttps: Boolean = false,
+) {
+    val displayName: String
+        get() = name.ifBlank {
+            buildString {
+                append(host)
+                val effectivePort = port ?: if (useHttps) 443 else 80
+                if (host.isNotBlank() && effectivePort != if (useHttps) 443 else 80) {
+                    append(':').append(effectivePort)
+                }
+                if (path.isNotBlank()) append('/').append(path.trim('/'))
+            }
+        }
+
+    fun toNetworkConnection(): NetworkConnection = NetworkConnection(
+        name = name.ifBlank { "WebDAV 备份" },
+        protocol = NetworkProtocol.WEBDAV,
+        host = host.trim(),
+        port = port,
+        path = path.trim().trim('/'),
+        username = username.trim(),
+        password = password,
+        useHttps = useHttps,
+    )
 }
 
 /** 把唱片光效临时调试参数恢复为默认值。 */

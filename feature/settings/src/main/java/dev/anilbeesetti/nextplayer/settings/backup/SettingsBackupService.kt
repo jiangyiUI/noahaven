@@ -73,7 +73,9 @@ class SettingsBackupService(
 
     // ---------- 新版 ZIP 导出 ----------
 
-    suspend fun exportZipBackup(uri: Uri, includeNetworkConnections: Boolean) = withContext(Dispatchers.IO) {
+    suspend fun createSettingsBackupBytes(
+        includeNetworkConnections: Boolean = true,
+    ): ByteArray = withContext(Dispatchers.IO) {
         val prefs = preferencesRepository.applicationPreferences.value
         val playerPrefs = preferencesRepository.playerPreferences.value
         val connections = if (includeNetworkConnections) {
@@ -135,16 +137,24 @@ class SettingsBackupService(
             ),
         )
 
-        val outerBytes = ByteArrayOutputStream().use { outerOut ->
+        ByteArrayOutputStream().use { outerOut ->
             ZipOutputStream(outerOut).use { outerZip ->
                 outerZip.putZipEntry(BackupFilenames.MANIFEST, manifestJson)
                 outerZip.putZipEntry(BackupFilenames.METADATA, metaBytes)
             }
             outerOut.toByteArray()
+        }.also { outerBytes ->
+            require(outerBytes.size <= MAX_BACKUP_BYTES)
         }
+    }
 
-        require(outerBytes.size <= MAX_BACKUP_BYTES)
-        checkNotNull(context.contentResolver.openOutputStream(uri, "wt")).use { it.write(outerBytes) }
+    suspend fun exportZipBackup(uri: Uri, includeNetworkConnections: Boolean) {
+        val outerBytes = createSettingsBackupBytes(includeNetworkConnections)
+        withContext(Dispatchers.IO) {
+            checkNotNull(context.contentResolver.openOutputStream(uri, "wt")).use {
+                it.write(outerBytes)
+            }
+        }
     }
 
     // ---------- 新版 ZIP 导入 ----------

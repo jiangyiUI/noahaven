@@ -31,6 +31,13 @@ fun EntryProviderScope<NavKey>.generalPreferencesEntry(onNavigateUp: () -> Unit)
                     Toast.LENGTH_LONG,
                 ).show()
             },
+            showText = {
+                Toast.makeText(
+                    context,
+                    it,
+                    Toast.LENGTH_LONG,
+                ).show()
+            },
         )
         val viewModel = koinViewModel<GeneralPreferencesViewModel>(
             parameters = { parametersOf(output) },

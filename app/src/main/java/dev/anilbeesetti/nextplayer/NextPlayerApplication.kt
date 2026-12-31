@@ -9,6 +9,7 @@ import dev.anilbeesetti.nextplayer.core.common.di.DiQualifiers
 import dev.anilbeesetti.nextplayer.core.data.repository.NetworkConnectionRepository
 import dev.anilbeesetti.nextplayer.core.media.network.keys.SshKeyStore
 import dev.anilbeesetti.nextplayer.feature.player.ai.AiLyricsStore
+import dev.anilbeesetti.nextplayer.settings.backup.DataBackupManager
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.launch
 import org.koin.android.ext.android.inject
@@ -29,6 +30,8 @@ class NextPlayerApplication :
     private val sshKeyStore: SshKeyStore by inject()
 
     private val aiLyricsStore: AiLyricsStore by inject()
+
+    private val dataBackupManager: DataBackupManager by inject()
 
     private val applicationScope: CoroutineScope by inject(
         qualifier = named(DiQualifiers.APPLICATION_SCOPE),
@@ -55,6 +58,13 @@ class NextPlayerApplication :
                 aiLyricsStore.migrateLegacySrtFiles()
             }.onFailure { error ->
                 Log.e(TAG, "Couldn't migrate legacy AI subtitles: ${error.message}", error)
+            }
+        }
+        applicationScope.launch {
+            runCatching {
+                dataBackupManager.runStartupBackupIfEnabled()
+            }.onFailure { error ->
+                Log.e(TAG, "Couldn't run startup data backup: ${error.message}", error)
             }
         }
     }

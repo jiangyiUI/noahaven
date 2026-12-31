@@ -356,6 +356,8 @@ internal class SettingsBackupCodec(private val subtitleEncodings: Set<String>) {
 
             "minDurationForFastSeek" -> number != null && number >= 0
 
+            "dataBackupIntervalMinutes" -> number != null && number in 15.0..4320.0
+
             "port" -> value == JsonNull || (number != null && number in 1.0..65535.0)
 
             "subtitleTextEncoding" -> (value as? JsonPrimitive)?.content in subtitleEncodings

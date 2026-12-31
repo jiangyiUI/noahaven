@@ -62,6 +62,7 @@ dependencies {
     implementation(libs.androidx.navigation3.runtime)
     implementation(libs.androidx.lifecycle.runtime.ktx)
     implementation(libs.androidx.lifecycle.runtimeCompose)
+    implementation(libs.androidx.work.runtime.ktx)
 
     implementation(libs.aboutlibraries.core)
     implementation(libs.reorderable)

@@ -17,6 +17,9 @@ class FakePreferencesRepository : PreferencesRepository {
     override val playerPreferences: StateFlow<PlayerPreferences>
         get() = playerPreferencesStateFlow
 
+    override suspend fun getApplicationPreferences(): ApplicationPreferences =
+        applicationPreferencesStateFlow.value
+
     override suspend fun updateApplicationPreferences(
         transform: suspend (ApplicationPreferences) -> ApplicationPreferences,
     ) {

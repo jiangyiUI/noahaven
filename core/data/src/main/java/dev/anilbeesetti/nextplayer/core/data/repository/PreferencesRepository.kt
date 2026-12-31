@@ -12,6 +12,9 @@ interface PreferencesRepository {
      */
     val applicationPreferences: StateFlow<ApplicationPreferences>
 
+    /** 直接读取一次已落盘的应用偏好，避免进程刚启动时 StateFlow 仍停留在默认初始值。 */
+    suspend fun getApplicationPreferences(): ApplicationPreferences
+
     /**
      * Stream of [PlayerPreferences].
      */

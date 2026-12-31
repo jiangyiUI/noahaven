@@ -6,11 +6,15 @@ import coil3.ImageLoader
 import dev.anilbeesetti.nextplayer.core.common.Logger
 import dev.anilbeesetti.nextplayer.core.data.repository.PreferencesRepository
 import dev.anilbeesetti.nextplayer.core.media.extensions.clearAllCache
+import dev.anilbeesetti.nextplayer.core.model.ApplicationPreferences
+import dev.anilbeesetti.nextplayer.core.model.DataBackupLocationType
+import dev.anilbeesetti.nextplayer.core.model.WebDavBackupTarget
 import dev.anilbeesetti.nextplayer.core.ui.R
 import dev.anilbeesetti.nextplayer.core.ui.base.MviViewModel
 import dev.anilbeesetti.nextplayer.settings.backup.LegacyShelfImportService.LegacyShelfImportPreview
 import dev.anilbeesetti.nextplayer.settings.backup.LegacyShelfImportService
 import dev.anilbeesetti.nextplayer.settings.backup.ReadingProgressImportService
+import dev.anilbeesetti.nextplayer.settings.backup.DataBackupManager
 import dev.anilbeesetti.nextplayer.settings.backup.ReadingProgressImportService.ReadingProgressPreview
 import dev.anilbeesetti.nextplayer.settings.backup.SettingsBackupService
 import kotlinx.coroutines.CancellationException
@@ -30,10 +34,15 @@ class GeneralPreferencesViewModel(
     private val settingsBackupService: SettingsBackupService,
     private val legacyShelfImportService: LegacyShelfImportService,
     private val readingProgressImportService: ReadingProgressImportService,
+    private val dataBackupManager: DataBackupManager,
     @InjectedParam internal var output: Output,
 ) : MviViewModel<GeneralPreferencesUiState, GeneralPreferencesUiEvent>() {
 
-    data class Output(val navigateUp: () -> Unit, val showMessage: (Int) -> Unit = {})
+    data class Output(
+        val navigateUp: () -> Unit,
+        val showMessage: (Int) -> Unit = {},
+        val showText: (String) -> Unit = {},
+    )
 
     private val stateInternal = MutableStateFlow(value = GeneralPreferencesUiState())
     override val state: StateFlow<GeneralPreferencesUiState> = stateInternal.asStateFlow()
@@ -43,7 +52,10 @@ class GeneralPreferencesViewModel(
         viewModelScope.launch {
             preferencesRepository.applicationPreferences.collect { prefs ->
                 stateInternal.update {
-                    it.copy(showLegacyShelfImport = prefs.showLegacyShelfImport)
+                    it.copy(
+                        applicationPreferences = prefs,
+                        showLegacyShelfImport = prefs.showLegacyShelfImport,
+                    )
                 }
             }
         }
@@ -67,6 +79,28 @@ class GeneralPreferencesViewModel(
             is GeneralPreferencesUiEvent.PrepareImport -> prepareImport(action.uri)
 
             is GeneralPreferencesUiEvent.ImportSettings -> importSettings()
+
+            is GeneralPreferencesUiEvent.ToggleDataBackup -> updateDataBackup {
+                it.copy(dataBackupEnabled = action.enabled)
+            }
+
+            is GeneralPreferencesUiEvent.SelectBackupLocationType -> updateDataBackup {
+                it.copy(dataBackupLocationType = action.type)
+            }
+
+            is GeneralPreferencesUiEvent.SaveLocalBackupPath -> saveLocalBackupPath(action.path)
+
+            is GeneralPreferencesUiEvent.SaveWebDavBackup -> saveWebDavBackup(action.target)
+
+            is GeneralPreferencesUiEvent.SaveBackupSchedule -> saveBackupSchedule(
+                startup = action.startup,
+                periodic = action.periodic,
+                intervalMinutes = action.intervalMinutes,
+            )
+
+            is GeneralPreferencesUiEvent.BackupNow -> backupNow()
+
+            is GeneralPreferencesUiEvent.RestoreBackup -> restoreBackup()
 
             is GeneralPreferencesUiEvent.PickLegacyFiles -> pickLegacyFiles(action.uris)
 
@@ -123,6 +157,77 @@ class GeneralPreferencesViewModel(
         backupOperation(R.string.settings_import_failed) {
             settingsBackupService.importSettings(preview.rawBytes)
             output.showMessage(R.string.settings_import_success)
+        }
+    }
+
+    private fun updateDataBackup(
+        transform: suspend (ApplicationPreferences) -> ApplicationPreferences,
+    ) {
+        viewModelScope.launch {
+            preferencesRepository.updateApplicationPreferences(transform)
+        }
+    }
+
+    private fun saveLocalBackupPath(path: String) {
+        runBackupTextAction {
+            val savedPath = dataBackupManager.saveLocalBackupPath(path)
+            showDialog(null)
+            "本地备份目录已保存：$savedPath"
+        }
+    }
+
+    private fun saveWebDavBackup(target: WebDavBackupTarget) {
+        runBackupTextAction {
+            dataBackupManager.saveAndTestWebDav(target)
+            showDialog(null)
+            "WebDAV 连接测试成功，配置已保存"
+        }
+    }
+
+    private fun saveBackupSchedule(
+        startup: Boolean,
+        periodic: Boolean,
+        intervalMinutes: Long,
+    ) {
+        updateDataBackup { prefs ->
+            prefs.copy(
+                dataBackupOnStartup = startup,
+                dataBackupPeriodicEnabled = periodic,
+                dataBackupIntervalMinutes = intervalMinutes,
+            )
+        }
+        showDialog(null)
+    }
+
+    private fun backupNow() {
+        runBackupTextAction { dataBackupManager.backupNow() }
+    }
+
+    private fun restoreBackup() {
+        runBackupTextAction {
+            val message = dataBackupManager.restoreNow()
+            showDialog(null)
+            message
+        }
+    }
+
+    private fun runBackupTextAction(block: suspend () -> String) {
+        if (stateInternal.value.isBusy) return
+        stateInternal.update { it.copy(isBusy = true) }
+        viewModelScope.launch {
+            try {
+                output.showText(block())
+            } catch (exception: CancellationException) {
+                throw exception
+            } catch (exception: Exception) {
+                Logger.logError(
+                    tag = "GeneralPreferencesViewModel",
+                    message = "Data backup action failed: ${exception.javaClass.simpleName}: ${exception.message}",
+                )
+                output.showText(exception.message?.takeIf { it.isNotBlank() } ?: "备份操作失败")
+            } finally {
+                stateInternal.update { it.copy(isBusy = false) }
+            }
         }
     }
 
@@ -213,6 +318,7 @@ class GeneralPreferencesViewModel(
 data class GeneralPreferencesUiState(
     val showDialog: GeneralPreferencesDialog? = null,
     val isBusy: Boolean = false,
+    val applicationPreferences: ApplicationPreferences? = null,
     val legacyPreview: LegacyShelfImportPreview? = null,
     val progressPreview: ReadingProgressPreview? = null,
     /** 是否显示彩蛋导入入口（关于页连点应用名 5 下后开启）。 */
@@ -224,6 +330,10 @@ sealed interface GeneralPreferencesDialog {
     data object ResetSettingsDialog : GeneralPreferencesDialog
     data object ExportSettingsDialog : GeneralPreferencesDialog
     data object ImportSettingsDialog : GeneralPreferencesDialog
+    data object BackupScheduleDialog : GeneralPreferencesDialog
+    data object WebDavBackupDialog : GeneralPreferencesDialog
+    data object LocalBackupPathDialog : GeneralPreferencesDialog
+    data object RestoreBackupDialog : GeneralPreferencesDialog
 }
 
 sealed interface GeneralPreferencesUiEvent {
@@ -236,6 +346,18 @@ sealed interface GeneralPreferencesUiEvent {
         GeneralPreferencesUiEvent
     data class PrepareImport(val uri: Uri) : GeneralPreferencesUiEvent
     data object ImportSettings : GeneralPreferencesUiEvent
+    data class ToggleDataBackup(val enabled: Boolean) : GeneralPreferencesUiEvent
+    data class SelectBackupLocationType(val type: DataBackupLocationType) :
+        GeneralPreferencesUiEvent
+    data class SaveLocalBackupPath(val path: String) : GeneralPreferencesUiEvent
+    data class SaveWebDavBackup(val target: WebDavBackupTarget) : GeneralPreferencesUiEvent
+    data class SaveBackupSchedule(
+        val startup: Boolean,
+        val periodic: Boolean,
+        val intervalMinutes: Long,
+    ) : GeneralPreferencesUiEvent
+    data object BackupNow : GeneralPreferencesUiEvent
+    data object RestoreBackup : GeneralPreferencesUiEvent
     data class PickLegacyFiles(val uris: List<Uri>) : GeneralPreferencesUiEvent
     data object ConfirmLegacyImport : GeneralPreferencesUiEvent
     data object DismissLegacyPreview : GeneralPreferencesUiEvent
